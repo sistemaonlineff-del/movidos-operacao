@@ -1,5 +1,6 @@
 import Papa from 'papaparse'
-import { MAX_ROUTE_STOPS, type RouteDraft, type RouteStop } from './sharedRoute'
+import { MAX_ROUTE_STOPS, ROUTE_STATES, type RouteDraft, type RouteStop } from './sharedRoute'
+import { lookupPostalCode } from './postalCode'
 
 export type PdfRouteItem = { text: string; x: number; y: number }
 const normalized = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
@@ -26,7 +27,7 @@ export function parseRouteCsv(contents: string, title: string): RouteDraft {
   const address = column(['localizacao', 'endereco', 'enderecoentrega', 'location', 'address'])
   const city = column(['municipio', 'cidade', 'city'])
   const state = column(['uf', 'state'])
-  if (order < 0 || address < 0) throw new Error('O CSV precisa das colunas Ordem (ou #) e Endereço (ou Localização). Município e UF são opcionais na importação e obrigatórios na conferência.')
+  if (order < 0 || address < 0) throw new Error('O CSV precisa das colunas Ordem (ou #) e Endereço (ou Localização). Município e UF podem ser completados automaticamente pelo CEP do endereço.')
   return { title, stops: checkSequence(rows.map((row, index) => {
     if (row.length !== names.length || !/^\d+$/.test(row[order].trim())) throw new Error(`Confira as colunas e a ordem da linha ${index + 2} do CSV.`)
     return { order: Number(row[order]), address: row[address].replace(/\s+/g, ' ').trim(), city: city < 0 ? '' : row[city].trim(), state: state < 0 ? '' : row[state].trim().toUpperCase() }
@@ -82,4 +83,45 @@ export async function importSharedRoute(file: File): Promise<RouteDraft> {
     }
     return parseRoutalPdf(pages, title)
   } finally { await task.destroy() }
+}
+
+export async function completeSharedRoute(draft: RouteDraft, options: {
+  signal?: AbortSignal;
+  lookup?: typeof lookupPostalCode;
+  onProgress?: (completed: number, total: number) => void;
+} = {}) {
+  const lookup = options.lookup ?? lookupPostalCode
+  const cache = new Map<string, ReturnType<typeof lookupPostalCode>>()
+  const stops = draft.stops.map(stop => ({ ...stop }))
+  const issues: { order: number; message: string }[] = []
+  let next = 0, completed = 0
+  const worker = async () => {
+    while (next < stops.length) {
+      options.signal?.throwIfAborted()
+      const stop = stops[next++]
+      try {
+        const ceps = [...new Set((stop.address.match(/\b\d{5}-?\d{3}\b/g) ?? []).map(value => value.replace('-', '')))]
+        if (!/\d|\bs\s*\/\s*n\b/i.test(stop.address.replace(/\b\d{5}-?\d{3}\b/g, ''))) throw new Error('Confira o número do endereço; o CEP sozinho não informa o número da entrega.')
+        if (!stop.city.trim() || !stop.state.trim()) {
+          if (ceps.length !== 1) throw new Error(ceps.length ? 'Mais de um CEP no endereço. Confira o município e a UF.' : 'Sem CEP para completar automaticamente. Informe município e UF.')
+          const cep = ceps[0]
+          let request = cache.get(cep)
+          if (!request) { request = lookup(cep, { signal: options.signal }); cache.set(cep, request) }
+          const found = await request
+          options.signal?.throwIfAborted()
+          if (!found?.city || !ROUTE_STATES.includes(found.state)) throw new Error('CEP não encontrado ou sem município/UF. Confira o endereço ou tente novamente.')
+          if ((stop.city.trim() && normalized(stop.city) !== normalized(found.city)) || (stop.state.trim() && stop.state !== found.state)) throw new Error('O município ou a UF informados divergem do CEP. Confira antes de compartilhar.')
+          stop.city = stop.city.trim() || found.city
+          stop.state = stop.state.trim() || found.state
+        }
+      } catch (failure) {
+        if (options.signal?.aborted) throw failure
+        issues.push({ order: stop.order, message: failure instanceof Error ? failure.message : 'Não foi possível completar este endereço.' })
+      }
+      completed++
+      options.onProgress?.(completed, stops.length)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, stops.length) }, worker))
+  return { draft: { ...draft, stops }, issues: issues.sort((a, b) => a.order - b.order) }
 }

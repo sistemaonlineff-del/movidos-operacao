@@ -4,14 +4,14 @@ import { createServer } from 'vite'
 import { chromium } from 'playwright'
 import { routeDatabase, asUser, owner, other, saveSql, manageSql, readSql, syntheticPdf } from './shared-route-harness.mjs'
 
-test('real UI and SQL: PDF review, idempotent sharing, anonymous mobile navigation, renewal and revocation', { timeout: 120000 }, async () => {
+test('real UI and SQL: import-only PDF/CSV sharing, CEP recovery, idempotency and anonymous navigation', { timeout: 120000 }, async () => {
   const db = await routeDatabase()
   const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
   await server.listen()
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
-  const failures = [], external = [], requests = []
-  let lostResponse = false, unavailable = false
+  const failures = [], external = [], requests = [], postalRequests = []
+  let lostResponse = false, unavailable = false, postalUnavailable = false
   async function context(userId, width = 1440) {
     const ctx = await browser.newContext({ viewport: { width, height: 850 }, isMobile: width < 600, serviceWorkers: 'block' })
     if (userId) {
@@ -26,6 +26,12 @@ test('real UI and SQL: PDF review, idempotent sharing, anonymous mobile navigati
       const req = route.request(), url = new URL(req.url())
       const json = (value, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: { 'cache-control': 'no-store' }, body: JSON.stringify(value) })
       try {
+        if (url.hostname === 'viacep.com.br') {
+          assert.equal(url.pathname, '/ws/00000001/json/')
+          assert.equal(req.headers().referer, undefined)
+          postalRequests.push(url.pathname)
+          return postalUnavailable ? json({ error: 'Indisponivel' }, 503) : json({ cep: '00000-001', localidade: 'Cidade Teste', uf: 'SP' })
+        }
         if (url.hostname.endsWith('.supabase.co')) {
           requests.push({ path: url.pathname, body: req.postDataJSON() })
           if (url.pathname === '/auth/v1/user') return json({ id: userId, email: 'manager@example.invalid' })
@@ -62,26 +68,15 @@ test('real UI and SQL: PDF review, idempotent sharing, anonymous mobile navigati
     const adminContext = await context(owner), admin = await adminContext.newPage()
     await admin.goto(`${origin}/rotas-compartilhadas`)
     await admin.getByRole('heading', { name: 'Importar e compartilhar roteiro' }).waitFor()
+    lostResponse = true
     await admin.getByLabel('Importar roteiro PDF ou CSV').setInputFiles({ name: 'Teste.pdf', mimeType: 'application/pdf', buffer: syntheticPdf(13) })
-    await admin.getByText('Conferência de 13 paradas', { exact: true }).waitFor()
+    await admin.getByRole('alert').filter({ hasText: 'resposta pode ter sido perdida' }).waitFor()
     assert.equal(await admin.getByLabel('Endereço da parada 1', { exact: true }).inputValue(), 'Rua Sintetica 13 00000-001, Sao Paulo, Brazil')
     assert.equal(await admin.getByLabel('Endereço da parada 13', { exact: true }).inputValue(), 'Rua Sintetica 1 00000-001, Sao Paulo, Brazil')
-    assert.equal((await db.query('select count(*) from shared_delivery_routes')).rows[0].count, 0)
-    await admin.getByRole('checkbox').check()
-    await admin.getByRole('button', { name: 'Gerar link do roteiro', exact: true }).click()
-    await admin.getByRole('alert').filter({ hasText: 'Informe o município' }).waitFor()
-    assert.equal((await db.query('select count(*) from shared_delivery_routes')).rows[0].count, 0)
-    await admin.getByLabel('Município para campos vazios', { exact: true }).fill('Cidade Teste')
-    await admin.getByLabel('UF para campos vazios', { exact: true }).selectOption('SP')
-    await admin.getByRole('button', { name: 'Preencher campos vazios', exact: true }).click()
-    assert.equal(await admin.getByRole('checkbox').isChecked(), false)
-    await admin.getByRole('checkbox').check()
-    await admin.getByLabel('Endereço da parada 2', { exact: true }).fill('Rua Correta, 10 <script>texto</script>')
-    assert.equal(await admin.getByRole('checkbox').isChecked(), false)
-    await admin.getByRole('checkbox').check()
-    lostResponse = true
-    await admin.getByRole('button', { name: 'Gerar link do roteiro', exact: true }).click()
-    await admin.getByRole('alert').filter({ hasText: 'resposta pode ter sido perdida' }).waitFor()
+    assert.equal(await admin.getByLabel('Município da parada 1', { exact: true }).inputValue(), 'Cidade Teste')
+    assert.equal(await admin.getByLabel('UF da parada 1', { exact: true }).inputValue(), 'SP')
+    assert.equal(await admin.getByRole('checkbox').count(), 0)
+    assert.equal(postalRequests.length, 1)
     assert.equal(await admin.getByLabel('Endereço da parada 1', { exact: true }).isDisabled(), true)
     assert.equal((await db.query('select count(*) from shared_delivery_routes')).rows[0].count, 1)
     await admin.getByRole('button', { name: 'Repetir confirmação', exact: true }).click()
@@ -160,12 +155,24 @@ test('real UI and SQL: PDF review, idempotent sharing, anonymous mobile navigati
     assert.equal(await viewer.getByLabel('Importar roteiro PDF ou CSV').count(), 0)
     await viewerContext.close()
     await admin.getByLabel('Importar roteiro PDF ou CSV').setInputFiles({ name: 'CSV.csv', mimeType: 'text/csv', buffer: Buffer.from('Ordem;Endereço;Município;UF\n1;Rua Teste 30;Cidade Teste;SP\n2;Rua Teste 10;Cidade Teste;SP') })
-    await admin.getByText('Conferência de 2 paradas', { exact: true }).waitFor()
-    assert.equal(await admin.getByLabel('Endereço da parada 1', { exact: true }).inputValue(), 'Rua Teste 30')
-    assert.equal(await admin.getByLabel('Município da parada 1', { exact: true }).inputValue(), 'Cidade Teste')
+    await admin.getByRole('region', { name: 'Link do motorista' }).getByRole('heading', { name: 'CSV', exact: true }).waitFor()
+    assert.equal(await admin.getByLabel('Endereço da parada 1', { exact: true }).count(), 0)
+    assert.equal((await db.query('select count(*) from shared_delivery_routes')).rows[0].count, 2)
+    assert.equal(postalRequests.length, 1, 'Complete CSV must not call CEP service')
+
+    postalUnavailable = true
+    await admin.getByLabel('Importar roteiro PDF ou CSV').setInputFiles({ name: 'Recuperacao.pdf', mimeType: 'application/pdf', buffer: syntheticPdf(2) })
+    await admin.getByRole('alert').filter({ hasText: 'Nenhum link foi criado' }).waitFor()
+    assert.equal((await db.query('select count(*) from shared_delivery_routes')).rows[0].count, 2)
+    assert.equal(await admin.getByLabel('Município da parada 1', { exact: true }).inputValue(), '')
+    postalUnavailable = false
+    await admin.getByRole('button', { name: 'Tentar completar automaticamente', exact: true }).click()
+    await admin.getByRole('region', { name: 'Link do motorista' }).getByRole('heading', { name: 'Recuperacao', exact: true }).waitFor()
+    assert.equal((await db.query('select count(*) from shared_delivery_routes')).rows[0].count, 3)
+    assert.equal(await admin.getByLabel('Município da parada 1', { exact: true }).count(), 0)
     assert.deepEqual(external, [])
     assert.deepEqual(failures, [])
-    assert.equal(requests.filter(req => req.path.endsWith('/save_shared_delivery_route')).length, 2)
+    assert.equal(requests.filter(req => req.path.endsWith('/save_shared_delivery_route')).length, 4)
     assert.ok(requests.filter(req => req.path.endsWith('/read_shared_delivery_route')).every(req => req.body.access_token && !req.path.includes(req.body.access_token)))
     await adminContext.close()
   } finally { await browser.close(); await server.close(); await db.close() }

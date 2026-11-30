@@ -6,6 +6,7 @@
 .sr-review { min-width: 0; border: 1px solid #d5dfdf; }
 .sr-stop-review, .sr-saved { list-style: none; padding: 0; }
 .sr-stop-review li { display: grid; grid-template-columns: 80px minmax(160px, 2fr) minmax(100px, 1fr) 80px; align-items: end; gap: .75rem; border-bottom: 1px solid #d5dfdf; padding: 1rem 0; }
+.sr-stop-review li > .error { grid-column: 1 / -1; margin: 0; }
 .shared-route-manager .sr-check { display: flex; gap: .6rem; margin: 1rem 0; align-items: start; }
 .sr-check input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
 .sr-share input { width: 100%; }
