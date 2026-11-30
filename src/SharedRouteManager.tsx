@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { supabase } from './lib/supabase'
-import { importSharedRoute } from './sharedRouteImport'
+import { completeSharedRoute, importSharedRoute } from './sharedRouteImport'
 import { ROUTE_STATES, routeToken, validateRoute, type ManagedRoute, type RouteDraft, type RouteStop } from './sharedRoute'
 import './shared-route.css'
 
@@ -18,13 +18,15 @@ function errorMessage(error: unknown) {
 
 export default function SharedRouteManager() {
   const [draft, setDraft] = useState<RouteDraft | null>(null)
-  const [confirmed, setConfirmed] = useState(false)
+  const [issues, setIssues] = useState<{ order: number; message: string }[]>([])
+  const importController = useRef<AbortController | null>(null)
   const [city, setCity] = useState(''), [state, setState] = useState('')
   const [busy, setBusy] = useState(false), busyRef = useRef(false)
   const [error, setError] = useState(''), [listError, setListError] = useState(''), [message, setMessage] = useState('')
   const [pending, setPending] = useState<Pending | null>(null)
   const [shared, setShared] = useState<{ url: string; title: string; expires: string } | null>(null)
   const [routes, setRoutes] = useState<Summary[]>([]), [page, setPage] = useState(0), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(true)
+  useEffect(() => () => importController.current?.abort(), [])
   useEffect(() => {
     let current = true
     setLoading(true); setListError(''); setRoutes([])
@@ -40,25 +42,38 @@ export default function SharedRouteManager() {
     void load()
     return () => { current = false }
   }, [page, refresh])
+  const prepare = async (read: () => Promise<RouteDraft>) => {
+    if (busyRef.current || pending) return
+    const controller = new AbortController()
+    importController.current = controller
+    busyRef.current = true; setBusy(true); setError(''); setMessage('Lendo o roteiro…'); setShared(null); setIssues([])
+    try {
+      const next = await read()
+      controller.signal.throwIfAborted()
+      setDraft(next); setCity(''); setState('')
+      const result = await completeSharedRoute(next, { signal: controller.signal, onProgress: (completed, total) => setMessage(`Preparando endereços: ${completed} de ${total} paradas…`) })
+      controller.signal.throwIfAborted()
+      setDraft(result.draft); setIssues(result.issues); setMessage('')
+      if (result.issues.length) {
+        setError(`${result.issues.length} parada(s) precisam de atenção. Nenhum link foi criado. Tente completar novamente ou corrija somente as pendências abaixo.`)
+        return
+      }
+      await saveAttempt({ action: 'create', id: crypto.randomUUID(), token: routeToken(), draft: validateRoute(result.draft) })
+    } catch (failure) { if (!controller.signal.aborted) { setMessage(''); setError(errorMessage(failure)) } }
+    finally { busyRef.current = false; setBusy(false) }
+  }
   const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file || busyRef.current || pending) return
-    if (draft && !window.confirm('Substituir a conferência atual pelo novo arquivo?')) return
-    busyRef.current = true; setBusy(true); setError(''); setMessage('')
-    try {
-      const next = await importSharedRoute(file)
-      setDraft(next); setConfirmed(false); setCity(''); setState(''); setShared(null)
-    } catch (failure) { setError(errorMessage(failure)) }
-    finally { busyRef.current = false; setBusy(false) }
+    if (draft && !window.confirm('Substituir a importação pendente pelo novo arquivo?')) return
+    await prepare(() => importSharedRoute(file))
   }
   const editStop = (index: number, field: keyof Omit<RouteStop, 'order'>, value: string) => {
     setDraft(current => current && ({ ...current, stops: current.stops.map((stop, position) => position === index ? { ...stop, [field]: value } : stop) }))
-    setConfirmed(false)
   }
-  const execute = async (job: Pending) => {
-    if (busyRef.current) return
-    busyRef.current = true; setBusy(true); setPending(job); setError(''); setMessage(''); setShared(null)
+  const saveAttempt = async (job: Pending) => {
+    setPending(job); setError(''); setMessage(''); setShared(null)
     try {
       if (!supabase) throw new Error('Não foi possível conectar ao sistema.')
       const result = job.action === 'create'
@@ -71,13 +86,18 @@ export default function SharedRouteManager() {
         setShared({ url: `${window.location.origin}/roteiro#${job.token}`, title: job.action === 'create' ? job.draft.title : job.title, expires: result.data.expires_at })
         setMessage(job.action === 'create' ? 'Roteiro salvo. Copie o link abaixo para o motorista.' : 'Novo link gerado. O link anterior deixou de funcionar.')
       }
-      if (job.action === 'create') { setDraft(null); setConfirmed(false) }
+      if (job.action === 'create') { setDraft(null); setIssues([]) }
       setPending(null); setRefresh(value => value + 1)
     } catch (failure) { setError(`${errorMessage(failure)} A resposta pode ter sido perdida após a gravação. Use Repetir confirmação para consultar a mesma tentativa sem duplicar.`) }
+  }
+  const execute = async (job: Pending) => {
+    if (busyRef.current) return
+    busyRef.current = true; setBusy(true)
+    try { await saveAttempt(job) }
     finally { busyRef.current = false; setBusy(false) }
   }
   const publish = () => {
-    if (!confirmed || !draft || pending) return
+    if (!draft || pending) return
     try { void execute({ action: 'create', id: crypto.randomUUID(), token: routeToken(), draft: validateRoute(draft) }) }
     catch (failure) { setError(errorMessage(failure)) }
   }
@@ -89,10 +109,11 @@ export default function SharedRouteManager() {
   return <section className="shared-route-manager">
     <h2>Importar e compartilhar roteiro</h2>
     <p>Use uma rota já organizada no Routal. O sistema mantém a sequência do arquivo e não recalcula a melhor ordem.</p>
-    <p>O PDF/CSV é lido neste navegador. Só os endereços conferidos são enviados ao sistema ao gerar o link. Nenhuma entrega é cadastrada na bipagem.</p>
-    <label className="sr-file">Selecionar PDF ou CSV<input type="file" accept=".pdf,.csv" aria-label="Importar roteiro PDF ou CSV" disabled={busy || !!pending} onChange={event => void importFile(event)} /></label>
+    <p>Importe e receba o link pronto. Município e UF são completados pelo CEP automaticamente. Só pedimos correção se houver alguma pendência.</p>
+    <p>Ao importar, você autoriza salvar o roteiro e gerar um link de acesso aos endereços por 7 dias. Somente os CEPs necessários são consultados no ViaCEP; o arquivo é lido neste navegador. Nenhuma entrega é cadastrada na bipagem.</p>
+    <label className="sr-file">Importar e gerar link<input type="file" accept=".pdf,.csv" aria-label="Importar roteiro PDF ou CSV" disabled={busy || !!pending} onChange={event => void importFile(event)} /></label>
     <details><summary>Formato aceito e privacidade</summary>
-      <p>PDF Routal com texto e tabela numerada, até 30 páginas. CSV com Ordem ou # e Endereço ou Localização; Município e UF podem ser informados na conferência. Até 200 paradas e 10 MB por arquivo. CSVs com outro formato devem ser ajustados antes de importar. Não use um PDF escaneado.</p>
+      <p>PDF Routal com texto e tabela numerada, até 30 páginas. CSV com Ordem ou # e Endereço ou Localização. Município e UF já informados são preservados; quando faltam, o CEP do endereço é consultado automaticamente. Até 200 paradas e 10 MB por arquivo. Não use um PDF escaneado.</p>
       <p>Qualquer pessoa com o link poderá ver os endereços por 7 dias. Envie somente ao motorista responsável. Você pode revogar o link ou gerar outro, invalidando o anterior. Isso não apaga informações que alguém já tenha copiado.</p>
     </details>
     {busy && <p role="status">Processando…</p>}
@@ -100,25 +121,26 @@ export default function SharedRouteManager() {
     {message && <p role="status">{message}</p>}
     {pending && !busy && <div className="sr-actions">
       <button onClick={() => void execute(pending)}>Repetir confirmação</button>
-      <button onClick={() => { setPending(null); setDraft(null); setConfirmed(false); setError(''); setRefresh(value => value + 1); }}>Fechar tentativa e conferir lista</button>
+      <button onClick={() => { setPending(null); setDraft(null); setIssues([]); setError(''); setRefresh(value => value + 1); }}>Fechar tentativa e conferir lista</button>
     </div>}
-    {draft && <fieldset disabled={busy || !!pending} className="card sr-review">
-      <legend>Conferência de {draft.stops.length} paradas</legend>
-      <label>Nome do roteiro<input value={draft.title} maxLength={120} onChange={event => { setDraft({ ...draft, title: event.target.value }); setConfirmed(false) }} /></label>
-      <p>Confira rua, número, município e UF de todas as paradas. O PDF pode informar apenas o estado. Não deduzimos a cidade pelo CEP.</p>
+    {draft && !busy && <fieldset disabled={!!pending} className="card sr-review">
+      <legend>Importação pendente · {draft.stops.length} paradas</legend>
+      <label>Nome do roteiro<input value={draft.title} maxLength={120} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+      <p>Os campos identificados já foram preenchidos. Corrija as pendências ou repita a consulta se o serviço de CEP estava indisponível.</p>
+      <button type="button" onClick={() => void prepare(async () => draft)}>Tentar completar automaticamente</button>
       <div className="sr-actions">
         <label>Município para campos vazios<input value={city} maxLength={100} onChange={event => setCity(event.target.value)} /></label>
         <label>UF para campos vazios<select aria-label="UF para campos vazios" value={state} onChange={event => setState(event.target.value)}><option value="">Selecionar</option>{ROUTE_STATES.map(uf => <option key={uf}>{uf}</option>)}</select></label>
-        <button type="button" disabled={!city.trim() || !state} onClick={() => { setDraft({ ...draft, stops: draft.stops.map(stop => ({ ...stop, city: stop.city || city.trim(), state: stop.state || state })) }); setConfirmed(false) }}>Preencher campos vazios</button>
+        <button type="button" disabled={!city.trim() || !state} onClick={() => setDraft({ ...draft, stops: draft.stops.map(stop => ({ ...stop, city: stop.city || city.trim(), state: stop.state || state })) })}>Preencher campos vazios</button>
       </div>
       <ol className="sr-stop-review">{draft.stops.map((stop, index) => <li key={stop.order}>
         <strong>Parada {stop.order}</strong>
+        {issues.find(issue => issue.order === stop.order) && <p className="error">{issues.find(issue => issue.order === stop.order)?.message}</p>}
         <label>Endereço<input aria-label={`Endereço da parada ${stop.order}`} value={stop.address} maxLength={600} onChange={event => editStop(index, 'address', event.target.value)} /></label>
         <label>Município<input aria-label={`Município da parada ${stop.order}`} value={stop.city} maxLength={100} onChange={event => editStop(index, 'city', event.target.value)} /></label>
         <label>UF<select aria-label={`UF da parada ${stop.order}`} value={stop.state} onChange={event => editStop(index, 'state', event.target.value)}><option value="">Selecionar</option>{ROUTE_STATES.map(uf => <option key={uf}>{uf}</option>)}</select></label>
       </li>)}</ol>
-      <label className="sr-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Conferi a ordem e os endereços e autorizo compartilhar este roteiro com quem receber o link</label>
-      <button type="button" className="primary" disabled={!confirmed} onClick={publish}>Gerar link do roteiro</button>
+      <button type="button" className="primary" onClick={publish}>Salvar correções e gerar link</button>
     </fieldset>}
     {shared && <section className="card sr-share" aria-label="Link do motorista">
       <h3>{shared.title}</h3><p>Disponível até {new Date(shared.expires).toLocaleString('pt-BR')}. Copie agora; se perder o link, gere outro na lista.</p>

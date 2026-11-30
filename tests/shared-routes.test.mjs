@@ -9,7 +9,7 @@ function compile(entry) {
   const code = buildSync({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', write: false, external: ['pdfjs-dist', 'pdfjs-dist/*'] })
   return import(`data:text/javascript;base64,${Buffer.from(code.outputFiles[0].text).toString('base64')}`)
 }
-const { parseRouteCsv, parseRoutalPdf } = await compile('src/sharedRouteImport.ts')
+const { parseRouteCsv, parseRoutalPdf, completeSharedRoute } = await compile('src/sharedRouteImport.ts')
 const { validateRoute, routeNavigation } = await compile('src/sharedRoute.ts')
 
 test('Routal PDF extraction preserves every numbered stop across pages and rejects incomplete exports', async () => {
@@ -55,6 +55,69 @@ test('review requires municipality and UF and navigation safely encodes the sele
   assert.equal(new URL(links.waze).searchParams.get('q'), 'Rua A & B, 10 # fundos, Cidade Teste, SP, Brasil')
   assert.equal(new URL(links.google).searchParams.has('waypoints'), false)
   assert.throws(() => validateRoute({ title: 'Rota', stops: [{ ...stops[0], address: '中'.repeat(500) }] }), /longo demais/)
+})
+
+test('automatic completion resolves each CEP once, preserves order and number, and skips already complete CSV fields', async () => {
+  const input = { title: 'Automatica', stops: [
+    { order: 1, address: 'Rua B 30, complemento 2, 01001-000, Sao Paulo, Brazil', city: '', state: '' },
+    { order: 2, address: 'Rua A 10, 01001000', city: '', state: '' },
+    { order: 3, address: 'Rua Outra 4, 02002-000', city: '', state: 'SP' },
+    { order: 4, address: 'Rua Completa 9', city: 'Outra cidade', state: 'RJ' },
+  ] }
+  const original = structuredClone(input), calls = []
+  const result = await completeSharedRoute(input, { lookup: async cep => {
+    calls.push(cep)
+    return { street: 'Nao substituir', neighborhood: '', city: cep === '01001000' ? 'Cidade Um' : 'Cidade Dois', state: 'SP' }
+  } })
+  assert.deepEqual(result.issues, [])
+  assert.deepEqual(calls.sort(), ['01001000', '02002000'])
+  assert.deepEqual(result.draft.stops.map(stop => [stop.order, stop.address]), input.stops.map(stop => [stop.order, stop.address]))
+  assert.deepEqual(result.draft.stops.map(stop => stop.city), ['Cidade Um', 'Cidade Um', 'Cidade Dois', 'Outra cidade'])
+  assert.deepEqual(input, original)
+  assert.deepEqual(validateRoute(result.draft), result.draft)
+})
+
+test('automatic completion retains unresolved stops and never invents locality on missing, conflicting or unavailable CEPs', async () => {
+  const input = { title: 'Pendencias', stops: [
+    { order: 1, address: 'Rua B 30', city: '', state: '' },
+    { order: 2, address: 'Rua C 10, 01001-000 e 02002-000', city: '', state: '' },
+    { order: 3, address: 'Rua D 5, 03003-000', city: '', state: 'RJ' },
+    { order: 4, address: 'Rua E 10, 04004-000', city: '', state: '' },
+    { order: 5, address: 'Rua F 10, 05005-000', city: '', state: '' },
+    { order: 6, address: 'Rua Sem Numero, 06006-000', city: '', state: '' },
+  ] }
+  const result = await completeSharedRoute(input, { lookup: async cep => {
+    if (cep === '04004000') return null
+    if (cep === '05005000') throw new Error('Servico indisponivel')
+    return { street: '', neighborhood: '', city: 'Cidade Teste', state: 'SP' }
+  } })
+  assert.equal(result.issues.length, 6)
+  assert.match(result.issues[0].message, /Sem CEP/)
+  assert.match(result.issues[1].message, /Mais de um CEP/)
+  assert.match(result.issues[2].message, /divergem/)
+  assert.match(result.issues[3].message, /não encontrado/)
+  assert.match(result.issues[4].message, /indisponivel/)
+  assert.match(result.issues[5].message, /número/)
+  assert.deepEqual(result.draft, input)
+})
+
+test('CEP requests are bounded to three in flight and cancellation prevents completion', async () => {
+  const input = { title: 'Lote', stops: Array.from({ length: 9 }, (_, index) => ({ order: index + 1, address: `Rua ${index + 1}, ${String(index + 10000000)}`, city: '', state: '' })) }
+  let active = 0, maximum = 0
+  const result = await completeSharedRoute(input, { lookup: async () => {
+    active++; maximum = Math.max(maximum, active)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    active--
+    return { street: '', neighborhood: '', city: 'Cidade', state: 'SP' }
+  } })
+  assert.equal(maximum, 3)
+  assert.equal(result.issues.length, 0)
+  const controller = new AbortController()
+  const pending = completeSharedRoute(input, { signal: controller.signal, lookup: async () => {
+    controller.abort()
+    return { street: '', neighborhood: '', city: 'Cidade', state: 'SP' }
+  } })
+  await assert.rejects(pending, { name: 'AbortError' })
 })
 
 test('SQL lifecycle enforces permissions, private ownership, hashed links, expiry, renewal, revocation and idempotency', async () => {
