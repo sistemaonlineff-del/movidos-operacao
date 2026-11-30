@@ -1,0 +1,30 @@
+.shared-route-manager { min-width: 0; display: grid; gap: 1rem; }
+.shared-route-manager label { display: grid; gap: .4rem; min-width: 0; }
+.shared-route-manager input, .shared-route-manager select { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.sr-file input { width: 100%; }
+.sr-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.sr-review { min-width: 0; border: 1px solid #d5dfdf; }
+.sr-stop-review, .sr-saved { list-style: none; padding: 0; }
+.sr-stop-review li { display: grid; grid-template-columns: 80px minmax(160px, 2fr) minmax(100px, 1fr) 80px; align-items: end; gap: .75rem; border-bottom: 1px solid #d5dfdf; padding: 1rem 0; }
+.shared-route-manager .sr-check { display: flex; gap: .6rem; margin: 1rem 0; align-items: start; }
+.sr-check input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
+.sr-share input { width: 100%; }
+.sr-saved li { display: grid; gap: .65rem; padding: 1rem 0; border-bottom: 1px solid #d5dfdf; }
+.shared-route-driver { max-width: 720px; margin: 0 auto; padding: 1.25rem; font-family: "DM Sans", sans-serif; color: #173b3d; background: #f5fafa; min-height: 100dvh; box-sizing: border-box; overflow-wrap: anywhere; }
+.shared-route-driver h1 { font-size: 1.7rem; }
+.shared-route-driver p { line-height: 1.5; }
+.shared-route-driver button, .shared-route-driver a { display: inline-block; border: 1px solid #bfd4d4; border-radius: 8px; padding: .85rem 1rem; color: #07595c; background: white; font: inherit; text-decoration: none; cursor: pointer; min-height: 44px; }
+.shared-route-driver button:disabled { opacity: .5; cursor: default; }
+.sr-current { margin: 1rem 0; padding: 1rem; background: white; border: 1px solid #bfd4d4; border-radius: 12px; }
+.sr-current a { background: #087e83; color: white; font-weight: 600; }
+.sr-driver-stops { padding: 0; list-style: none; display: grid; gap: .6rem; }
+.sr-driver-stops button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.sr-driver-stops span { display: block; margin-top: .35rem; }
+.sr-driver-stops [aria-current="step"] { border: 2px solid #087e83; background: #e4f4f3; }
+.sr-error { color: #9d2020; }
+.sr-expiry { font-size: .85rem; }
+@media (max-width: 750px) {
+  .sr-stop-review li { grid-template-columns: minmax(0, 1fr) 80px; }
+  .sr-stop-review li > strong, .sr-stop-review li > label:first-of-type { grid-column: 1 / -1; }
+  .shared-route-driver .sr-actions > * { flex: 1 1 130px; text-align: center; }
+}
