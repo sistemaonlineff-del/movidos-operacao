@@ -20,6 +20,7 @@
     "test:financas-closing-browser": "node --import ./tests/financas-loader.mjs tests/financas-closing-browser.mjs",
     "test:drop-registration": "node --test --test-concurrency=1 tests/drop-registration-shared.test.mjs tests/drop-registration-api.test.mjs tests/drop-registration-database.test.mjs tests/drop-registration-browser.test.mjs",
     "test:cadastros": "node tests/cadastros-browser.mjs",
+    "test:shared-routes": "node --test --test-concurrency=1 tests/shared-routes.test.mjs tests/shared-routes-browser.test.mjs",
     "test:improvements": "node --test --test-concurrency=1 tests/cadastros-filters.test.mjs tests/postal-code.test.mjs tests/mais-envios.test.mjs tests/contract-pdf.test.mjs tests/employee-documents.test.mjs tests/optional-drop-name.test.mjs tests/registration-improvements.test.mjs"
   },
   "dependencies": {
@@ -35,6 +36,7 @@
     "lucide-react": "^0.468.0",
     "nodemailer": "^10.0.10",
     "papaparse": "^5.5.3",
+    "pdfjs-dist": "^6.4.299",
     "pizzip": "^3.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -50,7 +52,6 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.0.0",
-    "pdfjs-dist": "^6.4.299",
     "playwright": "^1.63.0",
     "typescript": "^5.0.0",
     "vite": "^6.0.0"

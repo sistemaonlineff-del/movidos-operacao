@@ -29,6 +29,8 @@ const FinanceiroVisuais = lazy(() => import("./FinanceiroVisuais"));
 const Funcionarios = lazy(() => import("./Funcionarios"));
 const Configuracoes = lazy(() => import("./Configuracoes"));
 const RouteManagement = lazy(() => import("./RouteManagement"));
+const SharedRouteManager = lazy(() => import("./SharedRouteManager"));
+const SharedRouteDriver = lazy(() => import("./SharedRouteDriver"));
 const ReadyMessages = lazy(() => import("./ReadyMessages"));
 const Documents = lazy(() => import("./Documents"));
 const PublicDropMap = lazy(() => import("./PublicDropMap"));
@@ -1070,6 +1072,7 @@ function App() {
   if (location.pathname === '/enviar-nf') return <Suspense fallback={<main>Carregando...</main>}><InvoiceUpload /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/cadastrar-drop') return <Suspense fallback={<main>Carregando...</main>}><PublicDropRegistration /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/mapa-drops') return <Suspense fallback={<main>Carregando mapa...</main>}><PublicDropMap /></Suspense>;
+  if (location.pathname.replace(/\/+$/, '') === '/roteiro') return <Suspense fallback={<main>Carregando roteiro...</main>}><SharedRouteDriver /></Suspense>;
   if (checking) return <main className="auth-page" />;
   if (!logged) return <Login onSuccess={() => setLogged(true)} />;
   const exit = async () => {
@@ -1171,6 +1174,7 @@ function App() {
         />
         <Route path="/leitor-etiquetas" element={<LabelReaderGate />} />
         <Route path="/rotas-entrega" element={<RouteManagementGate />} />
+        <Route path="/rotas-compartilhadas" element={<RouteManagementGate shared />} />
         <Route path="/mensagens" element={<ReadyMessages />} />
         <Route path="/documentos" element={<Documents />} />
         <Route path="*" element={<Navigate to="/" />} />
@@ -1234,6 +1238,7 @@ function SecureLayoutInner({
     "/documentos": "Documentos",
     "/leitor-etiquetas": "Leitor de etiquetas",
     "/rotas-entrega": "Rotas de entrega",
+    "/rotas-compartilhadas": "Roteiros compartilhados",
     "/mensagens": "Mensagens prontas",
   };
   if (loading) return <main className="auth-page">Carregando permissoes...</main>;
@@ -1402,6 +1407,9 @@ function SecureLayoutInner({
             </button>
           )}
           {canManageDeliveryRoutes && (
+            <button className={`${loc.pathname === "/rotas-compartilhadas" ? "active" : ""} nav-routes`} onClick={() => nav("/rotas-compartilhadas")}>Importar roteiro</button>
+          )}
+          {canManageDeliveryRoutes && (
             <button
               className={`${loc.pathname === "/rotas-entrega" ? "active" : ""} nav-routes`}
               onClick={() => nav("/rotas-entrega")}
@@ -1449,7 +1457,7 @@ function FinancasGate() {
   if (!canAccessFinancas) return <section className="card employee-locked"><h2>Acesso restrito</h2><p>Esta área está disponível somente para Fábio e Talita.</p></section>;
   return <Financas />;
 }
-function RouteManagementGate() {
+function RouteManagementGate({ shared = false }: { shared?: boolean }) {
   const { loading, canManageDeliveryRoutes } = useAccess();
   if (loading)
     return <section className="card">Carregando permissões...</section>;
@@ -1461,6 +1469,6 @@ function RouteManagementGate() {
         <p>Esta área está disponível somente para a conta autorizada.</p>
       </section>
     );
-  return <RouteManagement />;
+  return shared ? <SharedRouteManager /> : <RouteManagement />;
 }
 export default App;

@@ -2,6 +2,22 @@
 
 Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e Supabase.
 
+## Importacao de roteiros e link para motorista
+
+**Importar roteiro** no menu recebe PDF de rota do Routal (texto, tabela numerada e total de paradas) ou CSV com **Ordem** / **#** e **Endereco** / **Localizacao**. CSV aceita tambem **Municipio** / **Cidade** e **UF**. Cabecalhos com acentos sao aceitos. A ordem deve ser 1, 2, 3 e assim por diante, sem lacunas ou repeticoes; enderecos repetidos sao preservados. Limites: 200 paradas, 30 paginas e 10 MB. PDFs escaneados, tabelas nao reconhecidas ou total divergente sao bloqueados, sem importar parcialmente nem usar OCR externo. A exportacao CSV do provedor pode exigir adequar os cabecalhos ao formato documentado.
+
+O arquivo e lido localmente. Antes de gerar o link, a operadora confere nome, ordem, rua/numero, municipio e UF e confirma o compartilhamento. O PDF pode mostrar somente o estado: nao deduzimos municipio nem coordenadas pelo CEP. Os campos de municipio/UF em branco podem ser preenchidos em conjunto sem substituir os ja preenchidos. A sequencia nao e recalculada e nenhuma leitura, pacote ou registro da base de rotas e criado.
+
+O link `/roteiro#<segredo>` abre no celular sem login ou assinatura do Routal para o destinatario. Cada parada tem Google Maps e Waze. Os navegadores calculam o caminho ate **um destino**, nao importam o percurso completo do Routal; no Waze, sem coordenadas verificadas, pode ser necessario escolher o resultado da busca. Volte a lista para abrir a proxima parada. A posicao e guardada apenas neste navegador, sem comprovante de entrega ou rastreamento GPS. Nao ha geocodificacao, otimizacao ou API paga neste fluxo.
+
+**Implantacao obrigatoria:** apos backup, aplicar pessoalmente [20261130120000_shared_delivery_routes.sql](supabase/migrations/20261130120000_shared_delivery_routes.sql) antes do frontend. Exige a migracao existente `20261111230000_delegated_route_management.sql`. Usa Supabase RPC, sem nova funcao Vercel ou variavel de ambiente. A biblioteca PDF existente passa a dependencia de runtime, carregada apenas ao importar PDF.
+
+Somente contas ativas com a permissao existente de gerenciar rotas podem criar roteiros. Cada criador ve e gerencia apenas seus roteiros, com paginacao de 50. O segredo aleatorio de 256 bits fica no fragmento do link; apenas seu SHA-256 e armazenado no banco. A consulta publica retorna somente o roteiro correspondente e verifica validade, revogacao e acesso atual do criador. Sem acesso direto anonimo a tabela. Nao encaminhe o link a terceiros: quem o possui pode ler os enderecos.
+
+Links duram 7 dias. **Gerar novo link** renova por 7 dias e invalida o anterior; **Revogar link** bloqueia novas consultas. A pagina revalida ao voltar ao navegador e a cada minuto enquanto visivel; dados ja copiados ou uma navegacao ja aberta nao podem ser apagados remotamente. O segredo nao aparece na lista: copie apos gerar, ou gere um novo. Falhas de resposta mantem a tentativa fixa e **Repetir confirmacao** nao duplica o roteiro nem renova novamente o prazo. Fechar a tentativa descarta a conferencia local; confira a lista antes de criar outro.
+
+Validacao: `npm run test:shared-routes` executa parser, banco PGlite e navegador real com dados sinteticos, sem chamadas externas. Inclui PDF multipagina, CSV, ordem preservada, conferencia obrigatoria, resposta perdida, persistencia, celular sem login, permissoes, links expirados/revogados e renovacao. `npm run build` valida os tipos e o bundle. A leitura do PDF fornecido pela operadora tambem foi conferida localmente com suas 10 paradas, sem armazenar os enderecos no repositorio ou publica-los. Nenhuma migracao remota ou publicacao automatica.
+
 ## Datas de operacao em massa
 
 Em **Cadastros > DROP**, contas com **Editar cadastros** podem selecionar registros individuais ou todos da pagina e usar **Alterar datas em massa**. A selecao e limpa ao trocar filtros/pagina ou atualizar. Escolha inicio e/ou fim, confira a previa por ID/parceiro/responsavel e confirme. Por padrao, somente datas vazias sao preenchidas; desmarcar essa opcao substitui as datas dos campos marcados. Campos desmarcados nao mudam e a ferramenta nao apaga datas.
