@@ -4,16 +4,27 @@ import { createServer } from 'vite'
 import { chromium } from 'playwright'
 import { routeDatabase, asUser, owner, other, saveSql, manageSql, readSql, syntheticPdf } from './shared-route-harness.mjs'
 
-test('real UI and SQL: import-only PDF/CSV sharing, CEP recovery, idempotency and anonymous navigation', { timeout: 120000 }, async () => {
+const missingModernPdfApis = `
+  delete Promise.try;
+  delete Map.prototype.getOrInsertComputed;
+  delete Map.prototype.getOrInsert;
+  delete WeakMap.prototype.getOrInsertComputed;
+  delete WeakMap.prototype.getOrInsert;
+`
+
+for (const legacyBrowser of [false, true]) {
+test(`real UI and SQL (${legacyBrowser ? 'legacy browser APIs' : 'modern browser APIs'}): import-only PDF/CSV sharing, CEP recovery, idempotency and anonymous navigation`, { timeout: 120000 }, async () => {
   const db = await routeDatabase()
   const server = await createServer({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
   await server.listen()
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   const failures = [], external = [], requests = [], postalRequests = []
+  let legacyWorkerRequests = 0
   let lostResponse = false, unavailable = false, postalUnavailable = false
   async function context(userId, width = 1440) {
     const ctx = await browser.newContext({ viewport: { width, height: 850 }, isMobile: width < 600, serviceWorkers: 'block' })
+    if (legacyBrowser) await ctx.addInitScript({ content: missingModernPdfApis })
     if (userId) {
       const user = { id: userId, email: userId === owner ? 'manager@example.invalid' : 'viewer@example.invalid', aud: 'authenticated' }
       const jwt = ['header', Buffer.from(JSON.stringify({ sub: userId, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'), 'test'].join('.')
@@ -55,6 +66,11 @@ test('real UI and SQL: import-only PDF/CSV sharing, CEP recovery, idempotency an
         }
         if (url.origin === origin) {
           assert.ok(!url.pathname.startsWith('/api/'), `Unexpected API: ${url.pathname}`)
+          if (legacyBrowser && /\/pdf\.worker(?:\.min)?\.mjs$/.test(url.pathname)) {
+            const response = await route.fetch()
+            legacyWorkerRequests++
+            return route.fulfill({ response, body: missingModernPdfApis + await response.text() })
+          }
           return route.continue()
         }
         external.push(url.origin)
@@ -70,7 +86,9 @@ test('real UI and SQL: import-only PDF/CSV sharing, CEP recovery, idempotency an
     await admin.getByRole('heading', { name: 'Importar e compartilhar roteiro' }).waitFor()
     lostResponse = true
     await admin.getByLabel('Importar roteiro PDF ou CSV').setInputFiles({ name: 'Teste.pdf', mimeType: 'application/pdf', buffer: syntheticPdf(13) })
-    await admin.getByRole('alert').filter({ hasText: 'resposta pode ter sido perdida' }).waitFor()
+    try { await admin.getByRole('alert').waitFor() }
+    catch (error) { console.log('Import diagnostics:', await admin.locator('body').innerText(), failures); throw error }
+    assert.match(await admin.getByRole('alert').innerText(), /resposta pode ter sido perdida/)
     assert.equal(await admin.getByLabel('Endereço da parada 1', { exact: true }).inputValue(), 'Rua Sintetica 13 00000-001, Sao Paulo, Brazil')
     assert.equal(await admin.getByLabel('Endereço da parada 13', { exact: true }).inputValue(), 'Rua Sintetica 1 00000-001, Sao Paulo, Brazil')
     assert.equal(await admin.getByLabel('Município da parada 1', { exact: true }).inputValue(), 'Cidade Teste')
@@ -172,8 +190,10 @@ test('real UI and SQL: import-only PDF/CSV sharing, CEP recovery, idempotency an
     assert.equal(await admin.getByLabel('Município da parada 1', { exact: true }).count(), 0)
     assert.deepEqual(external, [])
     assert.deepEqual(failures, [])
+    if (legacyBrowser) assert.ok(legacyWorkerRequests > 0, 'Exercise the PDF worker without modern APIs too')
     assert.equal(requests.filter(req => req.path.endsWith('/save_shared_delivery_route')).length, 4)
     assert.ok(requests.filter(req => req.path.endsWith('/read_shared_delivery_route')).every(req => req.body.access_token && !req.path.includes(req.body.access_token)))
     await adminContext.close()
   } finally { await browser.close(); await server.close(); await db.close() }
 })
+}
