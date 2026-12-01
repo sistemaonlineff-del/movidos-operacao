@@ -22,6 +22,8 @@ Validacao: `npm run test:shared-routes` executa parser, banco PGlite e navegador
 
 Teste adicional no navegador com o PDF fornecido e ViaCEP real: as 10 paradas foram preparadas com municipio/UF sem nenhum preenchimento manual, usando 9 consultas de CEP (um CEP repetido). A gravacao foi simulada: nenhum roteiro real foi salvo ou compartilhado nesse teste.
 
+Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `legacy` oficial do PDF.js, que inclui suporte a funcoes JavaScript recentes ausentes em navegadores mais antigos. O teste de navegador remove `Promise.try` e os metodos novos de Map/WeakMap tanto da pagina quanto do worker; valida a importacao automatica e a geracao do link. Nao exige SQL novo nem preenchimento manual. Essa simulacao nao substitui a verificacao no iPhone fisico nem garante suporte a todas as versoes antigas de iOS; APIs minimas do PDF.js, como `Promise.withResolvers`, continuam necessarias.
+
 ## Datas de operacao em massa
 
 Em **Cadastros > DROP**, contas com **Editar cadastros** podem selecionar registros individuais ou todos da pagina e usar **Alterar datas em massa**. A selecao e limpa ao trocar filtros/pagina ou atualizar. Escolha inicio e/ou fim, confira a previa por ID/parceiro/responsavel e confirme. Por padrao, somente datas vazias sao preenchidas; desmarcar essa opcao substitui as datas dos campos marcados. Campos desmarcados nao mudam e a ferramenta nao apaga datas.
