@@ -24,6 +24,7 @@ test('Routal PDF extraction preserves every numbered stop across pages and rejec
     assert.equal(route.stops.length, 13)
     assert.equal(route.stops[0].address, 'Rua Sintetica 13 00000-001, Sao Paulo, Brazil')
     assert.equal(route.stops[12].address, 'Rua Sintetica 1 00000-001, Sao Paulo, Brazil')
+    assert.ok(route.stops.every(stop => !stop.address.includes('routal.com')))
     assert.ok(route.stops.every(stop => stop.city === '' && stop.state === ''))
     assert.throws(() => parseRoutalPdf(pages.slice(0, 1), 'Teste'), /conferir todas/)
     assert.throws(() => parseRoutalPdf([[]], 'Teste'), /não reconhecido/)

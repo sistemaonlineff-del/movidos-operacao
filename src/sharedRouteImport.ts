@@ -49,10 +49,11 @@ export function parseRoutalPdf(pages: PdfRouteItem[][], title: string): RouteDra
     const report = items.find(item => ['hora do relatorio', 'report time'].includes(normalized(item.text)))
     const number = items.find(item => item.text === '#' && location && Math.abs(item.y - location.y) < 3)
     if (!location || !report || !number || report.x <= location.x) throw new Error('PDF não reconhecido. Use o relatório de rota do Routal com tabela de paradas ou exporte CSV. PDFs escaneados não são aceitos.')
+    const footer = items.find(item => /^https?:\/\/(?:www\.)?routal\.com\/?$/i.test(item.text.trim()))
     const markers = items.filter(item => item.y < number.y - 5 && item.y > 40 && Math.abs(item.x - number.x) < 10 && /^\d+$/.test(item.text.trim())).sort((a, b) => b.y - a.y)
     markers.forEach((marker, index) => {
       const top = index === 0 ? location.y - 5 : (markers[index - 1].y + marker.y) / 2
-      const bottom = index === markers.length - 1 ? 40 : (marker.y + markers[index + 1].y) / 2
+      const bottom = index === markers.length - 1 ? Math.max(40, footer ? footer.y + 4 : 40) : (marker.y + markers[index + 1].y) / 2
       const address = items.filter(item => item.x >= location.x - 3 && item.x < report.x - 5 && item.y < top && item.y > bottom)
         .sort((a, b) => Math.abs(a.y - b.y) < 2 ? a.x - b.x : b.y - a.y).map(item => item.text).join(' ').replace(/\s+/g, ' ').trim()
       stops.push({ order: Number(marker.text), address, city: '', state: '' })
