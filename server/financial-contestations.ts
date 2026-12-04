@@ -97,12 +97,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!url || !key) return fail(503, 'Recebimento não configurado.')
     const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
     if (req.method === 'GET' && req.query.public === 'periods') {
-      const periods = await admin.from('financial_periods').select('id,label,partner,financial_view_id').eq('is_active', true).order('label', { ascending: false }).limit(300)
-      if (periods.error) return fail(503, 'Fechamentos indisponíveis.')
       const views = await admin.from('financial_views').select('id').eq('is_active', true)
       if (views.error) return fail(503, 'Fechamentos indisponíveis.')
       const active = new Set(views.data.map(view => view.id))
-      return res.status(200).json({ periods: periods.data.filter(period => !period.financial_view_id || active.has(period.financial_view_id)).map(period => ({ id: period.id, label: period.label, partner: period.partner })) })
+      const unique = new Map<string, { id: string; label: string }>()
+      for (let offset = 0; ; offset += 1000) {
+        const periods = await admin.from('financial_periods').select('id,label,financial_view_id').eq('is_active', true).order('label', { ascending: false }).order('id').range(offset, offset + 999)
+        if (periods.error) return fail(503, 'Fechamentos indisponíveis.')
+        for (const period of periods.data) {
+          if (!period.financial_view_id || active.has(period.financial_view_id)) {
+            const label = period.label.trim()
+            if (label && !unique.has(label.toLocaleUpperCase('pt-BR'))) unique.set(label.toLocaleUpperCase('pt-BR'), { id: period.id, label })
+          }
+        }
+        if (periods.data.length < 1000) break
+      }
+      return res.status(200).json({ periods: [...unique.values()] })
     }
     if (req.method === 'POST' && req.body?.mode === 'reserve') return res.status(200).json(await reserve(admin, req, key))
     if (req.method === 'POST' && req.body?.mode === 'finalize') {

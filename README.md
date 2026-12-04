@@ -29,6 +29,7 @@ Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `le
 ## Contestacoes de fechamento
 
 O link publico `/contestar-fechamento` recebe a sigla do DROP, o responsavel, um periodo existente no fechamento, varios Waybills ou sacas, observacoes e ate cinco comprovantes (fotos, PDF, MP4, MOV ou WEBM de ate 25 MB cada). Cada arquivo deve ser associado a um dos codigos informados. A pessoa recebe um protocolo. Os anexos ficam em armazenamento privado; a equipe financeira confere e baixa os arquivos no sistema, podendo registrar revisao ou rejeicao. O envio nao altera automaticamente extravios, pagamentos ou valores do fechamento.
+O seletor publico apresenta cada periodo uma unica vez, sem expor nomes de parceiros ou responsaveis cadastrados nos fechamentos.
 
 No painel interno, selecione DROP e periodo para baixar uma planilha CSV com codigo, observacoes, protocolo e nome de cada evidencia, ou um ZIP com a planilha e todos os comprovantes nomeados com DROP, codigo e protocolo. Lotes grandes sao divididos em partes de ate 150 MB; o navegador pode pedir autorizacao para varios downloads. Entradas antigas sem codigo por arquivo aparecem como `Codigo nao informado`, sem associacao inventada.
 

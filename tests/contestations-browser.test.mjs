@@ -30,7 +30,10 @@ test('public form uploads evidence directly, then private finance reviews withou
     assert.equal(url.hostname, 'synthetic-contest.supabase.co')
     if (url.pathname === '/auth/v1/user') return Response.json({ id: '33333333-3333-4333-8333-333333333333' })
     if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role: 'admin', is_active: true }])
-    if (url.pathname.endsWith('/financial_periods')) return Response.json([{ id: period, label: '35. 1Q', partner: 'iMile', financial_view_id: null }])
+    if (url.pathname.endsWith('/financial_periods')) return Response.json(url.searchParams.has('id')
+      ? [{ id: period, label: '35. 1Q', partner: 'Private Partner', financial_view_id: null }]
+      : [{ id: period, label: '35. 1Q', partner: 'Private Partner', financial_view_id: null },
+        { id: '55555555-5555-4555-8555-555555555555', label: '35. 1Q', partner: 'Other Private Name', financial_view_id: null }])
     if (url.pathname.endsWith('/financial_views')) return Response.json([])
     if (url.pathname.endsWith('/rpc/reserve_financial_contestation')) return Response.json(true)
     if (url.pathname.endsWith('/financial_contestations')) {
@@ -85,6 +88,8 @@ test('public form uploads evidence directly, then private finance reviews withou
     })
     const page = await context.newPage()
     await page.goto(`${base}/contestar-fechamento`)
+    await page.getByLabel('Fechamento').locator('option').nth(1).waitFor({ state: 'attached' })
+    assert.deepEqual(await page.getByLabel('Fechamento').locator('option').allTextContents(), ['Selecione o período', '35. 1Q'])
     await page.getByLabel('Sigla do DROP').fill('DRP')
     await page.getByLabel('Nome do responsável').fill('Maria')
     await page.getByLabel('Fechamento').selectOption(period)
