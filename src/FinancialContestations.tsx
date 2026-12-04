@@ -5,7 +5,7 @@ import { contestationCsv } from './contestationExport'
 import { evidenceDownloadName, evidenceFormat, evidenceType, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation } from './contestationShared'
 import './invoices.css'
 
-type Period = { id: string; label: string; partner: string }
+type Period = { id: string; label: string }
 type Submission = {
   id: string; financial_period_id: string; drop_name: string; responsible: string; period_label: string; identifiers: string[]
   observation: string; files: { name: string; path: string; size: number; digest: string; identifier?: string }[]
@@ -94,7 +94,7 @@ export function ContestationUpload() {
       <label>Sigla do DROP<input required maxLength={160} value={dropName} disabled={busy} onChange={event => setDropName(event.target.value)} /></label>
       <label>Nome do responsável<input required maxLength={160} value={responsible} disabled={busy} onChange={event => setResponsible(event.target.value)} /></label>
       <label>Fechamento<select required value={periodId} disabled={busy} onChange={event => setPeriodId(event.target.value)}>
-        <option value="">Selecione o período</option>{periods.map(period => <option key={period.id} value={period.id}>{period.label} · {period.partner}</option>)}
+        <option value="">Selecione o período</option>{periods.map(period => <option key={period.id} value={period.id}>{period.label}</option>)}
       </select></label>
       <label>Waybills ou sacas (um por linha; até 100)<textarea required rows={5} value={identifiers} disabled={busy} onChange={event => setIdentifiers(event.target.value)} /></label>
       <label>Observações ou explicações do DROP<textarea rows={4} maxLength={2000} value={observation} disabled={busy} onChange={event => setObservation(event.target.value)} /></label>
