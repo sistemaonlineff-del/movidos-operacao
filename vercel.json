@@ -1,6 +1,7 @@
 {
 	"rewrites": [
 		{ "source": "/api/label-dispatch", "destination": "/api/label-volume?__labelDispatch=1" },
+		{ "source": "/api/financial/contestations", "destination": "/api/financial/invoices?__financialContestations=1" },
 		{ "source": "/(.*)", "destination": "/index.html" }
 	]
 }

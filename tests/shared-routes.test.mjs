@@ -11,6 +11,19 @@ function compile(entry) {
 }
 const { parseRouteCsv, parseRoutalPdf, completeSharedRoute } = await compile('src/sharedRouteImport.ts')
 const { validateRoute, routeNavigation } = await compile('src/sharedRoute.ts')
+const { parseManualRoute, groupManualRoute } = await compile('src/sharedRouteManual.ts')
+
+test('manual address list preserves input order and groups nearby street labels without claiming driving optimization', () => {
+  const draft = validateRoute(parseManualRoute('Entregas', 'Rua Flores 120; Centro\nRua Arco 20; Jardim\nRua Flores 3; Centro\nRua Arco 2; Jardim', 'Várzea Paulista', 'SP'))
+  assert.deepEqual(draft.stops.map(stop => stop.address), ['Rua Flores 120, Centro', 'Rua Arco 20, Jardim', 'Rua Flores 3, Centro', 'Rua Arco 2, Jardim'])
+  const grouped = validateRoute(groupManualRoute(draft))
+  assert.deepEqual(grouped.stops.map(stop => stop.address), ['Rua Flores 3, Centro', 'Rua Flores 120, Centro', 'Rua Arco 2, Jardim', 'Rua Arco 20, Jardim'])
+  assert.deepEqual(grouped.stops.map(stop => stop.order), [1, 2, 3, 4])
+  assert.deepEqual(draft.stops.map(stop => stop.order), [1, 2, 3, 4])
+  assert.throws(() => parseManualRoute('Rota', 'Rua Flores; Centro', 'Várzea Paulista', 'SP'), /linha 1/)
+  assert.throws(() => parseManualRoute('Rota', 'Rua Flores 5', 'Várzea Paulista', 'SP'), /linha 1/)
+  assert.throws(() => parseManualRoute('Rota', Array.from({ length: 201 }, () => 'Rua Flores 5; Centro').join('\n'), 'Várzea Paulista', 'SP'), /200/)
+})
 
 test('Routal PDF extraction preserves every numbered stop across pages and rejects incomplete exports', async () => {
   const task = getDocument({ data: new Uint8Array(syntheticPdf(13)) })

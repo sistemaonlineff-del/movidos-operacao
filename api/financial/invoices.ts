@@ -4,6 +4,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import { buildDetails, financialPartner, key } from '../../src/financialData.js'
 import { PARTNERS } from '../../src/dropOptions.js'
+import contestationHandler from '../../server/financial-contestations.js'
 
 const bucket = 'financial-invoices'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -138,6 +139,7 @@ async function publicRequest(admin: SupabaseClient, token: string) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.query?.__financialContestations === '1') return contestationHandler(req, res)
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Referrer-Policy', 'no-referrer')
   if (!['GET', 'POST'].includes(req.method ?? '')) return res.status(405).json({ error: 'Método não permitido.' })

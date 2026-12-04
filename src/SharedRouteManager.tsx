@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { supabase } from './lib/supabase'
 import { completeSharedRoute, importSharedRoute } from './sharedRouteImport'
+import { groupManualRoute, parseManualRoute } from './sharedRouteManual'
 import { ROUTE_STATES, routeToken, validateRoute, type ManagedRoute, type RouteDraft, type RouteStop } from './sharedRoute'
 import './shared-route.css'
 
@@ -18,9 +19,12 @@ function errorMessage(error: unknown) {
 
 export default function SharedRouteManager() {
   const [draft, setDraft] = useState<RouteDraft | null>(null)
+  const [manualDraft, setManualDraft] = useState(false)
   const [issues, setIssues] = useState<{ order: number; message: string }[]>([])
   const importController = useRef<AbortController | null>(null)
   const [city, setCity] = useState(''), [state, setState] = useState('')
+  const [manualTitle, setManualTitle] = useState(''), [manualLines, setManualLines] = useState('')
+  const [manualCity, setManualCity] = useState('Várzea Paulista'), [manualState, setManualState] = useState('SP')
   const [busy, setBusy] = useState(false), busyRef = useRef(false)
   const [error, setError] = useState(''), [listError, setListError] = useState(''), [message, setMessage] = useState('')
   const [pending, setPending] = useState<Pending | null>(null)
@@ -50,7 +54,7 @@ export default function SharedRouteManager() {
     try {
       const next = await read()
       controller.signal.throwIfAborted()
-      setDraft(next); setCity(''); setState('')
+      setDraft(next); setManualDraft(false); setCity(''); setState('')
       const result = await completeSharedRoute(next, { signal: controller.signal, onProgress: (completed, total) => setMessage(`Preparando endereços: ${completed} de ${total} paradas…`) })
       controller.signal.throwIfAborted()
       setDraft(result.draft); setIssues(result.issues); setMessage('')
@@ -72,6 +76,34 @@ export default function SharedRouteManager() {
   const editStop = (index: number, field: keyof Omit<RouteStop, 'order'>, value: string) => {
     setDraft(current => current && ({ ...current, stops: current.stops.map((stop, position) => position === index ? { ...stop, [field]: value } : stop) }))
   }
+  const makeManualDraft = () => {
+    if (busyRef.current || pending) return
+    try {
+      const next = parseManualRoute(manualTitle, manualLines, manualCity, manualState)
+      const checked = validateRoute(next)
+      if (draft && !window.confirm('Substituir o roteiro pendente pela lista digitada?')) return
+      setDraft(checked); setManualDraft(true); setIssues([]); setShared(null); setError(''); setMessage('Confira a ordem e os endereços antes de gerar o link.')
+    } catch (failure) { setError(errorMessage(failure)) }
+  }
+  const groupDraft = () => {
+    if (!draft) return
+    try {
+      setDraft(groupManualRoute(draft))
+      setIssues([]); setError('')
+      setMessage('Agrupado por bairro, rua e número. Isso não calcula distância nem trânsito; confira a ordem antes de compartilhar.')
+    } catch (failure) { setError(errorMessage(failure)) }
+  }
+  const moveStop = (index: number, offset: number) => {
+    setDraft(current => {
+      if (!current || index + offset < 0 || index + offset >= current.stops.length) return current
+      const stops = [...current.stops]
+      const selected = stops[index]
+      stops[index] = stops[index + offset]
+      stops[index + offset] = selected
+      return { ...current, stops: stops.map((stop, position) => ({ ...stop, order: position + 1 })) }
+    })
+    setIssues([]); setError('')
+  }
   const saveAttempt = async (job: Pending) => {
     setPending(job); setError(''); setMessage(''); setShared(null)
     try {
@@ -86,7 +118,7 @@ export default function SharedRouteManager() {
         setShared({ url: `${window.location.origin}/roteiro#${job.token}`, title: job.action === 'create' ? job.draft.title : job.title, expires: result.data.expires_at })
         setMessage(job.action === 'create' ? 'Roteiro salvo. Copie o link abaixo para o motorista.' : 'Novo link gerado. O link anterior deixou de funcionar.')
       }
-      if (job.action === 'create') { setDraft(null); setIssues([]) }
+      if (job.action === 'create') { setDraft(null); setManualDraft(false); setIssues([]) }
       setPending(null); setRefresh(value => value + 1)
     } catch (failure) { setError(`${errorMessage(failure)} A resposta pode ter sido perdida após a gravação. Use Repetir confirmação para consultar a mesma tentativa sem duplicar.`) }
   }
@@ -109,6 +141,15 @@ export default function SharedRouteManager() {
   return <section className="shared-route-manager">
     <h2>Importar e compartilhar roteiro</h2>
     <p>Use uma rota já organizada no Routal. O sistema mantém a sequência do arquivo e não recalcula a melhor ordem.</p>
+    <fieldset className="card sr-manual">
+      <legend>Montar roteiro sem PDF</legend>
+      <p>Digite um endereço por linha no formato Rua e número; bairro. Município e UF podem ser ajustados abaixo. Não precisa de foto nem CEP.</p>
+      <label>Nome do roteiro<input value={manualTitle} maxLength={120} disabled={busy || !!pending} onChange={event => setManualTitle(event.target.value)} /></label>
+      <label>Endereços<textarea aria-label="Endereços do roteiro" rows={6} value={manualLines} disabled={busy || !!pending} placeholder={'Rua Princesa Isabel 84; Centro\nRua das Flores 120; Jardim Exemplo'} onChange={event => setManualLines(event.target.value)} /></label>
+      <div className="sr-actions"><label>Município<input value={manualCity} maxLength={100} disabled={busy || !!pending} onChange={event => setManualCity(event.target.value)} /></label><label>UF<select value={manualState} disabled={busy || !!pending} onChange={event => setManualState(event.target.value)}>{ROUTE_STATES.map(uf => <option key={uf}>{uf}</option>)}</select></label></div>
+      <button type="button" disabled={busy || !!pending} onClick={makeManualDraft}>Conferir lista</button>
+      <p>O agrupamento gratuito por bairro e rua não conhece a distância real das vias. Não é uma otimização do Google.</p>
+    </fieldset>
     <p>Importe e receba o link pronto. Município e UF são completados pelo CEP automaticamente. Só pedimos correção se houver alguma pendência.</p>
     <p>Ao importar, você autoriza salvar o roteiro e gerar um link de acesso aos endereços por 7 dias. Somente os CEPs necessários são consultados no ViaCEP; o arquivo é lido neste navegador. Nenhuma entrega é cadastrada na bipagem.</p>
     <label className="sr-file">Importar e gerar link<input type="file" accept=".pdf,.csv" aria-label="Importar roteiro PDF ou CSV" disabled={busy || !!pending} onChange={event => void importFile(event)} /></label>
@@ -124,10 +165,11 @@ export default function SharedRouteManager() {
       <button onClick={() => { setPending(null); setDraft(null); setIssues([]); setError(''); setRefresh(value => value + 1); }}>Fechar tentativa e conferir lista</button>
     </div>}
     {draft && !busy && <fieldset disabled={!!pending} className="card sr-review">
-      <legend>Importação pendente · {draft.stops.length} paradas</legend>
+      <legend>Roteiro pendente · {draft.stops.length} paradas</legend>
       <label>Nome do roteiro<input value={draft.title} maxLength={120} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
       <p>Os campos identificados já foram preenchidos. Corrija as pendências ou repita a consulta se o serviço de CEP estava indisponível.</p>
-      <button type="button" onClick={() => void prepare(async () => draft)}>Tentar completar automaticamente</button>
+      {!manualDraft && <button type="button" onClick={() => void prepare(async () => draft)}>Tentar completar automaticamente</button>}
+      {manualDraft && <button type="button" onClick={groupDraft}>Agrupar por bairro e rua</button>}
       <div className="sr-actions">
         <label>Município para campos vazios<input value={city} maxLength={100} onChange={event => setCity(event.target.value)} /></label>
         <label>UF para campos vazios<select aria-label="UF para campos vazios" value={state} onChange={event => setState(event.target.value)}><option value="">Selecionar</option>{ROUTE_STATES.map(uf => <option key={uf}>{uf}</option>)}</select></label>
@@ -139,6 +181,7 @@ export default function SharedRouteManager() {
         <label>Endereço<input aria-label={`Endereço da parada ${stop.order}`} value={stop.address} maxLength={600} onChange={event => editStop(index, 'address', event.target.value)} /></label>
         <label>Município<input aria-label={`Município da parada ${stop.order}`} value={stop.city} maxLength={100} onChange={event => editStop(index, 'city', event.target.value)} /></label>
         <label>UF<select aria-label={`UF da parada ${stop.order}`} value={stop.state} onChange={event => editStop(index, 'state', event.target.value)}><option value="">Selecionar</option>{ROUTE_STATES.map(uf => <option key={uf}>{uf}</option>)}</select></label>
+        <div className="sr-order"><button type="button" disabled={index === 0} onClick={() => moveStop(index, -1)} aria-label={`Mover parada ${stop.order} para cima`}>↑</button><button type="button" disabled={index === draft.stops.length - 1} onClick={() => moveStop(index, 1)} aria-label={`Mover parada ${stop.order} para baixo`}>↓</button></div>
       </li>)}</ol>
       <button type="button" className="primary" onClick={publish}>Salvar correções e gerar link</button>
     </fieldset>}

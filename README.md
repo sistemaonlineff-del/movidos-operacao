@@ -6,6 +6,8 @@ Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e S
 
 **Importar roteiro** no menu recebe PDF de rota do Routal (texto, tabela numerada e total de paradas) ou CSV com **Ordem** / **#** e **Endereco** / **Localizacao**. CSV aceita tambem **Municipio** / **Cidade** e **UF**. Cabecalhos com acentos sao aceitos. A ordem deve ser 1, 2, 3 e assim por diante, sem lacunas ou repeticoes; enderecos repetidos sao preservados. Limites: 200 paradas, 30 paginas e 10 MB. PDFs escaneados, tabelas nao reconhecidas ou total divergente sao bloqueados, sem importar parcialmente nem usar OCR externo. A exportacao CSV do provedor pode exigir adequar os cabecalhos ao formato documentado.
 
+Sem PDF, **Montar roteiro sem PDF** aceita uma linha por parada no formato `Rua e numero; bairro`, com municipio e UF informados (por padrao Varzea Paulista/SP). **Agrupar por bairro e rua** ordena bairros e ruas alfabeticamente e numeros da mesma rua em ordem crescente; confira a sequencia e use as setas para ajustar antes de gerar o link. Este agrupamento gratuito nao calcula distancias, vias ou transito e nao deve ser apresentado como a melhor rota do Google.
+
 **Importar e gerar link** prepara o roteiro automaticamente: le o arquivo, completa municipio/UF ausentes pelo CEP e salva o link, sem formulario ou checkbox no caminho normal. Usa a consulta ViaCEP ja existente, enviando somente o CEP, sem arquivo, numero da casa, credenciais ou referencia da pagina. Cada CEP e consultado uma vez por importacao, com ate tres consultas simultaneas e timeout. Campos de municipio/UF ja completos sao preservados e dispensam consulta. Rua, numero, complemento, CEP e sequencia do arquivo nao sao reescritos.
 
 Ao selecionar o arquivo, a operadora autoriza criar o link, conforme aviso junto ao seletor. Se faltar CEP e municipio/UF, houver mais de um CEP, conflito com campos preenchidos, numero ausente ou falha na consulta, o roteiro inteiro permanece pendente e nenhum link e criado. Os dados resolvidos ficam preenchidos; **Tentar completar automaticamente** repete as consultas necessarias, ou **Salvar correcoes e gerar link** conclui apos correcao manual das excecoes. Nao inventamos localidade nem coordenadas, e consultar o CEP nao verifica a existencia de cada numero de porta. Sair da tela durante a leitura/consulta cancela a preparacao e impede iniciar a gravacao. Nenhuma leitura, pacote ou registro da base de rotas e criado.
@@ -23,6 +25,12 @@ Validacao: `npm run test:shared-routes` executa parser, banco PGlite e navegador
 Teste adicional no navegador com o PDF fornecido e ViaCEP real: as 10 paradas foram preparadas com municipio/UF sem nenhum preenchimento manual, usando 9 consultas de CEP (um CEP repetido). A gravacao foi simulada: nenhum roteiro real foi salvo ou compartilhado nesse teste.
 
 Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `legacy` oficial do PDF.js, que inclui suporte a funcoes JavaScript recentes ausentes em navegadores mais antigos. O teste de navegador remove `Promise.try` e os metodos novos de Map/WeakMap tanto da pagina quanto do worker; valida a importacao automatica e a geracao do link. Nao exige SQL novo nem preenchimento manual. Essa simulacao nao substitui a verificacao no iPhone fisico nem garante suporte a todas as versoes antigas de iOS; APIs minimas do PDF.js, como `Promise.withResolvers`, continuam necessarias.
+
+## Contestacoes de fechamento
+
+O link publico `/contestar-fechamento` recebe a sigla do DROP, o responsavel, um periodo existente no fechamento, varios Waybills ou sacas e ate cinco comprovantes compartilhados (fotos, PDF, MP4, MOV ou WEBM de ate 25 MB cada). A pessoa recebe um protocolo. Os anexos ficam em armazenamento privado; a equipe financeira confere e baixa os arquivos no sistema, podendo registrar revisao ou rejeicao. O envio nao altera automaticamente extravios, pagamentos ou valores do fechamento.
+
+Para publicar, aplique `supabase/migrations/20261203120000_financial_contestations.sql` no Supabase, confira se o limite global de uploads do projeto aceita arquivos de 25 MB e publique frontend e API juntos. Nao divulgue o link antes da migracao e do deploy. O acesso publico e compartilhado; repasse somente a quem deve enviar evidencias e mantenha a conferencia interna.
 
 ## Datas de operacao em massa
 

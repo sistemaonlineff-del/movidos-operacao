@@ -20,6 +20,8 @@ const Financeiro = lazy(() => import("./Financeiro"));
 const Financas = lazy(() => import("./financas/App"));
 const FinancialInvoices = lazy(() => import("./FinancialInvoices"));
 const InvoiceUpload = lazy(() => import("./FinancialInvoices").then(module => ({ default: module.InvoiceUpload })));
+const FinancialContestations = lazy(() => import("./FinancialContestations"));
+const ContestationUpload = lazy(() => import("./FinancialContestations").then(module => ({ default: module.ContestationUpload })));
 const PublicDropRegistration = lazy(() => import("./PublicDropRegistration"));
 const DropRegistrationReview = lazy(() => import("./DropRegistrationReview"));
 const LabelReaderPortal = lazy(() => import("./LabelReaderPortal"));
@@ -1070,6 +1072,7 @@ function App() {
     return () => listener.subscription.unsubscribe();
   }, []);
   if (location.pathname === '/enviar-nf') return <Suspense fallback={<main>Carregando...</main>}><InvoiceUpload /></Suspense>;
+  if (location.pathname.replace(/\/+$/, '') === '/contestar-fechamento') return <Suspense fallback={<main>Carregando...</main>}><ContestationUpload /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/cadastrar-drop') return <Suspense fallback={<main>Carregando...</main>}><PublicDropRegistration /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/mapa-drops') return <Suspense fallback={<main>Carregando mapa...</main>}><PublicDropMap /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/roteiro') return <Suspense fallback={<main>Carregando roteiro...</main>}><SharedRouteDriver /></Suspense>;
@@ -1108,6 +1111,7 @@ function App() {
         <Route path="/financas/*" element={<FinancasGate />} />
         <Route path="/financeiro/mais-envios/*" element={<Guard permission="financeiro_view"><MaisEnviosFinanceiro /></Guard>} />
         <Route path="/financeiro/notas-fiscais" element={<Guard permission="financeiro_view"><FinancialInvoices /></Guard>} />
+        <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
         <Route
           path="/financeiro"
           element={
@@ -1227,6 +1231,7 @@ function SecureLayoutInner({
     "/cadastros/mais-envios/novo": "Cadastro Mais Envios",
     "/financeiro": "Fechamento",
     "/financeiro/notas-fiscais": "Notas fiscais",
+    "/financeiro/contestacoes": "Contestações",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
     "/financeiro/pagamento-total": "Pagamento Total",
@@ -1377,6 +1382,7 @@ function SecureLayoutInner({
                     <button type="button" className={loc.pathname === "/financeiro/mais-envios/pagamento-detalhes" ? "sub-active" : ""} onClick={() => nav("/financeiro/mais-envios/pagamento-detalhes")}>Pagamento detalhes</button>
                   </div>}
                   <button className={loc.pathname === '/financeiro/notas-fiscais' ? 'sub-active' : ''} onClick={() => nav('/financeiro/notas-fiscais')}>Notas Fiscais Drops</button>
+                  <button className={loc.pathname === '/financeiro/contestacoes' ? 'sub-active' : ''} onClick={() => nav('/financeiro/contestacoes')}>Contestações</button>
                 </div>
               )}
             </>

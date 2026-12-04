@@ -1,0 +1,58 @@
+export const CONTESTATION_BUCKET = 'financial-contestations'
+export const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024
+export const MAX_EVIDENCE_FILES = 5
+
+const formats: Record<string, { extension: string; mime: string }> = {
+  jpg: { extension: 'jpg', mime: 'image/jpeg' },
+  jpeg: { extension: 'jpg', mime: 'image/jpeg' },
+  png: { extension: 'png', mime: 'image/png' },
+  webp: { extension: 'webp', mime: 'image/webp' },
+  pdf: { extension: 'pdf', mime: 'application/pdf' },
+  mp4: { extension: 'mp4', mime: 'video/mp4' },
+  mov: { extension: 'mov', mime: 'video/quicktime' },
+  webm: { extension: 'webm', mime: 'video/webm' },
+}
+
+export function evidenceFormat(name: string, type: string) {
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase()
+  const format = extension && formats[extension]
+  return format && format.mime === type ? format : null
+}
+export function evidenceType(name: string) {
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase()
+  return extension && formats[extension]?.mime || ''
+}
+
+export function evidenceMatches(content: Uint8Array, type: string) {
+  const bytes = Buffer.from(content)
+  if (type === 'image/jpeg') return bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) && bytes.subarray(-2).equals(Buffer.from([0xff, 0xd9]))
+  if (type === 'image/png') return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  if (type === 'image/webp') return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
+  if (type === 'application/pdf') return bytes.toString('ascii', 0, 5) === '%PDF-' && bytes.subarray(-1024).includes(Buffer.from('%%EOF'))
+  if (type === 'video/mp4' || type === 'video/quicktime') return bytes.toString('ascii', 4, 8) === 'ftyp' && (type === 'video/mp4' ? !bytes.toString('ascii', 8, 12).startsWith('qt') : bytes.toString('ascii', 8, 12) === 'qt  ')
+  if (type === 'video/webm') return bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && bytes.includes(Buffer.from('webm'))
+  return false
+}
+
+export type EvidenceManifest = { name: string; type: string; size: number; digest: string }
+export function validateContestation(input: Record<string, unknown>) {
+  const dropName = typeof input.dropName === 'string' ? input.dropName.trim() : ''
+  const responsible = typeof input.responsible === 'string' ? input.responsible.trim() : ''
+  const periodId = input.periodId
+  const rawIds = input.identifiers
+  if (!dropName || dropName.length > 160 || !responsible || responsible.length > 160 ||
+    typeof periodId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(periodId) ||
+    !Array.isArray(rawIds) || !rawIds.length || rawIds.length > 100) throw new Error('Preencha DROP, responsável, fechamento e até 100 identificadores.')
+  const identifiers = rawIds.map(value => typeof value === 'string' ? value.trim() : '')
+  if (identifiers.some(value => !value || value.length > 120 || /[\x00-\x1f]/.test(value)) ||
+    new Set(identifiers.map(value => value.toLocaleUpperCase('pt-BR'))).size !== identifiers.length) throw new Error('Informe Waybills/sacas distintos e válidos.')
+  if (!Array.isArray(input.files) || input.files.length > MAX_EVIDENCE_FILES) throw new Error('Selecione até 5 arquivos.')
+  const files: EvidenceManifest[] = input.files.map((file: EvidenceManifest) => {
+    if (!file || typeof file.name !== 'string' || file.name.length > 150 || /[\x00-\x1f/\\]/.test(file.name) ||
+      typeof file.type !== 'string' || !evidenceFormat(file.name, file.type) ||
+      !Number.isInteger(file.size) || file.size < 1 || file.size > MAX_EVIDENCE_BYTES ||
+      typeof file.digest !== 'string' || !/^[a-f0-9]{64}$/.test(file.digest)) throw new Error('Arquivo inválido: formato ou tamanho não permitido (25 MB por arquivo).')
+    return { name: file.name, type: file.type, size: file.size, digest: file.digest }
+  })
+  return { dropName, responsible, periodId, identifiers, files }
+}
