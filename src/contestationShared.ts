@@ -34,15 +34,26 @@ export function evidenceMatches(content: Uint8Array, type: string) {
   return false
 }
 
-export type EvidenceManifest = { name: string; type: string; size: number; digest: string }
+export type EvidenceManifest = { name: string; type: string; size: number; digest: string; identifier: string }
+const safeName = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^[_\.]+|[_\.]+$/g, '').slice(0, 70) || 'sem_nome'
+export const safeContestationName = safeName
+export function evidenceDownloadName(drop: string, identifier: string | undefined, name: string, protocol: string, index: number) {
+  const extension = evidenceFormat(name, evidenceType(name))?.extension
+  if (!extension) throw new Error('Formato de evidência inválido.')
+  return `${safeName(drop)}_${safeName(identifier || 'sem_codigo')}_${protocol.slice(0, 8)}_${index + 1}_${safeName(name.replace(/\.[^.]+$/, ''))}.${extension}`
+}
+
 export function validateContestation(input: Record<string, unknown>) {
-  const dropName = typeof input.dropName === 'string' ? input.dropName.trim() : ''
+  const dropName = typeof input.dropName === 'string' ? input.dropName.trim().replace(/\s+/g, ' ').toLocaleUpperCase('pt-BR') : ''
   const responsible = typeof input.responsible === 'string' ? input.responsible.trim() : ''
+  if (input.observation !== undefined && typeof input.observation !== 'string') throw new Error('Observações inválidas.')
+  const observation = typeof input.observation === 'string' ? input.observation.trim() : ''
   const periodId = input.periodId
   const rawIds = input.identifiers
   if (!dropName || dropName.length > 160 || !responsible || responsible.length > 160 ||
     typeof periodId !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(periodId) ||
-    !Array.isArray(rawIds) || !rawIds.length || rawIds.length > 100) throw new Error('Preencha DROP, responsável, fechamento e até 100 identificadores.')
+    !Array.isArray(rawIds) || !rawIds.length || rawIds.length > 100 ||
+    observation.length > 2000) throw new Error('Preencha DROP, responsável, fechamento e até 100 identificadores; observações devem ter até 2000 caracteres.')
   const identifiers = rawIds.map(value => typeof value === 'string' ? value.trim() : '')
   if (identifiers.some(value => !value || value.length > 120 || /[\x00-\x1f]/.test(value)) ||
     new Set(identifiers.map(value => value.toLocaleUpperCase('pt-BR'))).size !== identifiers.length) throw new Error('Informe Waybills/sacas distintos e válidos.')
@@ -51,8 +62,10 @@ export function validateContestation(input: Record<string, unknown>) {
     if (!file || typeof file.name !== 'string' || file.name.length > 150 || /[\x00-\x1f/\\]/.test(file.name) ||
       typeof file.type !== 'string' || !evidenceFormat(file.name, file.type) ||
       !Number.isInteger(file.size) || file.size < 1 || file.size > MAX_EVIDENCE_BYTES ||
-      typeof file.digest !== 'string' || !/^[a-f0-9]{64}$/.test(file.digest)) throw new Error('Arquivo inválido: formato ou tamanho não permitido (25 MB por arquivo).')
-    return { name: file.name, type: file.type, size: file.size, digest: file.digest }
+      typeof file.digest !== 'string' || !/^[a-f0-9]{64}$/.test(file.digest) ||
+      typeof file.identifier !== 'string' || !identifiers.includes(file.identifier))
+      throw new Error('Cada arquivo precisa indicar um Waybill ou saca informado; confira formato e tamanho (até 25 MB).')
+    return { name: file.name, type: file.type, size: file.size, digest: file.digest, identifier: file.identifier }
   })
-  return { dropName, responsible, periodId, identifiers, files }
+  return { dropName, responsible, periodId, identifiers, observation, files }
 }

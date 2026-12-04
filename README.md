@@ -28,9 +28,11 @@ Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `le
 
 ## Contestacoes de fechamento
 
-O link publico `/contestar-fechamento` recebe a sigla do DROP, o responsavel, um periodo existente no fechamento, varios Waybills ou sacas e ate cinco comprovantes compartilhados (fotos, PDF, MP4, MOV ou WEBM de ate 25 MB cada). A pessoa recebe um protocolo. Os anexos ficam em armazenamento privado; a equipe financeira confere e baixa os arquivos no sistema, podendo registrar revisao ou rejeicao. O envio nao altera automaticamente extravios, pagamentos ou valores do fechamento.
+O link publico `/contestar-fechamento` recebe a sigla do DROP, o responsavel, um periodo existente no fechamento, varios Waybills ou sacas, observacoes e ate cinco comprovantes (fotos, PDF, MP4, MOV ou WEBM de ate 25 MB cada). Cada arquivo deve ser associado a um dos codigos informados. A pessoa recebe um protocolo. Os anexos ficam em armazenamento privado; a equipe financeira confere e baixa os arquivos no sistema, podendo registrar revisao ou rejeicao. O envio nao altera automaticamente extravios, pagamentos ou valores do fechamento.
 
-Para publicar, aplique `supabase/migrations/20261203120000_financial_contestations.sql` no Supabase, confira se o limite global de uploads do projeto aceita arquivos de 25 MB e publique frontend e API juntos. Nao divulgue o link antes da migracao e do deploy. O acesso publico e compartilhado; repasse somente a quem deve enviar evidencias e mantenha a conferencia interna.
+No painel interno, selecione DROP e periodo para baixar uma planilha CSV com codigo, observacoes, protocolo e nome de cada evidencia, ou um ZIP com a planilha e todos os comprovantes nomeados com DROP, codigo e protocolo. Lotes grandes sao divididos em partes de ate 150 MB; o navegador pode pedir autorizacao para varios downloads. Entradas antigas sem codigo por arquivo aparecem como `Codigo nao informado`, sem associacao inventada.
+
+Para publicar, aplique `supabase/migrations/20261203120000_financial_contestations.sql` e depois `supabase/migrations/20261203230000_contestation_observations.sql` no Supabase (a segunda tambem serve se a primeira ja foi aplicada). Confira se o limite global de uploads do projeto aceita arquivos de 25 MB e publique frontend e API juntos. Nao divulgue o link antes da migracao e do deploy. O acesso publico e compartilhado; repasse somente a quem deve enviar evidencias e mantenha a conferencia interna.
 
 ## Datas de operacao em massa
 

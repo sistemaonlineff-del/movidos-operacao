@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import PizZip from 'pizzip'
 
 test('public form uploads evidence directly, then private finance reviews without changing amounts', async () => {
   const period = '22222222-2222-4222-8222-222222222222'
@@ -38,7 +39,7 @@ test('public form uploads evidence directly, then private finance reviews withou
       return Response.json(record ? [record] : [])
     }
     if (url.pathname.includes('/storage/v1/object/upload/sign/')) return Response.json({ url: '/signed?token=test-token' })
-    if (url.pathname.includes('/storage/v1/object/sign/')) { downloaded = true; return Response.json({ signedURL: '/private-download' }) }
+    if (url.pathname.includes('/storage/v1/object/sign/')) { downloaded = true; return Response.json({ signedURL: '/private-download?token=test-token' }) }
     if (url.pathname.includes('/storage/v1/object/financial-contestations/')) {
       const path = url.pathname.split('/financial-contestations/')[1]
       return storage.has(path) ? new Response(storage.get(path)) : Response.json({ error: 'missing' }, { status: 404 })
@@ -75,30 +76,57 @@ test('public form uploads evidence directly, then private finance reviews withou
   try {
     browser = await chromium.launch({ channel: 'msedge', headless: true })
     const context = await browser.newContext()
-    await context.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort())
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (url.origin === base) return route.continue()
+      if (url.hostname === 'synthetic-contest.supabase.co' && url.pathname.endsWith('/private-download'))
+        return route.fulfill({ status: 200, body: url.searchParams.get('download')?.includes('SACA2') ? Buffer.from('%PDF-1.7\nSecond evidence\n%%EOF') : Buffer.from('%PDF-1.7\nSynthetic evidence\n%%EOF'), headers: { 'Access-Control-Allow-Origin': '*' } })
+      return route.abort()
+    })
     const page = await context.newPage()
     await page.goto(`${base}/contestar-fechamento`)
     await page.getByLabel('Sigla do DROP').fill('DRP')
     await page.getByLabel('Nome do responsável').fill('Maria')
     await page.getByLabel('Fechamento').selectOption(period)
     await page.getByLabel(/Waybills ou sacas/).fill('WB1\nSACA2')
+    await page.getByLabel('Observações ou explicações do DROP').fill('Vídeo da primeira entrega')
     const file = Buffer.from('%PDF-1.7\nSynthetic evidence\n%%EOF')
-    await page.getByLabel(/Evidências compartilhadas/).setInputFiles({ name: 'prova.pdf', mimeType: 'application/pdf', buffer: file })
+    const secondFile = Buffer.from('%PDF-1.7\nSecond evidence\n%%EOF')
+    await page.getByLabel(/^Evidências/).setInputFiles([
+      { name: 'prova.pdf', mimeType: 'application/pdf', buffer: file },
+      { name: 'segunda.pdf', mimeType: 'application/pdf', buffer: secondFile },
+    ])
+    await page.getByLabel('Código referente a prova.pdf').selectOption('WB1')
+    await page.getByLabel('Código referente a segunda.pdf').selectOption('SACA2')
     await page.getByRole('button', { name: 'Enviar contestação' }).click()
     await page.getByRole('status').filter({ hasText: 'Contestação recebida' }).waitFor()
     assert.equal(record.status, 'pending')
     assert.deepEqual(record.identifiers, ['WB1', 'SACA2'])
-    assert.equal(storage.size, 1)
+    assert.equal(record.observation, 'Vídeo da primeira entrega')
+    assert.equal(record.files[0].identifier, 'WB1')
+    assert.equal(record.files[1].identifier, 'SACA2')
+    assert.equal(storage.size, 2)
     assert.ok(apiCalls.every(call => call.size < 65536), 'evidence never passes through API')
     await page.goto(`${base}/financeiro/contestacoes`)
     await page.getByText('Waybills/sacas: WB1, SACA2').waitFor()
+    await page.getByText('Observações do DROP: Vídeo da primeira entrega').waitFor()
+    await page.getByLabel('DROP para exportar').selectOption('DRP')
+    await page.getByLabel('Período para exportar').selectOption(period)
+    const zipDownload = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Baixar ZIP com arquivos e planilha' }).click()
+    const zipArtifact = await zipDownload
+    const archive = new PizZip(await readFile(await zipArtifact.path()))
+    assert.match(Object.keys(archive.files).find(name => name.endsWith('_prova.pdf')), /^DRP_WB1_/)
+    assert.match(Object.keys(archive.files).find(name => name.endsWith('_segunda.pdf')), /^DRP_SACA2_/)
+    assert.match(archive.file('contestacoes.csv').asText(), /Vídeo da primeira entrega/)
+    assert.match(archive.file('contestacoes.csv').asText(), /SACA2/)
     await page.getByLabel('Nota da revisão').fill('Conferido manualmente')
     await page.getByRole('button', { name: 'Registrar revisão' }).click()
     await page.getByText('Revisão: Conferido manualmente').waitFor()
     assert.equal(record.status, 'reviewed')
     assert.equal(record.amount, undefined)
     const download = page.waitForResponse(response => response.url().includes('/api/financial/contestations') && response.request().postDataJSON()?.mode === 'download')
-    await page.getByRole('button', { name: 'prova.pdf' }).click()
+    await page.getByRole('button', { name: 'WB1 · prova.pdf' }).click()
     await download
     assert.equal(downloaded, true)
   } finally {

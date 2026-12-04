@@ -9,6 +9,8 @@ import { PGlite } from '@electric-sql/pglite'
 await build({ entryPoints: { 'api': 'api/financial/invoices.ts', 'contestations': 'server/financial-contestations.ts' }, outdir: 'tmp/contestations-tests', outExtension: { '.js': '.cjs' }, bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 const module = await import(pathToFileURL(`${process.cwd()}/tmp/contestations-tests/contestations.cjs`).href)
 const api = await import(pathToFileURL(`${process.cwd()}/tmp/contestations-tests/api.cjs`).href)
+const exportBundle = await build({ entryPoints: ['src/contestationExport.ts'], bundle: true, platform: 'node', format: 'esm', write: false })
+const { contestationCsv } = await import(`data:text/javascript;base64,${Buffer.from(exportBundle.outputFiles[0].text).toString('base64')}`)
 const handler = api.default.default ?? api.default
 const id = '11111111-1111-4111-8111-111111111111', period = '22222222-2222-4222-8222-222222222222'
 const content = Buffer.from('%PDF-1.7\nEvidence\n%%EOF')
@@ -16,8 +18,8 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 
 test('public reservation, direct signed uploads, private review and idempotent finalization', async () => {
   const originalFetch = globalThis.fetch, originalEnv = { ...process.env }
-  let record = null, admitted = true, available = true, stored = false, corrupt = false, manage = false, signedCount = 0
-  const fields = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], files: [{ name: 'prova.pdf', type: 'application/pdf', size: content.length, digest: hash(content) }] }
+  let record = null, admitted = true, available = true, stored = false, corrupt = false, manage = false, signedCount = 0, missingColumn = false
+  const fields = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], observation: 'Conferir vídeo', files: [{ name: 'prova.pdf', type: 'application/pdf', size: content.length, digest: hash(content), identifier: 'WB1' }] }
   const invoke = async (body, auth = false, query = {}) => {
     let response
     await handler({ method: body ? 'POST' : 'GET', body, query: { ...query, __financialContestations: '1' }, headers: auth ? { authorization: 'Bearer test' } : {} }, {
@@ -39,7 +41,10 @@ test('public reservation, direct signed uploads, private review and idempotent f
       if (url.pathname.endsWith('/financial_periods')) return Response.json(available ? [{ id: period, label: '35. 1Q', financial_view_id: null, partner: 'iMile', net_amount: 999999 }] : [])
       if (url.pathname.endsWith('/financial_views')) return Response.json([])
       if (url.pathname.endsWith('/financial_contestations')) {
-        if (init?.method === 'POST') { record = { status: 'uploading', ...JSON.parse(init.body) }; return Response.json(record) }
+        if (init?.method === 'POST') {
+          if (missingColumn) return Response.json({ code: 'PGRST204', message: 'observation column missing' }, { status: 400 })
+          record = { status: 'uploading', ...JSON.parse(init.body) }; return Response.json(record)
+        }
         if (init?.method === 'PATCH') { Object.assign(record, JSON.parse(init.body)); return Response.json([record]) }
         return Response.json(record ? [record] : [])
       }
@@ -75,10 +80,16 @@ test('public reservation, direct signed uploads, private review and idempotent f
     assert.equal((await invoke({ mode: 'review', id, status: 'reviewed', note: 'Conferido' }, true)).status, 200)
     assert.equal(record.status, 'reviewed')
     assert.equal(record.financial_period_id, period)
+    assert.equal(record.observation, 'Conferir vídeo')
+    assert.equal(record.files[0].identifier, 'WB1')
     assert.equal(record.amount, undefined)
     assert.equal((await invoke({ mode: 'review', id, status: 'rejected', note: 'Novo' }, true)).status, 409)
     assert.equal((await invoke(undefined, true)).body.submissions.length, 1)
+    assert.equal((await invoke(undefined, true, { export: '1', drop: 'DROP', periodId: period })).body.submissions.length, 1)
     assert.equal((await invoke({ mode: 'download', id, fileIndex: 0 }, true)).status, 200)
+    assert.equal((await invoke(undefined, true, { export: '1', drop: 'DROP', periodId: 'invalid' })).status, 400)
+    record = null; missingColumn = true
+    assert.match((await invoke({ mode: 'reserve', clientId: '44444444-4444-4444-8444-444444444444', ...fields })).body.error, /migração de observações/)
   } finally {
     globalThis.fetch = originalFetch
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key]
@@ -109,6 +120,7 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
       grant all on storage.objects to anon,authenticated,service_role;
       create policy broad_storage on storage.objects for all to anon,authenticated using(true) with check(true);`)
     await db.exec(await readFile('supabase/migrations/20261203120000_financial_contestations.sql', 'utf8'))
+    await db.exec(await readFile('supabase/migrations/20261203230000_contestation_observations.sql', 'utf8'))
     const bucket = (await db.query("select public,file_size_limit,allowed_mime_types from storage.buckets where id='financial-contestations'")).rows[0]
     assert.equal(bucket.public, false)
     assert.equal(Number(bucket.file_size_limit), 26214400)
@@ -126,6 +138,7 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
     const insert = `insert into public.financial_contestations(id,content_hash,financial_period_id,period_label,drop_name,responsible,identifiers,files)
       values('${id}','${'a'.repeat(64)}','${period}','35. 1Q','DROP','Maria','["WB1","SACA2"]','[]')`
     await db.exec(insert)
+    await assert.rejects(db.exec(`update public.financial_contestations set observation=repeat('a',2001) where id='${id}'`), /check constraint/)
     await assert.rejects(db.exec(`update public.financial_contestations set status='reviewed' where id='${id}'`), /check constraint/)
     await db.exec(`update public.financial_contestations set status='pending',received_at=now() where id='${id}'`)
     assert.equal((await db.query('select status from public.financial_contestations')).rows[0].status, 'pending')
@@ -134,11 +147,24 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
 })
 
 test('multiple identifiers and evidence reject duplicates, disguised files and excessive count', () => {
-  const base = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], files: [] }
+  const base = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], observation: '', files: [] }
   const { validateContestation: validate, evidenceMatches: matches } = module
   assert.deepEqual(validate(base).identifiers, ['WB1', 'SACA2'])
+  assert.equal(validate({ ...base, dropName: ' drop ' }).dropName, 'DROP')
   assert.throws(() => validate({ ...base, identifiers: ['WB1', 'wb1'] }))
-  assert.throws(() => validate({ ...base, files: Array(6).fill({ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content) }) }))
+  assert.throws(() => validate({ ...base, files: [{ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'OTHER' }] }), /Waybill ou saca/)
+  assert.throws(() => validate({ ...base, files: Array(6).fill({ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'WB1' }) }))
+  assert.throws(() => validate({ ...base, observation: 'a'.repeat(2001) }))
   assert.equal(matches(content, 'application/pdf'), true)
   assert.equal(matches(Buffer.from('not a PDF'), 'application/pdf'), false)
+})
+
+test('CSV associates each evidence with one code and neutralizes spreadsheet formulas', () => {
+  const csv = contestationCsv([{ id, financial_period_id: period, drop_name: 'DROP', responsible: 'Maria', period_label: '35. 1Q',
+    identifiers: ['WB1', '=HYPERLINK("bad")'], observation: '=SUM(1+1)', status: 'pending', created_at: '2026-12-03T00:00:00Z',
+    files: [{ name: 'prova.pdf', size: content.length, digest: hash(content), identifier: 'WB1' }] }])
+  assert.match(csv, /DROP_WB1_11111111_1_prova\.pdf/)
+  assert.match(csv, /"'=SUM\(1\+1\)"/)
+  assert.match(csv, /"'=HYPERLINK\(""bad""\)"/)
+  assert.match(csv, /"'=HYPERLINK\(""bad""\)";"'=SUM\(1\+1\)";""/)
 })

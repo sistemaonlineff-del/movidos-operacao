@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
-import { CONTESTATION_BUCKET, evidenceFormat, evidenceMatches, validateContestation } from '../src/contestationShared.js'
+import { CONTESTATION_BUCKET, evidenceDownloadName, evidenceFormat, evidenceMatches, validateContestation } from '../src/contestationShared.js'
 export { evidenceMatches, validateContestation } from '../src/contestationShared.js'
 
 class IntakeError extends Error { constructor(public status: number, message: string) { super(message) } }
@@ -66,9 +66,14 @@ async function reserve(admin: SupabaseClient, req: VercelRequest, serviceKey: st
     const inserted = await admin.from('financial_contestations').insert({
       id: input.clientId, content_hash: contentHash, financial_period_id: fields.periodId,
       period_label: (await periodAvailable(admin, fields.periodId)).label,
-      drop_name: fields.dropName, responsible: fields.responsible, identifiers: fields.identifiers, files,
+      drop_name: fields.dropName, responsible: fields.responsible, identifiers: fields.identifiers, observation: fields.observation, files,
     }).select('*').single()
-    if (inserted.error) return fail(409, 'Envio iniciado em paralelo. Repita com o mesmo protocolo.')
+    if (inserted.error) {
+      if (['PGRST204', '42703'].includes(inserted.error.code)) return fail(503, 'A migração de observações da contestação ainda não foi aplicada no banco.')
+      return fail(inserted.error.code === '23505' ? 409 : 503, inserted.error.code === '23505'
+        ? 'Envio iniciado em paralelo. Repita com o mesmo protocolo.'
+        : 'Não foi possível iniciar a contestação. Tente novamente.')
+    }
     record = inserted.data
   }
   if (record.status !== 'uploading') return { status: record.status, protocol: record.id, uploads: [] }
@@ -116,7 +121,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET') {
       const offset = String(req.query.offset ?? '0')
       if (!/^\d{1,7}$/.test(offset)) return fail(400, 'Página inválida.')
-      const list = await admin.from('financial_contestations').select('id,drop_name,responsible,period_label,identifiers,files,status,received_at,created_at,review_note,reviewed_at').neq('status', 'uploading').order('created_at', { ascending: false }).range(Number(offset), Number(offset) + 49)
+      const exportGroup = req.query.export === '1'
+      const drop = req.query.drop
+      const periodId = req.query.periodId
+      if (exportGroup && (typeof drop !== 'string' || !drop.trim() || drop.length > 160 || typeof periodId !== 'string' || !uuid.test(periodId))) return fail(400, 'Selecione DROP e período válidos.')
+      let query = admin.from('financial_contestations').select('id,financial_period_id,drop_name,responsible,period_label,identifiers,observation,files,status,received_at,created_at,review_note,reviewed_at').neq('status', 'uploading')
+      if (exportGroup) query = query.eq('drop_name', drop).eq('financial_period_id', periodId)
+      const list = await query.order('created_at', { ascending: exportGroup }).range(Number(offset), Number(offset) + 49)
       if (list.error) return fail(503, 'Lista indisponível.')
       return res.status(200).json({ submissions: list.data, nextOffset: list.data.length === 50 ? Number(offset) + 50 : null })
     }
@@ -128,7 +139,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (input.mode === 'download') {
       if (!Number.isInteger(input.fileIndex) || !record.files[input.fileIndex]) return fail(400, 'Arquivo inválido.')
       const file = record.files[input.fileIndex]
-      const signed = await admin.storage.from(CONTESTATION_BUCKET).createSignedUrl(file.path, 60, { download: file.name })
+      const signed = await admin.storage.from(CONTESTATION_BUCKET).createSignedUrl(file.path, 60, { download: evidenceDownloadName(record.drop_name, file.identifier, file.name, record.id, input.fileIndex) })
       if (signed.error || !signed.data?.signedUrl) return fail(503, 'Arquivo indisponível.')
       return res.status(200).json({ url: signed.data.signedUrl })
     }
