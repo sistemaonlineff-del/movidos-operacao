@@ -2,10 +2,13 @@
 .shared-route-manager label { display: grid; gap: .4rem; min-width: 0; }
 .shared-route-manager input, .shared-route-manager select { max-width: 100%; min-width: 0; box-sizing: border-box; }
 .sr-file input { width: 100%; }
+.sr-manual { display: grid; gap: .75rem; min-width: 0; }
+.sr-manual textarea { width: 100%; max-width: 100%; box-sizing: border-box; }
+.sr-order { display: flex; gap: .25rem; }
 .sr-actions { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
 .sr-review { min-width: 0; border: 1px solid #d5dfdf; }
 .sr-stop-review, .sr-saved { list-style: none; padding: 0; }
-.sr-stop-review li { display: grid; grid-template-columns: 80px minmax(160px, 2fr) minmax(100px, 1fr) 80px; align-items: end; gap: .75rem; border-bottom: 1px solid #d5dfdf; padding: 1rem 0; }
+.sr-stop-review li { display: grid; grid-template-columns: 80px minmax(160px, 2fr) minmax(100px, 1fr) 80px auto; align-items: end; gap: .75rem; border-bottom: 1px solid #d5dfdf; padding: 1rem 0; }
 .sr-stop-review li > .error { grid-column: 1 / -1; margin: 0; }
 .shared-route-manager .sr-check { display: flex; gap: .6rem; margin: 1rem 0; align-items: start; }
 .sr-check input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; }
@@ -27,5 +30,6 @@
 @media (max-width: 750px) {
   .sr-stop-review li { grid-template-columns: minmax(0, 1fr) 80px; }
   .sr-stop-review li > strong, .sr-stop-review li > label:first-of-type { grid-column: 1 / -1; }
+  .sr-stop-review li > .sr-order { grid-column: 1 / -1; }
   .shared-route-driver .sr-actions > * { flex: 1 1 130px; text-align: center; }
 }
