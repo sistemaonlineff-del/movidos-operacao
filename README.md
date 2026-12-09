@@ -32,6 +32,12 @@ O link publico `/contestar-fechamento` recebe a sigla do DROP, o responsavel, um
 
 No painel interno, selecione DROP e periodo para baixar uma planilha CSV com codigo, observacoes, protocolo e nome de cada evidencia, ou um ZIP com a planilha e todos os comprovantes nomeados com DROP, codigo e protocolo. Lotes grandes sao divididos em partes de ate 150 MB; o navegador pode pedir autorizacao para varios downloads. Entradas antigas sem codigo por arquivo aparecem como `Codigo nao informado`, sem associacao inventada.
 
+## Indicadores diarios J&T
+
+Em Fechamento > J&T Express > Indicadores SLA, importe o **Excel exportado do JMS**, nao a planilha de trabalho `_F VZPA- SP.xlsm`. O arquivo precisa da aba `sheet0` com as colunas Numero da Remessa, Tipo Problematico e Horario da entrega; formatos `.xlsx`, `.xls` ou `.xlsm`, ate 8 MB e 20.000 linhas. A tela conta remessas por tipo, inclusive as sem tipo informado, e separa remessas com e sem horario de entrega. A macro original usa a ausencia de horario como aproximacao de "fora do prazo"; a tela nao afirma que isso comprova atraso.
+
+Informe a data do relatorio, o primeiro dia da semana, o percentual geral do SLA e o percentual do dia, conferidos no JMS. Os demais percentuais da semana sao opcionais e nao sao inventados. Gere as duas imagens, confira-as e use Copiar imagem ou Baixar PNG para compartilhar. Os dados sao processados apenas no navegador e nao ficam salvos; nenhuma macro e executada. Sem exportacao real de amostra do JMS na pasta `VIDEOS`, o formato foi validado por teste sintetico seguindo as colunas e regras da macro, ainda sujeito a homologacao com uma exportacao real. Esta etapa nao inclui a aba Fim de expedicao nem a gestao de tickets.
+
 Para publicar, aplique `supabase/migrations/20261203120000_financial_contestations.sql` e depois `supabase/migrations/20261203230000_contestation_observations.sql` no Supabase (a segunda tambem serve se a primeira ja foi aplicada). Confira se o limite global de uploads do projeto aceita arquivos de 25 MB e publique frontend e API juntos. Nao divulgue o link antes da migracao e do deploy. O acesso publico e compartilhado; repasse somente a quem deve enviar evidencias e mantenha a conferencia interna.
 
 ## Datas de operacao em massa
