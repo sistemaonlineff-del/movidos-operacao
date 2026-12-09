@@ -15,4 +15,10 @@
 .jt-ticket-originals figure { margin: 0; max-width: min(100%, 320px); overflow-wrap: anywhere; }
 .jt-ticket-originals img { display: block; max-width: 100%; max-height: 360px; object-fit: contain; border: 1px solid #cbd9dc; }
 .jt-ticket-warning, .jt-tickets [role=alert] { color: #9c3d13; font-weight: 600; }
+.jt-ticket-panel textarea { min-height: 100px; resize: vertical; }
+.jt-ticket-previews textarea { min-height: 230px; }
+.jt-ticket-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.jt-ticket-table th, .jt-ticket-table td { padding: .65rem; border-bottom: 1px solid #cbd9dc; text-align: left; vertical-align: top; }
+.jt-ticket-table tr.selected { background: #e4f3f3; }
+.jt-ticket-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 750px) { .jt-ticket-layout, .jt-ticket-fields, .jt-ticket-previews { grid-template-columns: 1fr; } }

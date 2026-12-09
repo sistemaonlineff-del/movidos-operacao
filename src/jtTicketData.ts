@@ -7,7 +7,12 @@ export const ticketFields = [
 ] as const
 export type TicketKey = (typeof ticketFields)[number][0]
 export type TicketValues = Record<TicketKey, string>
-export type TicketDraft = { id: string; values: TicketValues; sources: string[]; warnings: string[] }
+export type TicketDraft = {
+  id: string; values: TicketValues; sources: string[]; warnings: string[]
+  driverPhone?: string; notes?: string; customerMessage?: string; driverMessage?: string
+  reviewed?: boolean; customerSent?: boolean; driverSent?: boolean
+  version?: number; updatedAt?: string
+}
 
 export const emptyTicket = (): TicketValues => Object.fromEntries(ticketFields.map(([key]) => [key, ''])) as TicketValues
 
@@ -77,11 +82,13 @@ export function mergeDuplicateDrafts(drafts: TicketDraft[], duplicateId: string)
 }
 
 function dueDate(value: string): number | null {
-  const match = value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/) ?? value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  const match = value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/) ?? value.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/)
   if (!match) return null
   const iso = value.includes('-')
   const year = Number(match[iso ? 1 : 3]), month = Number(match[2]), day = Number(match[iso ? 3 : 1])
-  const date = Date.UTC(year, month - 1, day)
+  const hour = Number(match[4] ?? 0), minute = Number(match[5] ?? 0), second = Number(match[6] ?? 0)
+  if (hour > 23 || minute > 59 || second > 59) return null
+  const date = Date.UTC(year, month - 1, day, hour, minute, second)
   const verified = new Date(date)
   return verified.getUTCFullYear() === year && verified.getUTCMonth() === month - 1 && verified.getUTCDate() === day ? date : null
 }
@@ -120,13 +127,34 @@ export function classifyTicket(values: TicketValues): string[] {
 export function recipientPhone(raw: string): string | null {
   const digits = raw.replace(/\D/g, '')
   const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits
-  return /^[1-9]\d[1-9]\d{8,9}$/.test(local) ? `55${local}` : null
+  return /^[1-9]\d[1-9]\d{7,8}$/.test(local) ? `55${local}` : null
 }
 
-export function ticketMessages(values: TicketValues): { driver: string; customer: string } {
+export const ticketMessageOptions = [
+  ['initial', 'Primeiro contato'], ['not-received', 'Entrega não recebida'],
+  ['address', 'Conferir endereço'], ['follow-up', 'Pedir retorno'], ['resolved', 'Confirmar solução'],
+] as const
+export type TicketMessageOption = (typeof ticketMessageOptions)[number][0]
+
+export function ticketMessages(values: TicketValues, option: TicketMessageOption = 'initial'): { driver: string; customer: string } {
   const id = values.remessa.trim()
+  const customerRequest: Record<TicketMessageOption, string> = {
+    initial: 'Para seguirmos com o atendimento, informe se o pedido já foi recebido, se consta como entregue mas não foi recebido, ou se há outro problema.',
+    'not-received': 'O pedido consta como entregue, mas recebemos uma reclamação de não recebimento. Você consegue confirmar se alguém no endereço recebeu ou se o pacote foi deixado na portaria?',
+    address: 'Precisamos confirmar o endereço da entrega. Por favor, confira o endereço cadastrado no pedido e informe um ponto de referência para localizarmos o local.',
+    'follow-up': 'Estamos aguardando seu retorno sobre a ocorrência para dar continuidade ao atendimento. Você já recebeu o pedido ou ainda precisa de ajuda?',
+    resolved: 'Estamos conferindo a solução desta ocorrência. Você pode confirmar se o problema foi resolvido?',
+  }
   return {
-    driver: `Olá! Favor conferir o ticket da remessa ${id}. Situação: ${values.situacao || 'a confirmar'}. ${values.tipo ? `Tipo: ${values.tipo}. ` : ''}${values.vencimento ? `Vencimento: ${values.vencimento}. ` : ''}Por favor, verifique a ocorrência e retorne com a atualização. Não compartilhe dados do cliente sem necessidade.`,
-    customer: `Olá${values.cliente ? `, ${values.cliente}` : ''}! Entramos em contato sobre a remessa ${id}. Identificamos uma ocorrência${values.tipo ? ` (${values.tipo})` : ''} e estamos verificando a situação. Retornaremos após a conferência. Não é necessário enviar dados pessoais por esta conversa.`,
+    driver: [
+      `Olá${values.motorista ? `, ${values.motorista}` : ''}! Precisamos verificar o ticket da remessa ${id}.`,
+      `Situação: ${values.situacao || 'a confirmar'}`,
+      ...[['Vencimento', values.vencimento], ['Tipo', values.tipo], ['Cliente', values.cliente],
+        ['Telefone do cliente', values.telCliente], ['Endereço', values.endereco], ['Valor', values.valor],
+        ['Reclamação', values.reclamacao], ['Bipagem', values.bipagem], ['Último registro', values.ultimaBipagem]]
+        .filter(([, value]) => value.trim()).map(([label, value]) => `${label}: ${value}`),
+      option === 'resolved' ? 'Por favor, confirme a solução e o resultado do atendimento.' : 'Confira a entrega e retorne com as informações e o comprovante disponível para tratarmos a ocorrência.',
+    ].join('\n'),
+    customer: `Olá${values.cliente ? `, ${values.cliente}` : ''}! Somos do atendimento Last Mile Várzea, transportadora J&T Express. Entramos em contato sobre a remessa ${id}.\n\n${customerRequest[option]}`,
   }
 }

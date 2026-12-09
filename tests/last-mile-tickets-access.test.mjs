@@ -36,6 +36,7 @@ test('Last Mile tickets have independent navigation and permissions in the real 
           if (url.pathname === '/rest/v1/user_module_permissions') return json({
             user_id: user.id, last_mile_tickets_access: scenario.tickets, financeiro_view: scenario.finance,
           })
+          if (url.pathname === '/rest/v1/last_mile_tickets' && scenario.allowed && request.method() === 'GET') return json([])
         } else if (url.origin === origin && !url.pathname.startsWith('/api/')) return route.continue()
         errors.push(`Unexpected request: ${request.method()} ${url.pathname}`)
         return route.abort()
@@ -67,7 +68,7 @@ test('Last Mile tickets have independent navigation and permissions in the real 
         } else {
           await page.waitForURL('**/bipar')
         }
-        assert.equal(await page.getByRole('button', { name: /Extrair rascunhos/ }).count(), scenario.allowed && scenario.role === 'admin' ? 1 : 0)
+        assert.equal(await page.getByRole('button', { name: 'Importar prints e salvar tickets' }).count(), scenario.allowed && scenario.role === 'admin' ? 1 : 0)
         assert.deepEqual(errors, [])
       } finally { await context.close() }
     }
