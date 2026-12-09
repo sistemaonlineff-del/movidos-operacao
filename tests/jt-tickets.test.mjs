@@ -57,13 +57,25 @@ test('sorts pending oldest first and resolved newest first, leaving invalid date
   })
 })
 
-test('validates recipient and keeps driver/customer messages distinct with no customer details in driver text', () => {
-  const values = { ...emptyTicket(), remessa: '123456789012345', cliente: 'Cliente Sintético', reclamacao: 'Avaria' }
+test('prepares distinct driver details and customer response templates using the selected remessa', () => {
+  const values = { ...emptyTicket(), remessa: '123456789012345', cliente: 'Cliente Sintético', reclamacao: 'Avaria', endereco: 'Rua Sintética, 1' }
   const messages = ticketMessages(values)
   assert.match(messages.customer, /Cliente Sintético/)
-  assert.doesNotMatch(messages.driver, /Cliente Sintético/)
+  assert.match(messages.driver, /Cliente: Cliente Sintético/)
+  assert.match(messages.driver, /Endereço: Rua Sintética, 1/)
+  assert.match(messages.driver, /Reclamação: Avaria/)
+  assert.match(messages.customer, /informe se o pedido já foi recebido/)
+  assert.match(ticketMessages(values, 'resolved').customer, /confirmar se o problema foi resolvido/)
+  assert.match(ticketMessages(values, 'not-received').customer, /portaria/)
   assert.deepEqual(classifyTicket(values), ['Possível avaria'])
   assert.equal(recipientPhone('(11) 99999-1234'), '5511999991234')
   assert.equal(recipientPhone('55 11 99999-1234'), '5511999991234')
+  assert.equal(recipientPhone('(11) 3333-1234'), '551133331234')
+  assert.equal(recipientPhone('119999912345'), null)
   assert.equal(recipientPhone('12345'), null)
+})
+
+test('orders real JMS deadlines including time without treating them as invalid dates', () => {
+  const draft = (id, vencimento) => ({ id, values: { ...emptyTicket(), situacao: 'Pendente', vencimento }, sources: [], warnings: [] })
+  assert.deepEqual(orderTickets([draft('b', '08/12/2026 18:26:00'), draft('a', '08/12/2026 18:12:17'), draft('bad', '08/12/2026 25:00')]).map(item => item.id), ['a', 'b', 'bad'])
 })
