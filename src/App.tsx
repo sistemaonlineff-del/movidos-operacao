@@ -46,6 +46,8 @@ const LastMileCadastro = lazy(() => import("./LastMileCadastro"));
 const MaisEnvios = lazy(() => import("./MaisEnvios"));
 const MaisEnviosFinanceiro = lazy(() => import("./MaisEnviosFinanceiro"));
 const SlaIndicators = lazy(() => import("./SlaIndicators"));
+const JtDispatch = lazy(() => import("./JtDispatch"));
+const JtTickets = lazy(() => import("./JtTickets"));
 
 type Drop = {
   id: string;
@@ -1114,6 +1116,8 @@ function App() {
         <Route path="/financeiro/notas-fiscais" element={<Guard permission="financeiro_view"><FinancialInvoices /></Guard>} />
         <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
         <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators /></Guard>} />
+        <Route path="/financeiro/jt/expedicao" element={<Guard permission="financeiro_view"><JtDispatch /></Guard>} />
+        <Route path="/financeiro/jt/tickets" element={<Guard permission="financeiro_view"><JtTickets /></Guard>} />
         <Route
           path="/financeiro"
           element={
@@ -1235,6 +1239,8 @@ function SecureLayoutInner({
     "/financeiro/notas-fiscais": "Notas fiscais",
     "/financeiro/contestacoes": "Contestações",
     "/financeiro/jt/indicadores": "Indicadores J&T",
+    "/financeiro/jt/expedicao": "Fim de expedição J&T",
+    "/financeiro/jt/tickets": "Tickets J&T",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
     "/financeiro/pagamento-total": "Pagamento Total",
@@ -1377,6 +1383,8 @@ function SecureLayoutInner({
                   <button type="button" className="nav-company" aria-label="J&T Express" aria-expanded={financeCompany === "jt"} aria-controls="closing-jt" onClick={() => setFinanceCompany(value => value === "jt" ? null : "jt")}>J&amp;T Express<ChevronRight size={16} aria-hidden="true" className={financeCompany === "jt" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
                     <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
+                    <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
+                    <button type="button" className={loc.pathname === "/financeiro/jt/tickets" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/tickets")}>Tickets</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento total</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento detalhes</button>
                   </div>}
