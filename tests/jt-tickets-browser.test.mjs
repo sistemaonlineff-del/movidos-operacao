@@ -42,7 +42,7 @@ test('local OCR creates a reviewable draft; WhatsApp opens only after recipient 
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
     page.on('pageerror', error => errors.push(error.message))
     await page.goto(origin)
-    await page.getByRole('heading', { name: /Tickets J&T/ }).waitFor()
+    await page.getByRole('heading', { name: /Tickets Last Mile Várzea/ }).waitFor()
     page.on('request', request => { if (!request.url().startsWith(origin) && !request.url().startsWith('blob:')) outgoing.push(request.url()) })
     const image = await page.evaluate(async () => {
       const canvas = document.createElement('canvas')

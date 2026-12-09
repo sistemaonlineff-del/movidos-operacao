@@ -18,6 +18,7 @@ const presets: Record<string, any> = {
   'Funcionários completos': { funcionarios_view: true, funcionarios_manage: true },
   'Somente leitor de etiquetas': { label_reader_access: true },
   'Somente rotas': { delivery_routes_manage: true },
+  'Somente tickets Last Mile Várzea': { last_mile_tickets_access: true },
   'Sem acesso': {}
 }
 export default function Configuracoes() {

@@ -9,7 +9,8 @@ export const permissionLabels: Record<string, string> = {
   cadastros_view: 'Ver cadastros', cadastros_create: 'Criar cadastros', cadastros_edit: 'Editar cadastros', cadastros_delete: 'Excluir cadastros',
   financeiro_view: 'Ver Financeiro', financeiro_manage: 'Gerenciar Financeiro',
   funcionarios_view: 'Ver Funcionários', funcionarios_manage: 'Gerenciar Funcionários', configuracoes_manage: 'Configurações',
-  label_reader_access: 'Leitor de etiquetas', delivery_routes_manage: 'Gerenciar rotas'
+  label_reader_access: 'Leitor de etiquetas', delivery_routes_manage: 'Gerenciar rotas',
+  last_mile_tickets_access: 'Last Mile Várzea - Tickets'
 }
 export function AccessProvider({ children, revalidateMs = 0 }: any) {
   const [state, setState] = useState<any>({ loading: true, profile: null, permissions: {} })

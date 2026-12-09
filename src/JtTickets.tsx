@@ -109,7 +109,7 @@ export default function JtTickets() {
   const flags = active ? classifyTicket(active.values) : []
   return <section className="jt-tickets">
     <header>
-      <h1>Tickets J&amp;T · revisão de prints</h1>
+      <h1>Tickets Last Mile Várzea · revisão de prints</h1>
       <p>Selecione os prints (normalmente dois por remessa). OCR Tesseract em português roda neste navegador com arquivos locais da aplicação: imagens e dados não são enviados a serviços externos nem salvos no Movidos. Recarregar a página apaga os rascunhos. Não há integração com JMS, histórico ou envio automático.</p>
     </header>
     <div className="jt-ticket-panel">
