@@ -9,7 +9,7 @@ export type TicketContent = {
 export type TicketHistory = { version: number; changed_at: string; changed_by: string; content: TicketContent }
 
 export const ticketContent = (draft: TicketDraft): TicketContent => ({
-  values: draft.values, sources: [...new Set(draft.sources)], warnings: [...new Set(draft.warnings)],
+  values: { ...draft.values, registro: draft.values.registro ?? '' }, sources: [...new Set(draft.sources)], warnings: [...new Set(draft.warnings)],
   driverPhone: draft.driverPhone ?? '', notes: draft.notes ?? '',
   customerMessage: draft.customerMessage ?? '', driverMessage: draft.driverMessage ?? '',
   reviewed: draft.reviewed ?? false, customerSent: draft.customerSent ?? false, driverSent: draft.driverSent ?? false,
@@ -37,9 +37,17 @@ export function validateTicketContent(content: unknown): asserts content is Tick
   if (new TextEncoder().encode(JSON.stringify(content)).length > 60000) throw new Error('Ticket muito grande. Reduza as observações antes de salvar.')
 }
 
+export function readTicketContent(raw: unknown): TicketContent {
+  let content = raw
+  if (content && typeof content === 'object' && 'values' in content && content.values && typeof content.values === 'object' && !('registro' in content.values)) {
+    content = { ...content, values: { ...content.values, registro: '' } }
+  }
+  validateTicketContent(content)
+  return content
+}
+
 function readTicket(row: { id: string; content: unknown; version: number; updated_at: string }): TicketDraft {
-  validateTicketContent(row.content)
-  return { id: row.id, ...row.content, version: row.version, updatedAt: row.updated_at }
+  return { id: row.id, ...readTicketContent(row.content), version: row.version, updatedAt: row.updated_at }
 }
 
 function databaseError(error: { code?: string; message: string }): Error {
@@ -77,5 +85,5 @@ export async function loadTicketHistory(id: string): Promise<TicketHistory[]> {
   const { data, error } = await supabase.from('last_mile_ticket_history').select('version,changed_at,changed_by,content').eq('ticket_id', id).order('version', { ascending: false }).limit(50)
   if (error) throw databaseError(error)
   if (!data) throw new Error('O servidor não retornou o histórico.')
-  return data.map(row => { validateTicketContent(row.content); return { ...row, content: row.content } })
+  return data.map(row => ({ ...row, content: readTicketContent(row.content) }))
 }

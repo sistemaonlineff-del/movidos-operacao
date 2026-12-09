@@ -45,7 +45,7 @@ test('shared tickets persist with permission isolation, unique remessa, versione
     await assert.rejects(db.query('insert into last_mile_tickets(id,content) values($1,$2)', [crypto.randomUUID(), content]), /unique constraint/)
     await asUser(colleague)
     assert.equal((await db.query('select * from last_mile_tickets')).rows.length, 1)
-    const updated = { ...content, notes: 'Conferido com o cliente', reviewed: true, values: { ...content.values, situacao: 'Resolvido' } }
+    const updated = { ...content, notes: 'Conferido com o cliente', reviewed: true, values: { ...content.values, situacao: 'Resolvido', registro: '09/12/2026 15:24:28' } }
     row = (await db.query('update last_mile_tickets set content=$1 where id=$2 and version=1 returning *', [updated, ticket])).rows[0]
     assert.equal(row.version, 2); assert.equal(row.updated_by, colleague)
     assert.equal(row.created_by, operator)
@@ -55,6 +55,7 @@ test('shared tickets persist with permission isolation, unique remessa, versione
     assert.equal(history.length, 2)
     assert.equal(history[0].content.values.situacao, 'Pendente')
     assert.equal(history[1].content.values.situacao, 'Resolvido')
+    assert.equal(history[1].content.values.registro, '09/12/2026 15:24:28')
     assert.equal(history[1].changed_by, colleague)
     await assert.rejects(db.exec('delete from last_mile_tickets'), /permission denied/)
     await assert.rejects(db.exec('update last_mile_ticket_history set version=9'), /permission denied/)

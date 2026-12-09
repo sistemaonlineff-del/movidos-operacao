@@ -1,5 +1,6 @@
 export const ticketFields = [
   ['remessa', 'Remessa'], ['situacao', 'Situação'], ['vencimento', 'Data de vencimento'],
+  ['registro', 'Data de registro'],
   ['tipo', 'Tipo de ticket'], ['motorista', 'Motorista'], ['cliente', 'Nome do cliente'],
   ['telCliente', 'Tel cliente'], ['endereco', 'Endereço'], ['valor', 'Valor'],
   ['reclamacao', 'Reclamação do cliente'], ['bipagem', 'Tipo de bipagem'],
@@ -20,6 +21,7 @@ const patterns: Partial<Record<TicketKey, RegExp>> = {
   remessa: /^(?:n[uú]mero\s*(?:da\s*)?remessa|remessa|waybill|tracking)\s*[:：#-]?\s*(.*)/i,
   situacao: /^situa[çc][ãa]o\s*[:：-]?\s*(.*)/i,
   vencimento: /^(?:data\s*de\s*)?vencimento\s*[:：-]?\s*(.*)/i,
+  registro: /^data\s*de\s*registro\s*[:：-]?\s*(.*)/i,
   tipo: /^tipo\s*de\s*ticket\s*[:：-]?\s*(.*)/i,
   motorista: /^motorista\s*[:：-]?\s*(.*)/i,
   cliente: /^(?:nome\s*(?:do\s*)?)?cliente\s*[:：-]?\s*(.*)/i,
@@ -33,27 +35,28 @@ const patterns: Partial<Record<TicketKey, RegExp>> = {
 
 export function extractTicket(text: string): TicketValues {
   const values = emptyTicket()
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim()
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  for (const [index, line] of lines.entries()) {
     for (const [key, pattern] of Object.entries(patterns) as [TicketKey, RegExp][]) {
       const match = line.match(pattern)
       if (match?.[1]?.trim() && !values[key]) values[key] = match[1].trim()
+      else if (key === 'remessa' && match && !match[1].trim() && !values.remessa && /^(?:\d[ \t-]*){15}$/.test(lines[index + 1] ?? '')) values.remessa = lines[index + 1]
     }
   }
-  const ids = text.match(/(?<!\d)(?:\d[ \t-]*){14}\d(?!\d)/g)?.map(value => value.replace(/\D/g, '')) ?? []
-  values.remessa = ids.find(value => value.length === 15 && !/^(\d)\1{14}$/.test(value)) ?? ''
+  const id = values.remessa.replace(/[ \t-]/g, '')
+  values.remessa = /^\d{15}$/.test(id) && !/^(\d)\1{14}$/.test(id) ? id : ''
   const phone = values.telCliente.replace(/\D/g, '')
   if (phone.length < 10 || phone.length > 13) values.telCliente = ''
   return values
 }
 
-export function mergeTicket(drafts: TicketDraft[], incoming: TicketValues, source: string): TicketDraft[] {
+export function mergeTicket(drafts: TicketDraft[], incoming: TicketValues, source: string, incomingWarnings: string[] = []): TicketDraft[] {
   const remessa = incoming.remessa
   const index = remessa ? drafts.findIndex(item => item.values.remessa === remessa) : -1
-  if (index < 0) return [...drafts, { id: crypto.randomUUID(), values: incoming, sources: [source], warnings: remessa ? [] : ['Remessa não identificada: preencha manualmente e confira duplicatas.'] }]
+  if (index < 0) return [...drafts, { id: crypto.randomUUID(), values: incoming, sources: [source], warnings: [...new Set([...incomingWarnings, ...(remessa ? [] : ['Remessa não identificada: preencha manualmente e confira duplicatas.'])])] }]
   const previous = drafts[index]
   const values = { ...previous.values }
-  const warnings = [...previous.warnings]
+  const warnings = [...new Set([...previous.warnings, ...incomingWarnings])]
   for (const [key, label] of ticketFields) {
     if (!values[key]) values[key] = incoming[key]
     else if (incoming[key] && values[key].toLocaleLowerCase() !== incoming[key].toLocaleLowerCase() && key !== 'remessa') {
