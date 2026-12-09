@@ -16,6 +16,14 @@ test('extracts a 15-digit remessa and distinct labeled values without confusing 
   assert.equal(extractTicket('Remessa: 111111111111111').remessa, '')
 })
 
+test('only accepts the labeled remessa, including sparse OCR with the value on the next line', () => {
+  assert.equal(extractTicket('https://jms.invalid/987654321098765\nNúmero da Remessa:\n\n123456789012345\nBusca: 987654321098765').remessa, '123456789012345')
+  assert.equal(extractTicket('Número da Remessa:\nNúmero do pedido: 987654321098765\n123456789012345').remessa, '')
+  assert.equal(extractTicket('URL: 987654321098765\nBusca: 123456789012345').remessa, '')
+  const draft = mergeTicket([], { ...emptyTicket(), remessa: '123456789012345' }, 'a.png', ['Conferir OCR'])
+  assert.deepEqual(mergeTicket(draft, draft[0].values, 'b.png', ['Conferir OCR'])[0].warnings, ['Conferir OCR'])
+})
+
 test('groups two prints by remessa, preserves existing values and flags conflicts', () => {
   const first = extractTicket('Remessa: 123456789012345\nSituação: Pendente')
   const second = extractTicket('Remessa: 123456789012345\nSituação: Resolvido\nTipo de ticket: Avaria')

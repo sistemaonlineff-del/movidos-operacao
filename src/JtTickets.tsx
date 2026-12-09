@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { classifyTicket, doubleCheckRemessas, emptyTicket, extractTicket, mergeDuplicateDrafts, mergeTicket, orderTickets, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import { classifyTicket, doubleCheckRemessas, emptyTicket, mergeDuplicateDrafts, mergeTicket, orderTickets, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
 import { recognizeTicketImages } from './jtTicketOcr'
+import type { TicketLayout } from './jtTicketLayout'
 import { loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketHistory } from './jtTicketStore'
 import './jt-tickets.css'
 
@@ -14,6 +15,7 @@ export default function JtTickets() {
   const [saved, setSaved] = useState<TicketDraft[]>([])
   const [selected, setSelected] = useState<string | null>(null)
   const [files, setFiles] = useState<File[]>([])
+  const [layout, setLayout] = useState<TicketLayout>('auto')
   const [images, setImages] = useState<{ source: string; url: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -106,14 +108,14 @@ export default function JtTickets() {
     let savedCount = 0
     try {
       const rows = await loadTickets()
-      const texts = await recognizeTicketImages(files, (done, total) => {
+      const readings = await recognizeTicketImages(files, (done, total) => {
         if (alive.current) setProgress(`OCR local: ${done}/${total} imagens`)
-      })
+      }, layout)
       if (!alive.current) return
       const batch = crypto.randomUUID().slice(0, 8)
       const previews = files.map((file, index) => ({ source: `${file.name.slice(0, 200)} · ${batch}-${index + 1}`, url: URL.createObjectURL(file) }))
       imageUrls.current.push(...previews.map(preview => preview.url))
-      let next = texts.map(extractTicket).reduce((items, values, index) => mergeTicket(items, values, previews[index].source), rows)
+      let next = readings.reduce((items, reading, index) => mergeTicket(items, reading.values, previews[index].source, reading.warnings), rows)
       const touched = new Set(next.filter(item => !rows.some(row => row.id === item.id && sameContent(row, item))).map(item => item.id))
       next = next.map(item => touched.has(item.id) ? { ...item, reviewed: false, customerMessage: '', driverMessage: '' } : item)
       setImages(previous => [...previous, ...previews]); setDrafts(next); setSaved(rows)
@@ -124,7 +126,7 @@ export default function JtTickets() {
         if (!alive.current) return
         acceptSaved(row)
       }
-      setProgress(`${texts.length} imagens lidas. ${savedCount} ticket(s) salvo(s) na lista. Confira os campos e marque como revisado antes de enviar.`)
+      setProgress(`${readings.length} imagens lidas. ${savedCount} ticket(s) salvo(s) na lista. Confira os campos e marque como revisado antes de enviar.`)
     } catch (caught) {
       if (alive.current) {
         setError(`${errorText(caught)} ${savedCount} ticket(s) tiveram salvamento confirmado neste lote. Os demais rascunhos permanecem nesta tela; não feche antes de salvar ou conferir a lista.`)
@@ -203,8 +205,13 @@ export default function JtTickets() {
     <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar lista salva</button>
     {unsaved && <p className="jt-ticket-warning">Há alterações não salvas. Use Salvar ticket antes de sair desta página.</p>}
     <div className="jt-ticket-panel">
+      <label>Modelo dos prints<select disabled={busy} value={layout} onChange={event => {
+        const value = event.target.value
+        if (value === 'auto' || value === 'tiktok' || value === 'common') setLayout(value)
+      }}><option value="auto">Detectar automaticamente (TikTok ou comum)</option><option value="tiktok">Ticket TikTok</option><option value="common">Ticket comum</option></select></label>
       <label>Imagens dos tickets (até {maxFiles})<input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy || !loaded} onChange={selectFiles} /></label>
       <p>{files.length ? `${files.length} imagens selecionadas` : 'Selecione os dois prints por remessa; valores conflitantes não sobrescrevem os que já estão salvos.'}</p>
+      <p>Envie as duas páginas em boa resolução. A leitura separa destinatário e remetente e mantém data de registro diferente de vencimento. Descrições cortadas ou ilegíveis devem ser completadas manualmente.</p>
       <button type="button" disabled={busy || !loaded || !files.length} onClick={() => void process()}>Importar prints e salvar tickets</button>{' '}
       <button type="button" disabled={busy || !loaded} onClick={addManual}>Novo ticket manual</button>
     </div>
