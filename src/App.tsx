@@ -45,6 +45,9 @@ const DropMap = lazy(() => import("./DropMap"));
 const LastMileCadastro = lazy(() => import("./LastMileCadastro"));
 const MaisEnvios = lazy(() => import("./MaisEnvios"));
 const MaisEnviosFinanceiro = lazy(() => import("./MaisEnviosFinanceiro"));
+const SlaIndicators = lazy(() => import("./SlaIndicators"));
+const JtDispatch = lazy(() => import("./JtDispatch"));
+const JtTickets = lazy(() => import("./JtTickets"));
 
 type Drop = {
   id: string;
@@ -1112,6 +1115,10 @@ function App() {
         <Route path="/financeiro/mais-envios/*" element={<Guard permission="financeiro_view"><MaisEnviosFinanceiro /></Guard>} />
         <Route path="/financeiro/notas-fiscais" element={<Guard permission="financeiro_view"><FinancialInvoices /></Guard>} />
         <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
+        <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators /></Guard>} />
+        <Route path="/financeiro/jt/expedicao" element={<Guard permission="financeiro_view"><JtDispatch /></Guard>} />
+        <Route path="/financeiro/jt/tickets" element={<Navigate to="/last-mile-varzea/tickets" replace />} />
+        <Route path="/last-mile-varzea/tickets" element={<Guard permission="last_mile_tickets_access"><JtTickets /></Guard>} />
         <Route
           path="/financeiro"
           element={
@@ -1214,11 +1221,11 @@ function SecureLayoutInner({
   const [financeOpen, setFinanceOpen] = useState(
     loc.pathname.startsWith("/financeiro"),
   );
-  const [financeCompany, setFinanceCompany] = useState<string | null>(loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : "imile");
+  const [financeCompany, setFinanceCompany] = useState<string | null>(loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : loc.pathname.startsWith("/financeiro/jt/") ? "jt" : "imile");
   useEffect(() => {
     if (!loc.pathname.startsWith("/financeiro")) return;
     setFinanceOpen(true);
-    if (loc.pathname !== "/financeiro/notas-fiscais") setFinanceCompany(loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : "imile");
+    if (loc.pathname !== "/financeiro/notas-fiscais") setFinanceCompany(loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : loc.pathname.startsWith("/financeiro/jt/") ? "jt" : "imile");
   }, [loc.pathname]);
   const labels: Record<string, string> = {
     "/": "Visão Geral - Detalhada",
@@ -1232,6 +1239,9 @@ function SecureLayoutInner({
     "/financeiro": "Fechamento",
     "/financeiro/notas-fiscais": "Notas fiscais",
     "/financeiro/contestacoes": "Contestações",
+    "/financeiro/jt/indicadores": "Indicadores J&T",
+    "/financeiro/jt/expedicao": "Fim de expedição J&T",
+    "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
     "/financeiro/pagamento-total": "Pagamento Total",
@@ -1247,7 +1257,7 @@ function SecureLayoutInner({
     "/mensagens": "Mensagens prontas",
   };
   if (loading) return <main className="auth-page">Carregando permissoes...</main>;
-  const internalAccess = isAdmin || canManageDeliveryRoutes || canAccessFinancas || Object.keys(permissions ?? {}).some(key => /^(cadastros_|financeiro_|funcionarios_|configuracoes_)/.test(key) && can(key));
+  const internalAccess = isAdmin || canManageDeliveryRoutes || canAccessFinancas || can("last_mile_tickets_access") || Object.keys(permissions ?? {}).some(key => /^(cadastros_|financeiro_|funcionarios_|configuracoes_)/.test(key) && can(key));
   if (!internalAccess) return <Navigate to="/bipar" replace />;
   return (
     <div className="app">
@@ -1308,6 +1318,14 @@ function SecureLayoutInner({
                   <button className={loc.pathname === "/cadastros/mais-envios/novo" ? "sub-active" : ""} onClick={() => nav("/cadastros/mais-envios/novo")}>Mais Envios</button>
                 </div>}
               </>}
+            </>
+          )}
+          {can("last_mile_tickets_access") && (
+            <>
+              <button type="button" className={loc.pathname.startsWith("/last-mile-varzea") ? "active nav-parent" : "nav-parent"} onClick={() => nav("/last-mile-varzea/tickets")}>Last Mile Várzea</button>
+              <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
+                <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>
+              </div>
             </>
           )}
           {can("financeiro_view") && (
@@ -1373,6 +1391,8 @@ function SecureLayoutInner({
                   </div>}
                   <button type="button" className="nav-company" aria-label="J&T Express" aria-expanded={financeCompany === "jt"} aria-controls="closing-jt" onClick={() => setFinanceCompany(value => value === "jt" ? null : "jt")}>J&amp;T Express<ChevronRight size={16} aria-hidden="true" className={financeCompany === "jt" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
+                    <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
+                    <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento total</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento detalhes</button>
                   </div>}

@@ -1,0 +1,18 @@
+.jt-tickets { max-width: 1200px; margin: 0 auto; padding: 2rem; color: #173c43; }
+.jt-tickets h1 { margin-top: 0; }
+.jt-tickets p { line-height: 1.5; }
+.jt-ticket-panel { border: 1px solid #cbd9dc; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; background: #fff; min-width: 0; }
+.jt-ticket-layout { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 3fr); gap: 1rem; }
+.jt-ticket-panel label { display: block; margin: .7rem 0; }
+.jt-ticket-panel input:not([type=checkbox]):not([type=radio]), .jt-ticket-panel textarea { display: block; box-sizing: border-box; width: 100%; max-width: 540px; padding: .55rem; margin-top: .3rem; }
+.jt-ticket-panel button { margin: .35rem .35rem .35rem 0; padding: .6rem .8rem; cursor: pointer; }
+.jt-ticket-panel button:disabled { cursor: not-allowed; }
+.jt-ticket-panel aside button, .jt-ticket-layout aside button { display: block; width: 100%; text-align: left; }
+.jt-ticket-layout aside button.active { background: #d7eff0; font-weight: bold; }
+.jt-ticket-fields, .jt-ticket-previews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem 1rem; }
+.jt-ticket-previews article { border: 1px solid #cbd9dc; padding: 1rem; overflow-wrap: anywhere; }
+.jt-ticket-originals { display: flex; flex-wrap: wrap; gap: .75rem; }
+.jt-ticket-originals figure { margin: 0; max-width: min(100%, 320px); overflow-wrap: anywhere; }
+.jt-ticket-originals img { display: block; max-width: 100%; max-height: 360px; object-fit: contain; border: 1px solid #cbd9dc; }
+.jt-ticket-warning, .jt-tickets [role=alert] { color: #9c3d13; font-weight: 600; }
+@media (max-width: 750px) { .jt-ticket-layout, .jt-ticket-fields, .jt-ticket-previews { grid-template-columns: 1fr; } }

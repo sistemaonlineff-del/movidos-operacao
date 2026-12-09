@@ -1,0 +1,15 @@
+.sla-page { max-width: 1200px; margin: 0 auto; padding: 24px; color: #242424 }
+.sla-page header h1 { margin-bottom: 8px }
+.sla-inputs, .sla-previews article { background: #fff; padding: 24px; border: 1px solid #e6e1e1; border-radius: 12px; margin: 20px 0 }
+.sla-inputs label { display: flex; flex-direction: column; gap: 7px; font-weight: 600 }
+.sla-inputs input { box-sizing: border-box; max-width: 100%; padding: 9px; font: inherit }
+.sla-input-row, .sla-week { display: flex; flex-wrap: wrap; gap: 18px; margin: 18px 0 }
+.sla-input-row label { flex: 1 1 180px }
+.sla-week label { flex: 1 1 105px }
+.sla-inputs fieldset { border: 1px solid #ddd; border-radius: 8px }
+.sla-page button { padding: 10px 16px; border: 0; border-radius: 6px; background: #ae1724; color: white; cursor: pointer; margin-right: 10px }
+.sla-page button:disabled { opacity: .5; cursor: default }
+.sla-page [role="alert"] { color: #a21420; font-weight: 600 }
+.sla-page [role="status"] { color: #146448 }
+.sla-previews img { display: block; width: 100%; height: auto; margin: 12px 0 }
+@media (max-width: 650px) { .sla-page { padding: 12px } .sla-inputs, .sla-previews article { padding: 14px } }
