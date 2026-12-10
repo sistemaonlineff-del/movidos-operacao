@@ -1,5 +1,5 @@
 import { supabase } from './lib/supabase'
-import { ticketFields, type TicketDraft, type TicketValues } from './jtTicketData'
+import { ticketFields, withTicketDeadline, type TicketDraft, type TicketValues } from './jtTicketData'
 
 export type TicketContent = {
   values: TicketValues; sources: string[]; warnings: string[]
@@ -9,7 +9,7 @@ export type TicketContent = {
 export type TicketHistory = { version: number; changed_at: string; changed_by: string; content: TicketContent }
 
 export const ticketContent = (draft: TicketDraft): TicketContent => ({
-  values: { ...draft.values, registro: draft.values.registro ?? '' }, sources: [...new Set(draft.sources)], warnings: [...new Set(draft.warnings)],
+  values: withTicketDeadline({ ...draft.values, registro: draft.values.registro ?? '' }), sources: [...new Set(draft.sources)], warnings: [...new Set(draft.warnings)],
   driverPhone: draft.driverPhone ?? '', notes: draft.notes ?? '',
   customerMessage: draft.customerMessage ?? '', driverMessage: draft.driverMessage ?? '',
   reviewed: draft.reviewed ?? false, customerSent: draft.customerSent ?? false, driverSent: draft.driverSent ?? false,
@@ -47,7 +47,21 @@ export function readTicketContent(raw: unknown): TicketContent {
 }
 
 function readTicket(row: { id: string; content: unknown; version: number; updated_at: string }): TicketDraft {
-  return { id: row.id, ...readTicketContent(row.content), version: row.version, updatedAt: row.updated_at }
+  const content = readTicketContent(row.content)
+  const values = withTicketDeadline(content.values)
+  const changed = values.vencimento !== content.values.vencimento
+  const warnings = content.warnings.filter(warning => ![
+    'A data lida é a data de registro. O vencimento não aparece neste print e deve ser conferido no JMS.',
+    'Valor não foi lido com segurança. Confira e preencha manualmente.',
+  ].includes(warning))
+  const deadlineWarning = values.vencimento
+    ? 'Vencimento atualizado pela regra de registro + 22 horas. Confira os textos e salve o ticket novamente.'
+    : 'Vencimento não calculado: informe a data de registro com horário e salve o ticket novamente.'
+  return {
+    id: row.id, ...content, values, reviewed: content.reviewed && !changed,
+    warnings: changed ? [...new Set([...warnings, deadlineWarning])] : warnings,
+    version: row.version, updatedAt: row.updated_at,
+  }
 }
 
 function databaseError(error: { code?: string; message: string }): Error {

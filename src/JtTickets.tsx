@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { classifyTicket, doubleCheckRemessas, emptyTicket, mergeDuplicateDrafts, mergeTicket, orderTickets, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, mergeTicket, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, ticketSourceHash, ticketStatuses, withTicketDeadline, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
 import { recognizeTicketImages } from './jtTicketOcr'
 import type { TicketLayout } from './jtTicketLayout'
 import { loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketHistory } from './jtTicketStore'
@@ -9,6 +9,7 @@ const maxFiles = 20
 const maxSize = 10 * 1024 * 1024
 const sameContent = (a: TicketDraft, b: TicketDraft) => JSON.stringify(ticketContent(a)) === JSON.stringify(ticketContent(b))
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir. Tente novamente e confira a lista salva.'
+const sourceLabel = (source: string) => source.replace(/ · SHA256:[a-f0-9]{64}$/, '')
 
 export default function JtTickets() {
   const [drafts, setDrafts] = useState<TicketDraft[]>([])
@@ -22,8 +23,7 @@ export default function JtTickets() {
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [channel, setChannel] = useState<'driver' | 'customer'>('customer')
-  const [confirmed, setConfirmed] = useState(false)
-  const [showResolved, setShowResolved] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('open')
   const [search, setSearch] = useState('')
   const [checkInput, setCheckInput] = useState('')
   const [history, setHistory] = useState<TicketHistory[] | null>(null)
@@ -58,29 +58,29 @@ export default function JtTickets() {
     : false
   const phone = channel === 'customer' ? active?.values.telCliente ?? '' : active?.driverPhone ?? ''
   const normalizedPhone = recipientPhone(phone)
-  const generated = active ? ticketMessages(active.values) : { customer: '', driver: '' }
+  const generated = active ? ticketMessages(active.values, option) : { customer: '', driver: '' }
   const message = active ? (channel === 'customer' ? active.customerMessage || generated.customer : active.driverMessage || generated.driver) : ''
-  const canMessage = Boolean(active?.version && active.reviewed && !dirty && !busy && normalizedPhone && /^\d{15}$/.test(active.values.remessa) && !duplicate)
-  const visibleDrafts = orderTickets(drafts).filter(item =>
-    (showResolved || !item.values.situacao.toLocaleLowerCase().includes('resolvido')) &&
-    (!search.trim() || Object.values(item.values).some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))))
+  const needsOccurrenceDate = message.includes('[data da ocorrência]')
+  const canMessage = Boolean(active?.version && active.reviewed && !dirty && !busy && normalizedPhone && /^\d{15}$/.test(active.values.remessa) && !duplicate && !needsOccurrenceDate)
+  const statusOptions = [...new Set([...ticketStatuses, ...drafts.map(item => item.values.situacao.trim()).filter(Boolean)])]
+  const visibleDrafts = filterTickets(drafts, statusFilter).filter(item =>
+    !search.trim() || Object.values(item.values).some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
   const checkedRemessas = doubleCheckRemessas(checkInput, drafts)
-  const resetConfirmation = () => { setConfirmed(false); setHistory(null) }
-  const select = (id: string) => { setSelected(id); setOption('initial'); resetConfirmation() }
+  const select = (id: string) => { setSelected(id); setOption('initial'); setHistory(null) }
   const updateDraft = (changes: Partial<TicketDraft>) => {
     setDrafts(previous => previous.map(item => item.id === selected ? { ...item, reviewed: false, ...changes } : item))
-    resetConfirmation()
+    setHistory(null)
   }
   const update = (key: TicketKey, value: string) => {
     if (!active) return
-    updateDraft({ values: { ...active.values, [key]: value }, customerMessage: '', driverMessage: '' })
+    updateDraft({ values: withTicketDeadline({ ...active.values, [key]: value }), customerMessage: '', driverMessage: '' })
   }
   const acceptSaved = (row: TicketDraft) => {
     setDrafts(previous => previous.map(item => item.id === row.id ? row : item))
     setSaved(previous => [...previous.filter(item => item.id !== row.id), row])
   }
   const refresh = async () => {
-    setBusy(true); setError(''); setConfirmed(false)
+    setBusy(true); setError('')
     try {
       const rows = await loadTickets()
       setDrafts(previous => [...rows.map(row => {
@@ -100,33 +100,51 @@ export default function JtTickets() {
     if (picked.length > maxFiles || picked.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || !file.size || file.size > maxSize)) {
       setFiles([]); setError('Selecione até 20 imagens PNG, JPEG ou WebP, de até 10 MB cada.'); return
     }
-    setFiles(picked); resetConfirmation()
+    setFiles(picked); setHistory(null)
   }
   const process = async () => {
     if (unsaved) { setError('Salve ou descarte as edições pendentes antes de importar outro lote.'); return }
-    setBusy(true); setError(''); setProgress('Iniciando OCR local…')
+    setBusy(true); setError(''); setProgress('Conferindo imagens já importadas…')
     let savedCount = 0
     try {
       const rows = await loadTickets()
-      const readings = await recognizeTicketImages(files, (done, total) => {
+      const knownHashes = new Map(rows.flatMap(row => row.sources.flatMap(source => {
+        const hash = ticketSourceHash(source)
+        return hash ? [[hash, row.id] as const] : []
+      })))
+      const pending: { file: File; source: string }[] = []
+      let skipped = 0, existingId: string | undefined
+      for (const file of files) {
+        const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+        const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+        if (knownHashes.has(hash)) { skipped++; existingId ||= knownHashes.get(hash); continue }
+        knownHashes.set(hash, '')
+        pending.push({ file, source: `${file.name.slice(0, 200)} · SHA256:${hash}` })
+      }
+      if (!alive.current) return
+      if (!pending.length) {
+        setDrafts(rows); setSaved(rows); setSelected(existingId ?? null); setOption('initial'); setFiles([]); setHistory(null)
+        setProgress(`${skipped} imagem(ns) já importada(s). Nenhum ticket novo criado e nenhuma leitura repetida.`)
+        return
+      }
+      const readings = await recognizeTicketImages(pending.map(item => item.file), (done, total) => {
         if (alive.current) setProgress(`OCR local: ${done}/${total} imagens`)
       }, layout)
       if (!alive.current) return
-      const batch = crypto.randomUUID().slice(0, 8)
-      const previews = files.map((file, index) => ({ source: `${file.name.slice(0, 200)} · ${batch}-${index + 1}`, url: URL.createObjectURL(file) }))
+      const previews = pending.map(({ file, source }) => ({ source, url: URL.createObjectURL(file) }))
       imageUrls.current.push(...previews.map(preview => preview.url))
       let next = readings.reduce((items, reading, index) => mergeTicket(items, reading.values, previews[index].source, reading.warnings), rows)
       const touched = new Set(next.filter(item => !rows.some(row => row.id === item.id && sameContent(row, item))).map(item => item.id))
       next = next.map(item => touched.has(item.id) ? { ...item, reviewed: false, customerMessage: '', driverMessage: '' } : item)
       setImages(previous => [...previous, ...previews]); setDrafts(next); setSaved(rows)
-      setSelected(next.find(item => touched.has(item.id))?.id ?? null); setFiles([]); resetConfirmation()
+      setSelected(next.find(item => touched.has(item.id))?.id ?? existingId ?? null); setOption('initial'); setFiles([]); setHistory(null)
       for (const item of next.filter(item => touched.has(item.id))) {
         const row = await saveTicket(item)
         savedCount++
         if (!alive.current) return
         acceptSaved(row)
       }
-      setProgress(`${readings.length} imagens lidas. ${savedCount} ticket(s) salvo(s) na lista. Confira os campos e marque como revisado antes de enviar.`)
+      setProgress(`${readings.length} imagens lidas. ${savedCount} ticket(s) salvo(s) na lista.${skipped ? ` ${skipped} imagem(ns) repetida(s) ignorada(s).` : ''} Confira os campos e marque como revisado antes de enviar.`)
     } catch (caught) {
       if (alive.current) {
         setError(`${errorText(caught)} ${savedCount} ticket(s) tiveram salvamento confirmado neste lote. Os demais rascunhos permanecem nesta tela; não feche antes de salvar ou conferir a lista.`)
@@ -141,7 +159,7 @@ export default function JtTickets() {
   }
   const saveCurrent = async (changes: Partial<TicketDraft> = {}) => {
     if (!active) return
-    setBusy(true); setError(''); setProgress(''); setConfirmed(false)
+    setBusy(true); setError(''); setProgress('')
     const candidate = {
       ...active, customerMessage: active.customerMessage || generated.customer,
       driverMessage: active.driverMessage || generated.driver, ...changes,
@@ -158,7 +176,7 @@ export default function JtTickets() {
     const original = saved.find(item => item.id === active.id)
     setDrafts(previous => original ? previous.map(item => item.id === active.id ? original : item) : previous.filter(item => item.id !== active.id))
     if (!original) setSelected(null)
-    resetConfirmation()
+    setHistory(null)
   }
   const mergeDuplicate = () => {
     if (!active || !duplicate || active.version) return
@@ -168,9 +186,8 @@ export default function JtTickets() {
     select(original.id)
   }
   const openWhatsApp = () => {
-    if (!canMessage || !confirmed) return
+    if (!canMessage) return
     window.open(`https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer')
-    setConfirmed(false)
     setProgress('Conversa solicitada ao WhatsApp. Confira e clique em enviar lá. Depois registre o envio aqui; abrir a conversa não comprova envio.')
   }
   const copy = async () => {
@@ -211,7 +228,7 @@ export default function JtTickets() {
       }}><option value="auto">Detectar automaticamente (TikTok ou comum)</option><option value="tiktok">Ticket TikTok</option><option value="common">Ticket comum</option></select></label>
       <label>Imagens dos tickets (até {maxFiles})<input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy || !loaded} onChange={selectFiles} /></label>
       <p>{files.length ? `${files.length} imagens selecionadas` : 'Selecione os dois prints por remessa; valores conflitantes não sobrescrevem os que já estão salvos.'}</p>
-      <p>Envie as duas páginas em boa resolução. A leitura separa destinatário e remetente e mantém data de registro diferente de vencimento. Descrições cortadas ou ilegíveis devem ser completadas manualmente.</p>
+      <p>Envie as duas páginas em boa resolução. O vencimento é calculado automaticamente 22 horas após o registro. O nome do cliente é opcional e não é preenchido pelo OCR. Endereço incerto e descrições ilegíveis ficam para conferência manual; valor ausente aparece como Não informado.</p>
       <button type="button" disabled={busy || !loaded || !files.length} onClick={() => void process()}>Importar prints e salvar tickets</button>{' '}
       <button type="button" disabled={busy || !loaded} onClick={addManual}>Novo ticket manual</button>
     </div>
@@ -224,12 +241,16 @@ export default function JtTickets() {
     <div className="jt-ticket-panel">
       <h2>Lista de tickets ({drafts.length})</h2>
       <label>Pesquisar remessa, motorista ou cliente<input value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <label><input type="checkbox" checked={showResolved} onChange={event => setShowResolved(event.target.checked)} /> Mostrar resolvidos</label>
+      <label>Filtrar por situação<select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+        <option value="open">Em aberto (não resolvidos)</option><option value="all">Todos</option>
+        {statusOptions.map(status => <option key={status} value={status}>{status}</option>)}
+      </select></label>
+      <p>Os tickets em aberto com vencimento mais próximo aparecem primeiro. Tickets vencidos vêm antes dos próximos a vencer; sem data válida ficam no fim dos em aberto.</p>
       <div className="table-wrap"><table className="jt-ticket-table"><thead><tr>
         <th>Remessa</th><th>Situação</th><th>Vencimento</th><th>Tipo</th><th>Motorista</th><th>Cliente</th><th>Valor</th><th>Revisão</th><th>Envio informado</th><th>Ação</th>
       </tr></thead><tbody>{visibleDrafts.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}>
         <td>{item.values.remessa || 'Não identificada'}</td><td>{item.values.situacao || 'Pendente'}</td>
-        <td>{item.values.vencimento}</td><td>{item.values.tipo}</td><td>{item.values.motorista}</td><td>{item.values.cliente}</td><td>{item.values.valor}</td>
+        <td>{item.values.vencimento || 'Registro com horário não informado'}</td><td>{item.values.tipo}</td><td>{item.values.motorista}</td><td>{item.values.cliente}</td><td>{item.values.valor || 'Não informado'}</td>
         <td>{isDirty(item) ? 'Não salvo' : item.reviewed ? 'Revisado' : 'Conferir'}</td>
         <td>Cliente: {item.customerSent ? 'sim' : 'não'} · Motorista: {item.driverSent ? 'sim' : 'não'}</td>
         <td><button type="button" disabled={busy} onClick={() => select(item.id)}>Analisar {item.values.remessa || 'ticket sem remessa'}</button></td>
@@ -239,21 +260,23 @@ export default function JtTickets() {
     {active && <div className="jt-ticket-panel">
       <h2>Análise do ticket {active.values.remessa || 'sem remessa'}</h2>
       <p>{active.version ? `Salvo · versão ${active.version} · ${active.updatedAt ? new Date(active.updatedAt).toLocaleString('pt-BR') : ''}` : 'Ainda não salvo'}{dirty && ' · existem alterações não salvas'}</p>
-      <p>Origem: {active.sources.join(', ') || 'manual'}. Os prints ficam disponíveis só nesta sessão; a lista e os campos salvos permanecem após sair.</p>
+      <p>Origem: {active.sources.map(sourceLabel).join(', ') || 'manual'}. Os prints ficam disponíveis só nesta sessão; a lista e os campos salvos permanecem após sair.</p>
       <div className="jt-ticket-originals">{active.sources.map(source => {
         const image = images.find(item => item.source === source)
-        return image && <figure key={source}><img src={image.url} alt={`Print original ${source}`} /><figcaption>{source}</figcaption></figure>
+        return image && <figure key={source}><img src={image.url} alt={`Print original ${sourceLabel(source)}`} /><figcaption>{sourceLabel(source)}</figcaption></figure>
       })}</div>
       {active.warnings.map(warning => <p className="jt-ticket-warning" key={warning}>{warning}</p>)}
       {duplicate && <p role="alert">Já existe outro ticket com esta remessa. Abra o registro existente para conferir; não é permitido sobrescrevê-lo por duplicação.</p>}
       {duplicate && !active.version && <button type="button" disabled={busy} onClick={mergeDuplicate}>Unificar com o outro ticket</button>}
-      <div className="jt-ticket-fields">{ticketFields.map(([key, label]) => <label key={key}>{label}<input disabled={busy} value={active.values[key]} onChange={event => update(key, event.target.value)} list={key === 'situacao' ? 'ticket-statuses' : undefined} /></label>)}</div>
-      <datalist id="ticket-statuses">{['Pendente', 'Aguardando motorista ou cliente', 'Aguardando resposta do cliente', 'Aguardando retorno do motorista', 'Resolvido'].map(value => <option key={value} value={value} />)}</datalist>
+      <div className="jt-ticket-fields">{ticketFields.map(([key, label]) => <label key={key}>{label}<input disabled={busy} readOnly={key === 'vencimento'} placeholder={key === 'valor' ? 'Não informado' : undefined} value={active.values[key]} onChange={event => update(key, event.target.value)} list={key === 'situacao' ? 'ticket-statuses' : undefined} /></label>)}</div>
+      <p>Vencimento = registro + 22 horas. Informe a data de registro com horário (DD/MM/AAAA HH:mm:ss); sem registro válido, o prazo não é inventado.</p>
+      <datalist id="ticket-statuses">{ticketStatuses.map(value => <option key={value} value={value} />)}</datalist>
       <p>Possíveis categorias para conferir: {classifyTicket(active.values).join(' · ') || 'nenhuma'}</p>
       <label>Observações do atendimento<textarea disabled={busy} value={active.notes ?? ''} onChange={event => updateDraft({ notes: event.target.value })} /></label>
       <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
       <h2>Mensagens para envio</h2>
       <p>Os textos são editáveis e ficam salvos neste ticket. Alterar os campos do ticket regenera os textos para evitar remessa ou destinatário incorreto. Confira o modelo e o destinatário antes de salvar e enviar.</p>
+      <p>Modelos fornecidos pela operação. Ajuste o nome Talita se outra pessoa atender. O primeiro contato e a pesquisa citam o TikTok; use-os somente quando corresponder à compra. Nos modelos com [data da ocorrência], preencha a data real no texto: ela não é presumida a partir do registro do ticket.</p>
       <label>Modelo de mensagem<select disabled={busy} value={option} onChange={event => {
         const chosen = ticketMessageOptions.find(([key]) => key === event.target.value)
         if (chosen) setOption(chosen[0])
@@ -268,12 +291,12 @@ export default function JtTickets() {
       <button type="button" disabled={busy || !dirty} onClick={discard}>{active.version ? 'Descartar edições e carregar versão salva' : 'Descartar rascunho não salvo'}</button>
       <button type="button" disabled={busy || !active.version} onClick={() => void showHistory()}>Ver histórico</button>
       <fieldset disabled={busy}><legend>Destinatário para enviar pelo WhatsApp</legend>
-        <label><input type="radio" name="ticket-recipient" checked={channel === 'customer'} onChange={() => { setChannel('customer'); setConfirmed(false) }} /> Cliente</label>
-        <label><input type="radio" name="ticket-recipient" checked={channel === 'driver'} onChange={() => { setChannel('driver'); setConfirmed(false) }} /> Motorista</label>
+        <label><input type="radio" name="ticket-recipient" checked={channel === 'customer'} onChange={() => setChannel('customer')} /> Cliente</label>
+        <label><input type="radio" name="ticket-recipient" checked={channel === 'driver'} onChange={() => setChannel('driver')} /> Motorista</label>
       </fieldset>
       <p>Telefone selecionado: {phone || 'não informado'} {phone && !normalizedPhone && '· inválido; confira DDD e número'}</p>
-      <label><input type="checkbox" disabled={busy} checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Confirmei que este telefone pertence ao {channel === 'customer' ? 'cliente' : 'motorista'} e autorizo abrir a conversa.</label>
-      <button type="button" disabled={!canMessage || !confirmed} onClick={openWhatsApp}>Enviar pelo WhatsApp</button>
+      {needsOccurrenceDate && <p className="jt-ticket-warning">Substitua [data da ocorrência] pela data real na mensagem selecionada antes de salvar e enviar.</p>}
+      <button type="button" disabled={!canMessage} onClick={openWhatsApp}>Enviar pelo WhatsApp</button>
       <button type="button" disabled={!canMessage} onClick={() => void copy()}>Copiar mensagem selecionada</button>
       <button type="button" disabled={!canMessage || (channel === 'customer' ? active.customerSent : active.driverSent)} onClick={markSent}>Já enviei · registrar envio</button>
       <p>Salve o ticket revisado antes de enviar. O botão abre o WhatsApp com o texto pronto; clique em enviar no WhatsApp. A confirmação de envio aqui é manual, não confirmação de entrega nem leitura. Não há automação de respostas.</p>

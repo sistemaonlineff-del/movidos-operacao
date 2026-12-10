@@ -30,8 +30,9 @@ test('both JMS layouts use labeled columns and the recipient card, not adjacent 
     assert.ok(region('remessa').box.x1 < 1364, 'must not include the adjacent order number')
     assert.ok(region('tipo').box.x0 > 1300, 'use the detailed second type column')
     assert.ok(region('registro').box.y0 > (layout === 'common' ? 1790 : 1100))
-    assert.ok(region('cliente').box.y0 > 1600, 'must not read the sender')
-    assert.ok(region('cliente').box.x1 < 3126, 'must not include the billing card')
+    assert.equal(region('cliente'), undefined, 'customer name is optional and is no longer populated by OCR')
+    assert.ok(region('telCliente').box.y0 > 1600, 'must not read the sender')
+    assert.ok(region('endereco').box.x1 < 3126, 'must not include the billing card')
     assert.ok(region('valor').box.x0 > 3000, 'must not read indemnity')
     assert.equal(region('vencimento'), undefined)
     assert.equal(region('reclamacao'), undefined, 'cut-off complaint is manual')
@@ -51,7 +52,7 @@ test('extracts separate registration, recipient, value and driver fields without
     reading('ultimaBipagem', 'O entregador é (00000000000-F ANA\nTESTE/11999990000) escaneador [OUTRA PESSOA]'),
   ], 'common')
   assert.equal(result.values.registro, '09/12/2026 15:24:28')
-  assert.equal(result.values.vencimento, '')
+  assert.equal(result.values.vencimento, '10/12/2026 13:24:28')
   assert.equal(result.values.cliente, 'Ana Teste')
   assert.equal(result.values.telCliente, '5511999990000')
   assert.equal(result.values.endereco, 'Rua Teste 100 Centro')
@@ -67,6 +68,14 @@ test('extracts separate registration, recipient, value and driver fields without
   for (const key of ['remessa', 'registro', 'telCliente', 'valor']) assert.equal(invalid.values[key], '')
   assert.match(invalid.warnings.join(' '), /não foi lido com segurança/)
   assert.equal(extractTicketRegions([reading('tipo', 'Delsvered But Not Receny\ned', false, 50)], 'tiktok').values.tipo, 'Delivered But Not Received')
+  const uncertain = extractTicketRegions([
+    reading('endereco', 'Endereço de destinatário: Rua incerta 100', true, 84),
+    reading('valor', ''),
+  ], 'tiktok')
+  assert.equal(uncertain.values.endereco, '')
+  assert.equal(uncertain.values.valor, '')
+  assert.match(uncertain.warnings.join(' '), /Endereço não foi lido com segurança/)
+  assert.ok(!uncertain.warnings.some(warning => warning.startsWith('Valor não foi lido')))
 })
 
 test('first trajectory row excludes wrapped headers and subsequent scan rows', () => {
