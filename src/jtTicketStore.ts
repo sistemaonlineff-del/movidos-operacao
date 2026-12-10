@@ -1,5 +1,5 @@
 import { supabase } from './lib/supabase'
-import { ticketFields, withTicketDeadline, type TicketDraft, type TicketValues } from './jtTicketData'
+import { ticketFields, withTicketDeadline, withTicketDriverPhone, withoutTicketDatePlaceholder, type TicketDraft, type TicketValues } from './jtTicketData'
 
 export type TicketContent = {
   values: TicketValues; sources: string[]; warnings: string[]
@@ -11,7 +11,7 @@ export type TicketHistory = { version: number; changed_at: string; changed_by: s
 export const ticketContent = (draft: TicketDraft): TicketContent => ({
   values: withTicketDeadline({ ...draft.values, registro: draft.values.registro ?? '' }), sources: [...new Set(draft.sources)], warnings: [...new Set(draft.warnings)],
   driverPhone: draft.driverPhone ?? '', notes: draft.notes ?? '',
-  customerMessage: draft.customerMessage ?? '', driverMessage: draft.driverMessage ?? '',
+  customerMessage: withoutTicketDatePlaceholder(draft.customerMessage ?? ''), driverMessage: draft.driverMessage ?? '',
   reviewed: draft.reviewed ?? false, customerSent: draft.customerSent ?? false, driverSent: draft.driverSent ?? false,
 })
 
@@ -48,6 +48,8 @@ export function readTicketContent(raw: unknown): TicketContent {
 
 function readTicket(row: { id: string; content: unknown; version: number; updated_at: string }): TicketDraft {
   const content = readTicketContent(row.content)
+  const customerMessage = withoutTicketDatePlaceholder(content.customerMessage)
+  const messageChanged = customerMessage !== content.customerMessage
   const values = withTicketDeadline(content.values)
   const changed = values.vencimento !== content.values.vencimento
   const warnings = content.warnings.filter(warning => ![
@@ -57,11 +59,12 @@ function readTicket(row: { id: string; content: unknown; version: number; update
   const deadlineWarning = values.vencimento
     ? 'Vencimento atualizado pela regra de registro + 22 horas. Confira os textos e salve o ticket novamente.'
     : 'Vencimento não calculado: informe a data de registro com horário e salve o ticket novamente.'
-  return {
-    id: row.id, ...content, values, reviewed: content.reviewed && !changed,
+  return withTicketDriverPhone({
+    id: row.id, ...content, values, customerMessage, reviewed: content.reviewed && !changed && !messageChanged,
+    customerSent: content.customerSent && !messageChanged,
     warnings: changed ? [...new Set([...warnings, deadlineWarning])] : warnings,
     version: row.version, updatedAt: row.updated_at,
-  }
+  })
 }
 
 function databaseError(error: { code?: string; message: string }): Error {

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { buildSync } from 'esbuild'
 
 const code = buildSync({ entryPoints: ['src/jtTicketLayout.ts'], bundle: true, platform: 'node', format: 'esm', write: false }).outputFiles[0].text
-const { ticketRegions, extractTicketRegions, firstTableRow } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+const { ticketRegions, extractTicketRegions, firstTableRow, driverPhoneBox } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 const line = (text, x, y) => text.split(' ').map(text => {
   const word = { text, confidence: 95, bbox: { x0: x, y0: y, x1: x + text.length * 15, y1: y + 40 } }
   x = word.bbox.x1 + 10
@@ -91,4 +91,16 @@ test('first trajectory row excludes wrapped headers and subsequent scan rows', (
   assert.deepEqual(firstTableRow(pixels, width, { x0: 20, y0: 0, x1: 480, y1: height }), { y0: 60, y1: 200 })
   pixels.fill(255)
   assert.equal(firstTableRow(pixels, width, { x0: 20, y0: 0, x1: 480, y1: height }), null)
+})
+
+test('driver number crops exclude the ID, attached surname and brackets without guessing OCR letters', () => {
+  const words = line('O entregador e [123456-F ANA TESTE/11966BB1234)]', 100, 200)
+  for (const word of words) word.symbols = [...word.text].map((text, index) => ({
+    text, bbox: { ...word.bbox, x0: word.bbox.x0 + index * 15, x1: word.bbox.x0 + (index + 1) * 15 },
+  }))
+  const attached = words.at(-1), start = attached.text.indexOf('11966BB1234')
+  assert.deepEqual(driverPhoneBox(words), {
+    x0: attached.bbox.x0 + start * 15, x1: attached.bbox.x0 + (start + 11) * 15, y0: 200, y1: 240,
+  })
+  assert.equal(driverPhoneBox(line('Escaneador [123456-F OUTRA PESSOA/11999990000]', 100, 200)), null)
 })

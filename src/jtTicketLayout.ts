@@ -1,8 +1,8 @@
-import { emptyTicket, recipientPhone, ticketFields, withTicketDeadline, type TicketValues } from './jtTicketData'
+import { emptyTicket, recipientPhone, ticketDriverPhone, ticketDriverPhoneSpan, ticketFields, withTicketDeadline, type TicketValues } from './jtTicketData'
 
 export type TicketLayout = 'auto' | 'tiktok' | 'common'
 export type Box = { x0: number; y0: number; x1: number; y1: number }
-export type OcrWord = { text: string; bbox: Box; confidence: number }
+export type OcrWord = { text: string; bbox: Box; confidence: number; symbols?: { text: string; bbox: Box }[] }
 export type TicketRegion = {
   key: keyof TicketValues
   box: Box
@@ -13,6 +13,26 @@ export type TicketRegion = {
 export type TicketExtraction = { values: TicketValues; warnings: string[]; layout: TicketLayout | 'labels' }
 type Anchor = Box & { text: string }
 const normalized = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\w\s]/g, ' ').replace(/\s+/g, ' ').trim()
+
+export function driverPhoneBox(words: OcrWord[]): Box | null {
+  let text = ''
+  const parts: { start: number; end: number; box: Box }[] = []
+  for (const word of words) {
+    if (text) text += ' '
+    const symbols = word.symbols?.map(symbol => symbol.text).join('') === word.text ? word.symbols : [word]
+    for (const symbol of symbols ?? [word]) {
+      const start = text.length
+      text += symbol.text
+      parts.push({ start, end: text.length, box: symbol.bbox })
+    }
+  }
+  const contact = ticketDriverPhoneSpan(text)
+  if (!contact) return null
+  const digits = parts.filter(part => part.end > contact.start && part.start < contact.end && /[\dOIlSBZ]/i.test(text.slice(part.start, part.end)))
+  if (!digits.length) return null
+  return { x0: Math.min(...digits.map(part => part.box.x0)), y0: Math.min(...digits.map(part => part.box.y0)),
+    x1: Math.max(...digits.map(part => part.box.x1)), y1: Math.max(...digits.map(part => part.box.y1)) }
+}
 
 export function findAnchors(lines: OcrWord[][], pattern: RegExp): Anchor[] {
   const matches: Anchor[] = []
@@ -166,6 +186,7 @@ export function extractTicketRegions(readings: { region: TicketRegion; text: str
   const driver = values.ultimaBipagem.match(/entregador\s*[ée:]*\s*[\[(].{1,40}?-\s*F\s+([^\d()[\]/]+)/i)
   if (driver) values.motorista = driver[1].trim()
   if (values.motorista) warnings.push('Confira o nome do motorista no último registro; quebras de linha e letras pequenas podem afetar a leitura.')
+  if (values.ultimaBipagem && !ticketDriverPhone(values.ultimaBipagem)) warnings.push('Telefone do motorista não identificado com segurança no trecho do entregador. Confira e preencha manualmente.')
   if (!values.remessa) warnings.push('Remessa não identificada com segurança no campo Número da Remessa. Preencha manualmente; números da URL ou da busca do navegador não foram usados.')
   if (!values.reclamacao) warnings.push('Descrição/reclamação ausente, vazia ou cortada no print. Complete manualmente; nenhum trecho foi inventado.')
   if (!values.registro) warnings.push('Informe a data de registro com horário para calcular o vencimento de 22 horas.')
