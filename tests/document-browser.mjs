@@ -175,6 +175,7 @@ const mockRequests = async route => {
     return json(request.headers().accept?.includes('application/vnd.pgrst.object+json') ? output[0] ?? null : output)
   }
   if (url.origin === 'http://127.0.0.1:5173') {
+    if (url.pathname === '/api/drop-registration' && request.postDataJSON()?.mode === 'approved-photos') return json({ photos: [] })
     if (url.pathname === '/api/financial/send-closing') {
       if (!mailConfigured) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Conta remetente não configurada no teste.' }) })
       if (request.method() === 'GET') return json({ configured: true, from: 'sender@example.com', testRecipient: mailPilotRecipient })

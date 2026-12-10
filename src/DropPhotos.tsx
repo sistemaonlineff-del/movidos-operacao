@@ -1,10 +1,20 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
+import { useAccess } from './access'
+import { dropRegistrationRequest } from './dropRegistrationClient'
+import { canReviewDropRegistration } from './dropRegistrationShared'
 
 type Photo = { id: string; file_name: string; storage_path: string; mime_type: string | null; created_at: string; url?: string }
+type RegistrationPhoto = { name: string; caption: string; url: string }
 const bucket = 'movidos-documents'
 
 export default function DropPhotos({ dropId }: { dropId: string | null }) {
+  const { profile, permissions } = useAccess()
+  const canReadRegistration = canReviewDropRegistration(profile, permissions)
+  const [registrationPhotos, setRegistrationPhotos] = useState<RegistrationPhoto[]>([])
+  const [registrationError, setRegistrationError] = useState('')
+  const [registrationVersion, setRegistrationVersion] = useState(0)
+  const [registrationLoading, setRegistrationLoading] = useState(false)
   const [photos, setPhotos] = useState<Photo[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -22,6 +32,35 @@ export default function DropPhotos({ dropId }: { dropId: string | null }) {
     setPhotos(rows)
   }
   useEffect(() => { setPhotos([]); setMessage(''); void load() }, [dropId])
+  useEffect(() => {
+    let current = true
+    setRegistrationPhotos([]); setRegistrationError(''); setRegistrationLoading(false)
+    if (!dropId || !canReadRegistration || !supabase) return
+    const client = supabase
+    setRegistrationLoading(true)
+    void (async () => {
+      try {
+        const session = await client.auth.getSession()
+        if (session.error || !session.data.session?.access_token) throw new Error('Entre novamente para consultar as fotos do pre-cadastro.')
+        const result = await dropRegistrationRequest({ mode: 'approved-photos', dropId }, session.data.session.access_token)
+        if (current) setRegistrationPhotos(result.photos)
+      } catch (error) {
+        if (current) setRegistrationError(error instanceof Error ? error.message : 'Nao foi possivel carregar as fotos do pre-cadastro.')
+      } finally { if (current) setRegistrationLoading(false) }
+    })()
+    return () => { current = false }
+  }, [dropId, canReadRegistration, registrationVersion])
+
+  const downloadRegistrationPhoto = async (photo: RegistrationPhoto) => {
+    setRegistrationError('')
+    try {
+      const response = await fetch(photo.url, { referrerPolicy: 'no-referrer' })
+      if (!response.ok) throw new Error('Foto indisponivel ou link expirado. Atualize as fotos e tente novamente.')
+      const url = URL.createObjectURL(await response.blob())
+      const anchor = document.createElement('a'); anchor.href = url; anchor.download = photo.name; anchor.click()
+      URL.revokeObjectURL(url)
+    } catch (error) { setRegistrationError(error instanceof Error ? error.message : 'Nao foi possivel baixar a foto do pre-cadastro.') }
+  }
 
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = [...(event.target.files ?? [])]
@@ -71,7 +110,19 @@ export default function DropPhotos({ dropId }: { dropId: string | null }) {
         <strong title={photo.file_name}>{photo.file_name}</strong>
         <div><button type="button" className="secondary" onClick={() => void download(photo)}>Baixar</button><button type="button" className="danger" disabled={busy} onClick={() => void remove(photo)}>Desativar</button></div>
       </article>)}</div>
-      {!photos.length && !busy && <p className="empty-inline">Nenhuma foto anexada.</p>}
+      {canReadRegistration && <section aria-label="Fotos do pre-cadastro">
+        <h4>Fotos do pre-cadastro</h4>
+        <p className="financial-hint">Fotos originais vinculadas ao cadastro aprovado, preservadas no armazenamento privado.</p>
+        <button type="button" className="secondary" disabled={registrationLoading} onClick={() => setRegistrationVersion(value => value + 1)}>Atualizar fotos do pre-cadastro</button>
+        {registrationLoading && <p role="status">Carregando fotos do pre-cadastro...</p>}
+        {registrationError && <p role="alert" className="error">{registrationError}</p>}
+        <div className="photo-grid">{registrationPhotos.map((photo, index) => <article key={index} className="photo-card">
+          <img src={photo.url} alt={photo.caption || photo.name} referrerPolicy="no-referrer" onError={() => setRegistrationError('Foto indisponivel ou link expirado. Atualize as fotos do pre-cadastro.')}/>
+          <strong>{photo.caption || photo.name}</strong>
+          <button type="button" className="secondary" onClick={() => void downloadRegistrationPhoto(photo)}>Baixar foto do pre-cadastro</button>
+        </article>)}</div>
+      </section>}
+      {!photos.length && !registrationPhotos.length && !busy && !registrationLoading && !registrationError && <p className="empty-inline">Nenhuma foto anexada.</p>}
     </>}
     {busy && <p role="status" className="form-message">Enviando fotos…</p>}
     {message && <p role="alert" className="error">{message}</p>}

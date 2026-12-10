@@ -5,18 +5,18 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 export async function startDropRegistrationHarness() {
-  const state={records:[],files:new Map(),failUpload:false,failFinalize:false,failList:false,active:true,role:'admin',allowed:true,dropWrites:0,requests:[],lastIpKey:null}
+  const state={records:[],files:new Map(),failUpload:false,failFinalize:false,failList:false,duplicates:[],active:true,role:'admin',allowed:true,dropWrites:0,requests:[],lastIpKey:null}
   const env={...process.env},originalFetch=globalThis.fetch
   const plugin={name:'isolated-drop-registration',setup(builder){
     builder.onResolve({filter:/^\.\/(access|lib\/supabase)$/},args=>({path:args.path,namespace:'drop-test'}))
     builder.onLoad({filter:/.*/,namespace:'drop-test'},args=>({contents:args.path==='./access'?
-      'export const useAccess=()=>globalThis.__dropTest.access':
-      'export const supabase={auth:{getSession:async()=>({data:{session:{access_token:"synthetic-user"}}})}}'}))
+      'export const useAccess=()=>({...globalThis.__dropTest.access,can:name=>globalThis.__dropTest.access.profile?.role==="admin"||Boolean(globalThis.__dropTest.access.permissions?.[name])})':
+      'const query={select:()=>query,eq:()=>query,order:async()=>({data:[],error:null})};export const supabase={from:()=>query,auth:{getSession:async()=>({data:{session:{access_token:"synthetic-user"}}})}}'}))
   }}
-  const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import Public from './src/PublicDropRegistration';import Review,{DropRegistrationLinkActions}from './src/DropRegistrationReview';
+  const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import Public from './src/PublicDropRegistration';import Review,{DropRegistrationLinkActions}from './src/DropRegistrationReview';import Photos from './src/DropPhotos';import DropMap from './src/DropMap';
     globalThis.__dropTest??={access:{profile:{role:'admin',is_active:true},permissions:{},loading:false}};
-    const root=createRoot(document.getElementById('root'));globalThis.__dropTestUnmount=()=>root.unmount();root.render(location.pathname==='/cadastrar-drop'?<Public/>:<Review onApproved={id=>globalThis.__approvedDrop=id}/>);`,resolveDir:process.cwd(),loader:'tsx'},
-    outfile:'tmp/drop-registration/browser.js',bundle:true,write:false,jsx:'automatic',format:'esm',platform:'browser',loader:{'.woff': 'dataurl','.woff2':'dataurl'},define:{'process.env.NODE_ENV':'"production"'},plugins:[plugin]})
+    const root=createRoot(document.getElementById('root'));globalThis.__dropTestUnmount=()=>root.unmount();root.render(location.pathname==='/cadastrar-drop'?<Public/>:location.pathname==='/photos'?<Photos dropId="44444444-4444-4444-8444-444444444444"/>:location.pathname==='/map'?<DropMap drops={[{id:'44444444-4444-4444-8444-444444444444',name:'Drop Browser',status:'INTERESSADO',municipality:'Suzano',state:'SP',latitude:-23.5,longitude:-46.3,is_active:true,registration_type:new URLSearchParams(location.search).get('type')}]}/>:<Review onApproved={id=>globalThis.__approvedDrop=id}/>);`,resolveDir:process.cwd(),loader:'tsx'},
+    outfile:'tmp/drop-registration/browser.js',bundle:true,write:false,jsx:'automatic',format:'esm',platform:'browser',loader:{'.woff': 'dataurl','.woff2':'dataurl','.png':'dataurl'},define:{'process.env.NODE_ENV':'"production"'},plugins:[plugin]})
   const script=bundle.outputFiles.find(file=>file.path.endsWith('.js')).contents,css=bundle.outputFiles.find(file=>file.path.endsWith('.css')).contents
   await build({entryPoints:['api/drop-registration.ts'],outfile:'tmp/drop-registration/browser-api.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
   const module=await import(pathToFileURL(`${process.cwd()}/tmp/drop-registration/browser-api.cjs`)),handler=module.default.default??module.default
@@ -41,7 +41,7 @@ export async function startDropRegistrationHarness() {
       const record=state.records.find(row=>row.id===body.client_id)
       record.status='pending';record.revision++;return Response.json(true)
     }
-    if(url.pathname.endsWith('/rpc/drop_registration_duplicates'))return Response.json({matches:[],acknowledgment:'synthetic-empty'})
+    if(url.pathname.endsWith('/rpc/drop_registration_duplicates'))return Response.json({matches:state.duplicates,acknowledgment:'synthetic-duplicates'})
     if(url.pathname.endsWith('/rpc/drop_registration_review')){
       assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-service')
       assert.equal(body.actor_id,'11111111-1111-4111-8111-111111111111')
@@ -56,7 +56,8 @@ export async function startDropRegistrationHarness() {
     if(url.pathname.endsWith('/drop_registration_intake')){
       if(state.failList)return Response.json({message:'offline'},{status:503})
       const id=url.searchParams.get('id')?.slice(3)
-      return Response.json(id?state.records.filter(row=>row.id===id):state.records)
+      const dropId=url.searchParams.get('approved_drop_id')?.slice(3)
+      return Response.json(id?state.records.filter(row=>row.id===id):dropId?state.records.filter(row=>row.approved_drop_id===dropId&&row.status==='approved'):state.records)
     }
     if(url.pathname.includes('/storage/v1/object/drop-registration-private/')){
       const path=url.pathname.split('/drop-registration-private/')[1]
@@ -88,12 +89,14 @@ export async function startDropRegistrationHarness() {
         const chunks=[];for await(const chunk of req)chunks.push(chunk)
         req.body=chunks.length?JSON.parse(Buffer.concat(chunks).toString()):undefined;req.query=Object.fromEntries(url.searchParams)
         res.status=code=>{res.statusCode=code;return res};res.json=value=>{
-          if(value.url?.startsWith('https://synthetic-drop.supabase.co/storage/v1/object/sign/drop-registration-private/'))value={...value,url:`/__private-photo/${value.url.split('/drop-registration-private/')[1]}`}
+          const localPhoto=photo=>photo.url?.startsWith('https://synthetic-drop.supabase.co/storage/v1/object/sign/drop-registration-private/')?{...photo,url:`/__private-photo/${photo.url.split('/drop-registration-private/')[1]}`}:photo
+          value=localPhoto(value)
+          if(value.photos)value={...value,photos:value.photos.map(localPhoto)}
           res.setHeader('Content-Type','application/json');return res.end(JSON.stringify(value))
         }
         return await handler(req,res)
       }
-      res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=980"><link rel="stylesheet" href="/bundle.css"></head><body style="margin:0"><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>')
+      res.setHeader('Content-Type','text/html');res.end('<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=980"><link rel="stylesheet" href="/bundle.css"><style>.drops-map{height:400px}</style></head><body style="margin:0"><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>')
     }catch(error){res.statusCode=500;res.end(String(error))}
   })
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
