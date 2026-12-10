@@ -73,6 +73,18 @@ export default async function handler(req: VercelRequest,res: VercelResponse) {
       return res.status(result.status==='uploading'?202:200).json(result)
     }
     const actorId=await authorize(admin,req)
+    if(req.method==='POST'&&req.body?.mode==='approved-photos'){
+      if(!validClientId(req.body.dropId))return fail(400,'Cadastro invalido.')
+      const found=await admin.from('drop_registration_intake').select('photos').eq('approved_drop_id',req.body.dropId).eq('status','approved').maybeSingle()
+      if(found.error)return fail(503,'Nao foi possivel consultar as fotos do pre-cadastro.')
+      const photos=[]
+      for(const photo of (found.data?.photos??[]) as DropRegistration['photos']){
+        const signed=await admin.storage.from(DROP_REGISTRATION_BUCKET).createSignedUrl(photo.path,60)
+        if(signed.error||!signed.data?.signedUrl)return fail(503,'Foto do pre-cadastro indisponivel. Atualize as fotos e tente novamente.')
+        photos.push({name:photo.name,caption:photo.caption,url:signed.data.signedUrl})
+      }
+      return res.status(200).json({photos})
+    }
     if (req.method==='GET') {
       const raw=String(req.query?.offset??'0')
       if (!/^\d{1,7}$/.test(raw)) return fail(400,'Pagina invalida.')

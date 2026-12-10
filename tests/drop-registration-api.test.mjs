@@ -35,7 +35,7 @@ test('photo signatures, dimensions, duplicate content, SVG, oversized and extern
 
 test('API private submit recovers uploads/lost response and passes only the server-verified actor to service-only approval',async()=>{
   const env={...process.env},fetch=globalThis.fetch
-  let record=null,files=new Map(),failUpload=true,active=true,role='admin',allowed=true,failFinalize=false,reserved=true,authToken='',dropWrites=0
+  let record=null,files=new Map(),failUpload=true,active=true,role='admin',allowed=true,failFinalize=false,reserved=true,authToken='',dropWrites=0,failSign=false
   const invoke=async(body,auth=false,method='POST')=>{
     let result
     await handler({body,method,query:{},headers:auth?{authorization:'Bearer synthetic-user'}:{}},{setHeader(){},status(code){this.code=code;return this},json(body){result={status:this.code,body};return this}})
@@ -69,12 +69,19 @@ test('API private submit recovers uploads/lost response and passes only the serv
         if(failFinalize)return Response.json({message:'unavailable'},{status:503})
         record.status='pending';record.revision=1;return Response.json(true)
       }
-      if(url.pathname.endsWith('/drop_registration_intake'))return Response.json(record?[record]:[])
+      if(url.pathname.endsWith('/drop_registration_intake')){
+        const approvedId=url.searchParams.get('approved_drop_id')
+        return Response.json(record&&(!approvedId||(approvedId===`eq.${record.approved_drop_id}`&&record.status==='approved'))?[record]:[])
+      }
+      if(url.pathname.includes('/storage/v1/object/sign/drop-registration-private/')){
+        if(failSign)return Response.json({message:'unavailable'},{status:503})
+        return Response.json({signedURL:`/object/sign/drop-registration-private/test.png?token=synthetic`})
+      }
       if(url.pathname.endsWith('/rpc/drop_registration_review')){
         authToken=new Headers(init.headers).get('authorization');assert.equal(body.created_by,undefined)
         assert.equal(body.actor_id,'11111111-1111-4111-8111-111111111111')
         if(record.status!=='approved')dropWrites++
-        record.status='approved';return Response.json({status:'approved',dropId:id})
+        record.status='approved';record.approved_drop_id=id;return Response.json({status:'approved',dropId:id})
       }
       assert.fail(`Unexpected endpoint ${url.pathname}`)
     }
@@ -97,11 +104,25 @@ test('API private submit recovers uploads/lost response and passes only the serv
     assert.equal((await invoke({...payload,snapshot:{...snapshot,name:'Outro'}})).status,409)
     assert.equal((await invoke({...payload,photos:[{...payload.photos[0],fileName:'outro-nome.png'},...payload.photos.slice(1)]})).status,409)
     const approve={mode:'approve',id,revision:1,snapshot,actor_id:'99999999-9999-4999-8999-999999999999'}
+    const approvedPhotos={mode:'approved-photos',dropId:id}
+    assert.equal((await invoke(approvedPhotos)).status,401)
+    assert.deepEqual((await invoke(approvedPhotos,true)).body,{photos:[]})
+    assert.equal((await invoke({...approvedPhotos,dropId:'invalid'},true)).status,400)
     assert.equal((await invoke(approve)).status,401)
     active=false;assert.equal((await invoke(approve,true)).status,403);active=true
     role='operador';allowed=false;assert.equal((await invoke(approve,true)).status,403);allowed=true
     assert.equal((await invoke(approve,true)).status,200);assert.equal(authToken,'Bearer synthetic-service')
     assert.equal((await invoke(approve,true)).status,200);assert.equal(dropWrites,1)
+    const inherited=await invoke(approvedPhotos,true)
+    assert.equal(inherited.status,200);assert.equal(inherited.body.photos.length,3)
+    assert.deepEqual(Object.keys(inherited.body.photos[0]).sort(),['caption','name','url'])
+    assert.equal(inherited.body.photos[0].name,'foto-0.png')
+    assert.match(inherited.body.photos[0].url,/token=synthetic/)
+    assert.deepEqual((await invoke({...approvedPhotos,dropId:'99999999-9999-4999-8999-999999999999'},true)).body,{photos:[]})
+    failSign=true;assert.equal((await invoke(approvedPhotos,true)).status,503);failSign=false
+    active=false;assert.equal((await invoke(approvedPhotos,true)).status,403);active=true
+    allowed=false;assert.equal((await invoke(approvedPhotos,true)).status,403);allowed=true
+    assert.equal(dropWrites,1)
     assert.equal((await invoke({mode:'duplicates',snapshot})).status,401)
   } finally {globalThis.fetch=fetch;for(const name of Object.keys(process.env))if(!(name in env))delete process.env[name];Object.assign(process.env,env)}
 })

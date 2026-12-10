@@ -103,6 +103,7 @@ async function fixture(browser, scenario, name, mobile = false) {
         return json(postalResponses[match[1]])
       }
       if (url.origin === origin) {
+        if (url.pathname === '/api/drop-registration' && request.postDataJSON()?.mode === 'approved-photos') return json({ photos: [] })
         if (url.pathname === '/api/contract-templates') {
           assert.equal(request.method(), 'GET')
           return json({ serviceTemplatePath: '', terminationTemplatePath: '' })

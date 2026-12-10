@@ -4,11 +4,14 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { Drop } from './lib/types'
 import { DROP_STATUSES } from './dropOptions'
+import { useAccess } from './access'
 const statusTone=(status:string)=>{if(status.startsWith('ATIVO'))return 'active';if(status.includes('PROBLEMA')||status.includes('EXCLU'))return 'problem';if(status.includes('CONGELADO'))return 'frozen';return 'progress'}
 const statusColor:Record<string,string>={active:'#d4a900',progress:'#237be7',frozen:'#7556c7',problem:'#d94b44'}
 const mapLocation=(drop:Drop)=>drop.latitude!==null&&drop.longitude!==null&&Number(drop.latitude)>=-35&&Number(drop.latitude)<=6&&Number(drop.longitude)>=-75&&Number(drop.longitude)<=-32
 const searchText=(value:unknown)=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
 export default function DropMap({drops}:{drops:Drop[]}) {
+	const {can}=useAccess()
+	const canOpenRegistration=can('cadastros_create')
 	const holder=useRef<HTMLDivElement>(null)
 	const [city,setCity]=useState(''), [status,setStatus]=useState(''), [activity,setActivity]=useState('enabled')
 	const [search,setSearch]=useState('')
@@ -28,11 +31,17 @@ export default function DropMap({drops}:{drops:Drop[]}) {
 			const color=drop.is_active===false?'#777777':statusColor[statusTone(drop.status)]
 			const popup=document.createElement('div')
 			for(const value of [drop.name,[drop.municipality,drop.state].filter(Boolean).join(' '),drop.status]){const line=document.createElement('div');line.textContent=value;popup.append(line)}
+			if(canOpenRegistration){
+				const link=document.createElement('a')
+				link.href=`${drop.registration_type==='last_mile'?'/cadastros/last-mile/novo':'/cadastros/novo'}?edit=${encodeURIComponent(drop.id)}`
+				link.textContent='Abrir cadastro'
+				popup.append(link)
+			}
 			L.circleMarker(point,{radius:7,color,fillColor:color,fillOpacity:.88,weight:2}).addTo(map).bindPopup(popup)
 		})
 		if(bounds.length)map.fitBounds(bounds,{padding:[32,32],maxZoom:12})
 		return()=>{map.remove()}
-	},[filtered])
+	},[filtered,canOpenRegistration])
 	return <section className="card map-card"><div className="map-heading"><div><p className="eyebrow">MAPA OPERACIONAL</p><h2>Pontos de coleta</h2></div><span>{filtered.length} localizacoes exibidas</span></div>
 		<label className="map-search">Buscar no mapa<input aria-label="Buscar no mapa" type="search" value={search} onChange={event=>setSearch(event.target.value)} /></label>
 		<div className="map-controls"><label>Filtrar por cidade<input list="cities-map" value={city} onChange={event=>setCity(event.target.value)}/></label><label>Status no mapa<select aria-label="Status no mapa" value={status} onChange={event=>setStatus(event.target.value)}><option value="">Todos os status</option>{DROP_STATUSES.map(value=><option key={value}>{value}</option>)}</select></label><label>Situação cadastral<select aria-label="Situação cadastral" value={activity} onChange={event=>setActivity(event.target.value)}><option value="enabled">Não desativados</option><option value="disabled">Desativados</option><option value="">Todos</option></select></label><button type="button" className="secondary" onClick={()=>{setSearch('');setCity('');setStatus('');setActivity('')}}>Limpar mapa</button><datalist id="cities-map">{cities.map(item=><option key={item} value={item}/>)}</datalist></div>
