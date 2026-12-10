@@ -4,10 +4,11 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
+import * as XLSX from 'xlsx'
 
-test('manual dispatch generates a local horizontal PNG, copies/downloads, and invalidates on change', async () => {
+test('dispatch and monitoring generate local PNGs with video fields, copied/downloaded images and preview invalidation', async () => {
   const bundle = await build({ stdin: {
-    contents: `import React from 'react';import{createRoot}from'react-dom/client';import JtDispatch from './src/JtDispatch';createRoot(document.getElementById('root')).render(<JtDispatch/>);`,
+    contents: `import React from 'react';import{createRoot}from'react-dom/client';import JtDispatch from './src/JtDispatch';import JtMonitoring from './src/JtMonitoring';createRoot(document.getElementById('root')).render(location.pathname === '/monitoring' ? <JtMonitoring/> : <JtDispatch/>);`,
     resolveDir: process.cwd(), loader: 'tsx',
   }, outdir: 'tmp/jt-dispatch-tests', bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).contents
@@ -21,17 +22,35 @@ test('manual dispatch generates a local horizontal PNG, copies/downloads, and in
   let browser
   try {
     browser = await chromium.launch({ headless: true, channel: 'chrome' })
-    const context = await browser.newContext({ acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] })
+    const context = await browser.newContext({ acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'], timezoneId: 'America/Sao_Paulo' })
     const page = await context.newPage()
+    await page.clock.setFixedTime(new Date('2026-12-10T01:20:00Z'))
     const unexpected = []
-    page.on('request', request => { if (!request.url().startsWith('blob:') && !['/app.js', '/app.css', '/'].includes(new URL(request.url()).pathname)) unexpected.push(request.url()) })
+    page.on('request', request => { if (!request.url().startsWith('blob:') && !['/app.js', '/app.css', '/', '/monitoring'].includes(new URL(request.url()).pathname)) unexpected.push(request.url()) })
+    await page.addInitScript(() => {
+      window.drawnTexts = []
+      window.floorNotes = []
+      const fillText = CanvasRenderingContext2D.prototype.fillText
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        window.drawnTexts.push(text)
+        if (args[0] === 1260 && args[1] >= 207 && args[1] < 310) window.floorNotes.push(text)
+        return fillText.call(this, text, ...args)
+      }
+    })
     await page.goto(`http://127.0.0.1:${server.address().port}`)
-    await page.getByLabel('ID / base').fill('BASE-SINTETICA')
+    assert.equal(await page.getByLabel('Data do relatório').inputValue(), '2026-12-09')
+    await page.getByLabel('Base', { exact: true }).fill('BASE-SINTETICA')
+    await page.getByLabel('ID do relatório').fill('ID-SINTETICO')
     await page.getByLabel('Data do relatório').fill('2026-12-09')
     await page.getByLabel('Horário de chegada do caminhão').fill('13:40')
     await page.getByLabel('Status').selectOption('Concluído')
     for (const label of ['Recebimento JMS', 'Quantidade de sacas', 'Avarias', 'Erros de triagem', 'Expedição JMS', 'Volume avulso', 'Não chegados', 'Backlog', 'Quantidade de motoristas'])
       await page.getByLabel(label, { exact: true }).fill('0')
+    await page.getByLabel('Expedição JMS', { exact: true }).fill('686')
+    assert.equal(await page.getByLabel('Total expedido (JMS)').inputValue(), '686')
+    assert.equal(await page.getByLabel('Total expedido (JMS)').getAttribute('readonly'), '')
+    const floorNote = 'Volumes aguardando retirada pelo motorista para concluir a limpeza do piso conforme conferencia da operacao'
+    await page.getByLabel('Observação do piso limpo').fill(floorNote)
     await page.getByRole('button', { name: 'Gerar imagem' }).click()
     await page.getByRole('alert').getByText(/foto da chegada/).waitFor()
     const png = Buffer.from(await page.evaluate(() => {
@@ -45,6 +64,11 @@ test('manual dispatch generates a local horizontal PNG, copies/downloads, and in
     const image = page.getByAltText('Imagem do relatório de fim de expedição')
     await image.waitFor()
     assert.deepEqual(await image.evaluate(image => [image.naturalWidth, image.naturalHeight]), [1800, 900])
+    const texts = await page.evaluate(() => window.drawnTexts)
+    for (const expected of ['BASE-SINTETICA', 'ID: ID-SINTETICO', 'Total expedido (JMS)']) assert.ok(texts.includes(expected), expected)
+    const noteLines = await page.evaluate(() => window.floorNotes)
+    assert.ok(noteLines.length > 1)
+    assert.equal(noteLines.join(' '), floorNote)
     await page.getByRole('button', { name: 'Copiar imagem' }).click()
     await page.getByText('Imagem copiada. Cole no WhatsApp e confira antes de enviar.').waitFor()
     assert.ok(await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('image/png')).size > 1000))
@@ -55,6 +79,35 @@ test('manual dispatch generates a local horizontal PNG, copies/downloads, and in
     assert.deepEqual((await readFile(await download.path())).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     await page.getByLabel('Volume avulso', { exact: true }).fill('12')
     assert.equal(await image.count(), 0)
+    await page.goto(`http://127.0.0.1:${server.address().port}/monitoring`)
+    assert.equal(await page.getByLabel('Data do monitoramento').inputValue(), '2026-12-09')
+    assert.equal(await page.getByLabel('Horário do monitoramento').inputValue(), '22:20')
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['Número de pedido JMS', 'Entregador', 'Tempo de digitação', 'Horário Registro Pacote Problemático', 'Horário da entrega'],
+      ...Array.from({ length: 36 }, (_, index) => [String(index + 1).padStart(15, '0'), `Motorista ${index + 1}`, index < 30 ? 46000 : '', index < 33 ? 46000 : '', 46000]),
+    ]), 'sheet0')
+    const file = { name: 'monitoramento-sintetico.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) }
+    await page.getByLabel('Relatório de monitoramento do JMS').setInputFiles(file)
+    await page.getByText('Baixa pendente: 3 · Entregue: 30 · Insucesso: 3 · Taxa de baixa: 83,33%').waitFor()
+    await page.getByLabel('Base do monitoramento').fill('BASE-SINTETICA')
+    await page.getByLabel('Data do monitoramento').fill('2026-12-09')
+    await page.getByLabel('Horário do monitoramento').fill('15:24')
+    await page.getByRole('button', { name: 'Gerar imagens do monitoramento' }).click()
+    await page.getByAltText('Imagem do monitoramento página 2').waitFor()
+    assert.equal(await page.getByAltText(/Imagem do monitoramento página/).count(), 2)
+    const monitoringTexts = await page.evaluate(() => window.drawnTexts)
+    for (const expected of ['Motorista 1', 'Motorista 36', 'Total geral', '83,33%']) assert.ok(monitoringTexts.includes(expected), expected)
+    await page.getByRole('button', { name: 'Copiar imagem 1', exact: true }).click()
+    await page.getByText('Imagem copiada. Cole no WhatsApp e confira antes de enviar.').waitFor()
+    const monitoringDownload = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Baixar PNG 2' }).click()
+    assert.equal((await monitoringDownload).suggestedFilename(), 'jt-monitoramento-2026-12-09-2.png')
+    await page.getByLabel('Horário do monitoramento').fill('16:00')
+    assert.equal(await page.getByAltText(/Imagem do monitoramento página/).count(), 0)
+    await page.getByLabel('Relatório de monitoramento do JMS').setInputFiles({ name: 'invalido.xlsx', mimeType: file.mimeType, buffer: Buffer.from('not an export') })
+    await page.getByRole('alert').waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Gerar imagens do monitoramento' }).isDisabled(), true)
     assert.deepEqual(unexpected, [])
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)) }
 })

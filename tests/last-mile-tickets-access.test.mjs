@@ -70,6 +70,14 @@ test('Last Mile tickets have independent navigation and permissions in the real 
         }
         assert.equal(await page.getByRole('button', { name: 'Importar prints e salvar tickets' }).count(), scenario.allowed && scenario.role === 'admin' ? 1 : 0)
         assert.deepEqual(errors, [])
+        if (scenario.active) {
+          await page.goto(`${origin}/financeiro/jt/monitoramento`)
+          await page.getByRole('heading', { name: scenario.finance || scenario.role === 'admin' ? 'J&T · Monitoramento de entregas' : 'Sem permissão', exact: true }).waitFor()
+          if (scenario.finance || scenario.role === 'admin') {
+            await page.locator('aside nav').getByRole('group', { name: 'Fechamento J&T Express' }).getByRole('button', { name: 'Monitoramento de entregas', exact: true }).waitFor()
+          }
+          assert.deepEqual(errors, [])
+        }
       } finally { await context.close() }
     }
   } finally { await browser?.close(); await server.close() }

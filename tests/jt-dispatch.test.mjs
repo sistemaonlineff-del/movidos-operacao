@@ -5,7 +5,7 @@ import { buildSync } from 'esbuild'
 const code = buildSync({ entryPoints: ['src/jtDispatchData.ts'], bundle: true, platform: 'node', format: 'esm', write: false }).outputFiles[0].text
 const { validateDispatch, validateDispatchPhoto } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 const input = () => ({
-  id: '  BASE-TESTE  ', day: '2026-12-09', arrival: '14:25', status: 'Concluído',
+  base: '  BASE-TESTE  ', id: 'ID-SINTETICO', day: '2026-12-09', arrival: '14:25', status: 'Concluído', floorNote: 'Voltam para buscar os volumes',
   numbers: Object.fromEntries(['received', 'sacks', 'damaged', 'sortingErrors', 'dispatched', 'loose', 'notArrived', 'backlog', 'drivers'].map(key => [key, '0'])),
 })
 
@@ -13,7 +13,10 @@ test('requires explicit manually verified values and valid operational metadata'
   const valid = input()
   valid.numbers.received = '24'
   assert.equal(validateDispatch(valid).numbers.received, 24)
-  assert.equal(validateDispatch(valid).id, 'BASE-TESTE')
+  assert.equal(validateDispatch(valid).base, 'BASE-TESTE')
+  assert.equal(validateDispatch(valid).id, 'ID-SINTETICO')
+  valid.numbers.dispatched = '686'
+  assert.equal(validateDispatch(valid).totalDispatched, 686)
   for (const raw of ['', '-1', '1.2', '1e3', '999999999']) {
     const invalid = input(); invalid.numbers.loose = raw
     assert.throws(() => validateDispatch(invalid), /Volume avulso/)
@@ -22,7 +25,7 @@ test('requires explicit manually verified values and valid operational metadata'
     const invalid = input(); invalid.day = day
     assert.throws(() => validateDispatch(invalid), /data válida/)
   }
-  for (const [field, value] of [['id', ''], ['arrival', '25:01'], ['status', 'Enviado']]) {
+  for (const [field, value] of [['id', ''], ['base', ''], ['floorNote', 'a'.repeat(161)], ['floorNote', 'duas\nlinhas'], ['arrival', '25:01'], ['status', 'Enviado']]) {
     const invalid = input(); invalid[field] = value
     assert.throws(() => validateDispatch(invalid))
   }
