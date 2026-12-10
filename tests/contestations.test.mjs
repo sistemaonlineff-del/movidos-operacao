@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
+import Papa from 'papaparse'
 
 await build({ entryPoints: { 'api': 'api/financial/invoices.ts', 'contestations': 'server/financial-contestations.ts' }, outdir: 'tmp/contestations-tests', outExtension: { '.js': '.cjs' }, bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 const module = await import(pathToFileURL(`${process.cwd()}/tmp/contestations-tests/contestations.cjs`).href)
@@ -19,7 +20,8 @@ const hash = value => createHash('sha256').update(value).digest('hex')
 test('public reservation, direct signed uploads, private review and idempotent finalization', async () => {
   const originalFetch = globalThis.fetch, originalEnv = { ...process.env }
   let record = null, admitted = true, available = true, stored = false, corrupt = false, manage = false, signedCount = 0, missingColumn = false
-  const fields = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], observation: 'Conferir vídeo', files: [{ name: 'prova.pdf', type: 'application/pdf', size: content.length, digest: hash(content), identifier: 'WB1' }] }
+  const fields = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], observation: 'Conferir vídeo', files: [{ name: 'prova.pdf', type: 'application/pdf', size: content.length, digest: hash(content), identifier: 'WB1' }],
+    identifierObservations: [{ identifier: 'WB1', observation: 'Entrega do pacote WB1' }, { identifier: 'SACA2', observation: 'Saca sem comprovante' }] }
   const invoke = async (body, auth = false, query = {}) => {
     let response
     await handler({ method: body ? 'POST' : 'GET', body, query: { ...query, __financialContestations: '1' }, headers: auth ? { authorization: 'Bearer test' } : {} }, {
@@ -44,6 +46,7 @@ test('public reservation, direct signed uploads, private review and idempotent f
       }
       if (url.pathname.endsWith('/financial_views')) return Response.json([])
       if (url.pathname.endsWith('/financial_contestations')) {
+        if (missingColumn && url.searchParams.get('select')?.includes('identifier_observations')) return Response.json({ code: '42703' }, { status: 400 })
         if (init?.method === 'POST') {
           if (missingColumn) return Response.json({ code: 'PGRST204', message: 'observation column missing' }, { status: 400 })
           record = { status: 'uploading', ...JSON.parse(init.body) }; return Response.json(record)
@@ -68,6 +71,7 @@ test('public reservation, direct signed uploads, private review and idempotent f
     assert.equal(signedCount, 1)
     assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields })).body.protocol, id)
     assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields, responsible: 'Another' })).status, 409)
+    assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields, identifierObservations: [{ identifier: 'WB1', observation: 'Alterada' }] })).status, 409)
     const finish = { mode: 'finalize', clientId: id, contentHash: hash(JSON.stringify(fields)) }
     assert.equal((await invoke(finish)).status, 409)
     stored = true
@@ -84,6 +88,7 @@ test('public reservation, direct signed uploads, private review and idempotent f
     assert.equal(record.status, 'reviewed')
     assert.equal(record.financial_period_id, period)
     assert.equal(record.observation, 'Conferir vídeo')
+    assert.deepEqual(record.identifier_observations, fields.identifierObservations)
     assert.equal(record.files[0].identifier, 'WB1')
     assert.equal(record.amount, undefined)
     assert.equal((await invoke({ mode: 'review', id, status: 'rejected', note: 'Novo' }, true)).status, 409)
@@ -92,7 +97,8 @@ test('public reservation, direct signed uploads, private review and idempotent f
     assert.equal((await invoke({ mode: 'download', id, fileIndex: 0 }, true)).status, 200)
     assert.equal((await invoke(undefined, true, { export: '1', drop: 'DROP', periodId: 'invalid' })).status, 400)
     record = null; missingColumn = true
-    assert.match((await invoke({ mode: 'reserve', clientId: '44444444-4444-4444-8444-444444444444', ...fields })).body.error, /migração de observações/)
+    assert.match((await invoke({ mode: 'reserve', clientId: '44444444-4444-4444-8444-444444444444', ...fields })).body.error, /20261210130500_contestation_identifier_observations/)
+    assert.match((await invoke(undefined, true)).body.error, /20261210130500_contestation_identifier_observations/)
   } finally {
     globalThis.fetch = originalFetch
     for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key]
@@ -141,6 +147,19 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
     const insert = `insert into public.financial_contestations(id,content_hash,financial_period_id,period_label,drop_name,responsible,identifiers,files)
       values('${id}','${'a'.repeat(64)}','${period}','35. 1Q','DROP','Maria','["WB1","SACA2"]','[]')`
     await db.exec(insert)
+    await db.exec(`update public.financial_contestations set observation='Observacao antiga',files='[{"name":"antigo.pdf"}]' where id='${id}'; reset role`)
+    const migration = await readFile('supabase/migrations/20261210130500_contestation_identifier_observations.sql', 'utf8')
+    await db.exec(migration)
+    await db.exec(migration)
+    await db.exec('set role service_role')
+    const legacy = (await db.query('select identifiers,observation,files,identifier_observations from public.financial_contestations')).rows[0]
+    assert.deepEqual(legacy, { identifiers: ['WB1', 'SACA2'], observation: 'Observacao antiga', files: [{ name: 'antigo.pdf' }], identifier_observations: [] })
+    const observations = [{ identifier: 'WB1', observation: 'Entrega confirmada' }, { identifier: 'SACA2', observation: 'Saca devolvida' }]
+    await db.query('update public.financial_contestations set identifier_observations=$1::jsonb where id=$2', [JSON.stringify(observations), id])
+    assert.deepEqual((await db.query('select identifier_observations from public.financial_contestations')).rows[0].identifier_observations, observations)
+    for (const invalid of [{}, null, [{ identifier: 'OUTRO', observation: 'Sem pacote' }], [observations[0], observations[0]], [{ identifier: 'WB1', observation: 'a'.repeat(2001) }], [{ identifier: 'WB1', observation: 123 }]]) {
+      await assert.rejects(db.query('update public.financial_contestations set identifier_observations=$1::jsonb where id=$2', [JSON.stringify(invalid), id]), /check constraint|not-null constraint/)
+    }
     await assert.rejects(db.exec(`update public.financial_contestations set observation=repeat('a',2001) where id='${id}'`), /check constraint/)
     await assert.rejects(db.exec(`update public.financial_contestations set status='reviewed' where id='${id}'`), /check constraint/)
     await db.exec(`update public.financial_contestations set status='pending',received_at=now() where id='${id}'`)
@@ -154,6 +173,11 @@ test('multiple identifiers and evidence reject duplicates, disguised files and e
   const { validateContestation: validate, evidenceMatches: matches } = module
   assert.deepEqual(validate(base).identifiers, ['WB1', 'SACA2'])
   assert.equal(validate({ ...base, dropName: ' drop ' }).dropName, 'DROP')
+  assert.deepEqual(validate({ ...base, identifierObservations: [] }), validate(base), 'legacy content hashes remain unchanged without item observations')
+  assert.deepEqual(validate({ ...base, identifierObservations: [{ identifier: 'WB1', observation: '  Texto do WB1  ' }] }).identifierObservations, [{ identifier: 'WB1', observation: 'Texto do WB1' }])
+  for (const identifierObservations of [null, {}, [{ identifier: 'OUTRO', observation: 'Texto' }], [{ identifier: 'WB1', observation: 123 }], [{ identifier: 'WB1', observation: 'a'.repeat(2001) }], [{ identifier: 'WB1', observation: 'A' }, { identifier: 'WB1', observation: 'B' }]]) {
+    assert.throws(() => validate({ ...base, identifierObservations }), /observação/)
+  }
   assert.throws(() => validate({ ...base, identifiers: ['WB1', 'wb1'] }))
   assert.throws(() => validate({ ...base, files: [{ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'OTHER' }] }), /Waybill ou saca/)
   assert.throws(() => validate({ ...base, files: Array(6).fill({ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'WB1' }) }))
@@ -169,5 +193,21 @@ test('CSV associates each evidence with one code and neutralizes spreadsheet for
   assert.match(csv, /DROP_WB1_11111111_1_prova\.pdf/)
   assert.match(csv, /"'=SUM\(1\+1\)"/)
   assert.match(csv, /"'=HYPERLINK\(""bad""\)"/)
-  assert.match(csv, /"'=HYPERLINK\(""bad""\)";"'=SUM\(1\+1\)";""/)
+  assert.match(csv, /"'=HYPERLINK\(""bad""\)";"'=SUM\(1\+1\)";"";""/)
+})
+
+test('CSV preserves separate notes for each code, repeated evidence and legacy unmapped files', () => {
+  const record = { id, financial_period_id: period, drop_name: 'DROP', responsible: 'Maria', period_label: '35. 1Q',
+    identifiers: ['WB1', 'SACA2', 'SEM-ARQUIVO'], observation: 'Observacao geral', status: 'pending', created_at: '2026-12-10T00:00:00Z',
+    identifier_observations: [{ identifier: 'WB1', observation: 'Primeiro; "pacote"\nrecebido' }, { identifier: 'SACA2', observation: '=SUM(1+1)' }, { identifier: 'SEM-ARQUIVO', observation: 'Sem video' }],
+    files: [{ name: 'a.mp4', identifier: 'WB1' }, { name: 'b.mp4', identifier: 'WB1' }, { name: 'c.pdf', identifier: 'SACA2' }, { name: 'antigo.pdf' }] }
+  const rows = Papa.parse(contestationCsv([record]), { header: true, delimiter: ';', skipEmptyLines: true }).data
+  assert.deepEqual(rows.map(row => [row['Waybill ou saca'], row['Observações do Waybill/saca']]), [
+    ['WB1', 'Primeiro; "pacote" recebido'], ['WB1', 'Primeiro; "pacote" recebido'], ['SACA2', "'=SUM(1+1)"], ['SEM-ARQUIVO', 'Sem video'], ['Código não informado', ''],
+  ])
+  assert.ok(rows.every(row => row['Observações gerais'] === 'Observacao geral'))
+  assert.equal(rows[3]['Arquivo no ZIP'], '')
+  assert.match(rows[4]['Arquivo no ZIP'], /sem_codigo/)
+  delete record.identifier_observations
+  assert.ok(Papa.parse(contestationCsv([record]), { header: true, delimiter: ';', skipEmptyLines: true }).data.every(row => row['Observações do Waybill/saca'] === ''))
 })

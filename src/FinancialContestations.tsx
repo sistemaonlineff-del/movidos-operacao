@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from 'react'
 import { useAccess } from './access'
 import { supabase } from './lib/supabase'
 import { contestationCsv } from './contestationExport'
-import { evidenceDownloadName, evidenceFormat, evidenceType, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation } from './contestationShared'
+import { evidenceDownloadName, evidenceFormat, evidenceType, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation, type IdentifierObservation } from './contestationShared'
 import './invoices.css'
 
 type Period = { id: string; label: string }
 type Submission = {
   id: string; financial_period_id: string; drop_name: string; responsible: string; period_label: string; identifiers: string[]
   observation: string; files: { name: string; path: string; size: number; digest: string; identifier?: string }[]
+  identifier_observations?: IdentifierObservation[]
   status: string; created_at: string; review_note: string | null
 }
+type ContestationItem = { id: string; identifier: string; observation: string; files: File[] }
+const newContestationItem = (): ContestationItem => ({ id: crypto.randomUUID(), identifier: '', observation: '', files: [] })
 
 async function request(body?: Record<string, unknown>, query = '', authorized = false) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -42,31 +45,37 @@ const saveDownload = (name: string, content: Blob) => {
 export function ContestationUpload() {
   const [periods, setPeriods] = useState<Period[]>([])
   const [dropName, setDropName] = useState(''), [responsible, setResponsible] = useState('')
-  const [periodId, setPeriodId] = useState(''), [identifiers, setIdentifiers] = useState('')
-  const [observation, setObservation] = useState(''), [selectedFiles, setSelectedFiles] = useState<File[]>([])
-  const [fileIdentifiers, setFileIdentifiers] = useState<string[]>([])
+  const [periodId, setPeriodId] = useState('')
+  const [observation, setObservation] = useState('')
+  const [entries, setEntries] = useState<ContestationItem[]>(() => [newContestationItem()])
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('')
-  const filesInput = useRef<HTMLInputElement>(null)
-  const identifierOptions = [...new Set(identifiers.split(/[\n,;]+/).map(value => value.trim()).filter(Boolean))]
+  const form = useRef<HTMLFormElement>(null), submitting = useRef(false)
+  const fileCount = entries.reduce((sum, entry) => sum + entry.files.length, 0)
+  const putEntry = (id: string, values: Partial<Pick<ContestationItem, 'identifier' | 'observation' | 'files'>>) =>
+    setEntries(previous => previous.map(entry => entry.id === id ? { ...entry, ...values } : entry))
   useEffect(() => {
     let active = true
     void request(undefined, '?public=periods').then(result => { if (active) setPeriods(result.periods) }).catch(caught => { if (active) setError(caught.message) })
     return () => { active = false }
   }, [])
   const submit = async () => {
+    if (submitting.current) return
+    submitting.current = true
     setBusy(true); setError(''); setMessage('')
     try {
       if (!supabase) throw new Error('Armazenamento indisponível.')
-      const files = selectedFiles
-      if (files.length > MAX_EVIDENCE_FILES) throw new Error('Selecione até 5 arquivos.')
+      const evidence = entries.flatMap(entry => entry.files.map(file => ({ file, identifier: entry.identifier.trim() })))
+      const files = evidence.map(entry => entry.file)
+      if (files.length > MAX_EVIDENCE_FILES) throw new Error('Selecione até 5 arquivos no total, somando todos os Waybills/sacas.')
       const manifests = []
-      for (const [index, file] of files.entries()) {
+      for (const { file, identifier } of evidence) {
         const type = file.type || evidenceType(file.name)
         if (!evidenceFormat(file.name, type) || !file.size || file.size > MAX_EVIDENCE_BYTES) throw new Error('Selecione JPEG, PNG, WebP, PDF, MP4, MOV ou WebM de até 25 MB por arquivo.')
-        manifests.push({ name: file.name, type, size: file.size, digest: await sha256(await file.arrayBuffer()), identifier: fileIdentifiers[index] ?? '' })
+        manifests.push({ name: file.name, type, size: file.size, digest: await sha256(await file.arrayBuffer()), identifier })
       }
       const fields = validateContestation({
-        dropName, responsible, periodId, identifiers: identifierOptions, observation, files: manifests,
+        dropName, responsible, periodId, identifiers: entries.map(entry => entry.identifier.trim()), observation, files: manifests,
+        identifierObservations: entries.map(entry => ({ identifier: entry.identifier.trim(), observation: entry.observation })),
       })
       const contentHash = await sha256(JSON.stringify(fields))
       const clientId = `${contentHash.slice(0, 8)}-${contentHash.slice(8, 12)}-${contentHash.slice(12, 16)}-${contentHash.slice(16, 20)}-${contentHash.slice(20, 32)}`
@@ -80,34 +89,35 @@ export function ContestationUpload() {
       }
       const confirmed = await request({ mode: 'finalize', clientId, contentHash })
       setMessage(`Contestação recebida para conferência, sem alteração automática de valores. Protocolo: ${confirmed.protocol}`)
-      if (filesInput.current) filesInput.current.value = ''
-      setSelectedFiles([]); setFileIdentifiers([])
+      form.current?.querySelectorAll<HTMLInputElement>('input[type="file"]').forEach(input => { input.value = '' })
+      setEntries(previous => previous.map(entry => ({ ...entry, files: [] })))
     } catch (caught) { setError((caught as Error).message) }
-    finally { setBusy(false) }
+    finally { submitting.current = false; setBusy(false) }
   }
   return <main className="invoice-public">
     <img src="/brand/movidos-fish.png" alt="Movidos" />
     <h1>Contestar fechamento</h1>
-    <p>Informe o DROP, o responsável e os Waybills ou sacas. Se anexar arquivos, indique o código de cada um. O envio não altera valores nem aprova solicitações automaticamente.</p>
+    <p>Informe cada Waybill ou saca junto de sua observação e seus comprovantes. Cada arquivo fica vinculado ao código da mesma linha. O envio não altera valores nem aprova solicitações automaticamente.</p>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    <form onSubmit={event => { event.preventDefault(); void submit() }}>
+    <form ref={form} onSubmit={event => { event.preventDefault(); void submit() }}>
       <label>Sigla do DROP<input required maxLength={160} value={dropName} disabled={busy} onChange={event => setDropName(event.target.value)} /></label>
       <label>Nome do responsável<input required maxLength={160} value={responsible} disabled={busy} onChange={event => setResponsible(event.target.value)} /></label>
       <label>Fechamento<select required value={periodId} disabled={busy} onChange={event => setPeriodId(event.target.value)}>
         <option value="">Selecione o período</option>{periods.map(period => <option key={period.id} value={period.id}>{period.label}</option>)}
       </select></label>
-      <label>Waybills ou sacas (um por linha; até 100)<textarea required rows={5} value={identifiers} disabled={busy} onChange={event => setIdentifiers(event.target.value)} /></label>
-      <label>Observações ou explicações do DROP<textarea rows={4} maxLength={2000} value={observation} disabled={busy} onChange={event => setObservation(event.target.value)} /></label>
-      <label>Evidências (até 5; 25 MB por arquivo)<input ref={filesInput} type="file" multiple disabled={busy} accept=".jpg,.jpeg,.png,.webp,.pdf,.mp4,.mov,.webm,image/jpeg,image/png,image/webp,application/pdf,video/mp4,video/quicktime,video/webm" onChange={event => {
-        const files = Array.from(event.target.files ?? [])
-        setSelectedFiles(files)
-        setFileIdentifiers(files.map(() => identifierOptions.length === 1 ? identifierOptions[0] : ''))
-      }} /></label>
-      {selectedFiles.map((file, index) => <label key={`${index}-${file.name}`}>Código referente a {file.name}
-        <select required disabled={busy} value={fileIdentifiers[index] ?? ''} onChange={event => setFileIdentifiers(previous => previous.map((value, position) => position === index ? event.target.value : value))}>
-          <option value="">Selecione o Waybill ou saca</option>{identifierOptions.map(identifier => <option key={identifier} value={identifier}>{identifier}</option>)}
-        </select>
-      </label>)}
+      <p>Até 100 Waybills/sacas e 5 arquivos no total por envio, de até 25 MB cada. Selecionados: {fileCount} de 5 arquivos.</p>
+      {entries.map((entry, index) => <fieldset className="contestation-item" key={entry.id} disabled={busy}>
+        <legend>Pacote/saca {index + 1}</legend>
+        <div className="contestation-item-fields">
+          <label>Waybill ou saca {index + 1}<input required maxLength={120} value={entry.identifier} onChange={event => putEntry(entry.id, { identifier: event.target.value })}/></label>
+          <label>Comprovantes do pacote/saca {index + 1}<input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.mp4,.mov,.webm,image/jpeg,image/png,image/webp,application/pdf,video/mp4,video/quicktime,video/webm" onChange={event => putEntry(entry.id, { files: Array.from(event.target.files ?? []) })}/></label>
+          <label>Observação do pacote/saca {index + 1}<textarea aria-label={`Observação do pacote/saca ${index + 1}`} rows={3} maxLength={2000} value={entry.observation} onChange={event => putEntry(entry.id, { observation: event.target.value })}/></label>
+        </div>
+        {entry.files.length > 0 && <p>Arquivos deste código: {entry.files.map(file => file.name).join(', ')}</p>}
+        <button type="button" disabled={entries.length === 1} aria-label={`Remover pacote/saca ${index + 1}`} onClick={() => setEntries(previous => previous.filter(item => item.id !== entry.id))}>Remover linha</button>
+      </fieldset>)}
+      <button type="button" disabled={busy || entries.length >= 100} onClick={() => setEntries(previous => [...previous, newContestationItem()])}>Adicionar Waybill/saca</button>
+      <label>Observações gerais (opcional)<textarea rows={3} maxLength={2000} value={observation} disabled={busy} onChange={event => setObservation(event.target.value)}/></label>
       <button type="submit" disabled={busy || !periods.length}>{busy ? 'Enviando e conferindo...' : 'Enviar contestação'}</button>
     </form>
   </main>
@@ -195,10 +205,18 @@ export default function FinancialContestations() {
       <p>Waybills/sacas: {item.identifiers.join(', ')}</p>
       {item.observation && <p>Observações do DROP: {item.observation}</p>}
       <p>Protocolo: {item.id}</p>
-      {item.files.map((file, index) => <button key={file.path} type="button" disabled={busy} onClick={() => void act(async () => {
-        const result = await request({ mode: 'download', id: item.id, fileIndex: index }, '', true)
-        window.location.assign(result.url)
-      })}>{file.identifier || 'Código não informado'} · {file.name}</button>)}
+      {[...item.identifiers, ...(item.files.some(file => !item.identifiers.includes(file.identifier ?? '')) ? [null] : [])].map(identifier => {
+        const observation = item.identifier_observations?.find(entry => entry.identifier === identifier)?.observation
+        const files = item.files.map((file, index) => ({ file, index })).filter(({ file }) => identifier === null ? !item.identifiers.includes(file.identifier ?? '') : file.identifier === identifier)
+        return <section className="contestation-evidence" key={identifier === null ? 'unmapped' : `identifier-${identifier}`}>
+          <h3>{identifier ? `Waybill/saca: ${identifier}` : 'Arquivos sem código informado'}</h3>
+          {observation && <p>Observação deste pacote/saca: {observation}</p>}
+          {files.map(({ file, index }) => <button key={file.path} type="button" disabled={busy} onClick={() => void act(async () => {
+            const result = await request({ mode: 'download', id: item.id, fileIndex: index }, '', true)
+            window.location.assign(result.url)
+          })}>{file.identifier || 'Código não informado'} · {file.name}</button>)}
+        </section>
+      })}
       {item.review_note && <p>Revisão: {item.review_note}</p>}
       {item.status === 'pending' && can('financeiro_manage') && <div><label>Nota da revisão<textarea maxLength={2000} value={notes[item.id] || ''} disabled={busy} onChange={event => setNotes({ ...notes, [item.id]: event.target.value })} /></label>
         {(['reviewed', 'rejected'] as const).map(status => <button key={status} type="button" disabled={busy || (notes[item.id] || '').trim().length < 3} onClick={() => void act(async () => {

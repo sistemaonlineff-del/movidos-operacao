@@ -20,3 +20,12 @@
 .invoice-public [role=alert],.invoice-management [role=alert]{color:#a52324;background:#fff1f1;padding:12px;overflow-wrap:anywhere}
 @media(max-width:720px){.invoice-public{padding:24px 16px}.invoice-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.invoice-public h1,.invoice-management h1{font-size:23px}}
 @media(max-width:390px){.invoice-filters,.invoice-scope{grid-template-columns:minmax(0,1fr)}}
+.contestation-item{min-width:0;margin:0;padding:16px;border:1px solid #cbd4d8;border-radius:6px}
+.contestation-item legend{font-weight:700}
+.contestation-item-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.contestation-item p,.contestation-evidence{overflow-wrap:anywhere;white-space:pre-wrap}
+.contestation-item input[type=file]{width:100%}
+.contestation-evidence{margin:12px 0;padding:12px;border:1px solid #cbd4d8;border-radius:6px}
+.contestation-evidence h3{margin-top:0;font-size:16px}
+.contestation-evidence button{max-width:100%;margin:4px;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:720px){.contestation-item-fields{grid-template-columns:minmax(0,1fr)}}
