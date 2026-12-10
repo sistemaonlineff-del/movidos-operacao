@@ -47,6 +47,7 @@ const MaisEnvios = lazy(() => import("./MaisEnvios"));
 const MaisEnviosFinanceiro = lazy(() => import("./MaisEnviosFinanceiro"));
 const SlaIndicators = lazy(() => import("./SlaIndicators"));
 const JtDispatch = lazy(() => import("./JtDispatch"));
+const JtMonitoring = lazy(() => import("./JtMonitoring"));
 const JtTickets = lazy(() => import("./JtTickets"));
 
 type Drop = {
@@ -1117,6 +1118,7 @@ function App() {
         <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
         <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators /></Guard>} />
         <Route path="/financeiro/jt/expedicao" element={<Guard permission="financeiro_view"><JtDispatch /></Guard>} />
+        <Route path="/financeiro/jt/monitoramento" element={<Guard permission="financeiro_view"><JtMonitoring /></Guard>} />
         <Route path="/financeiro/jt/tickets" element={<Navigate to="/last-mile-varzea/tickets" replace />} />
         <Route path="/last-mile-varzea/tickets" element={<Guard permission="last_mile_tickets_access"><JtTickets /></Guard>} />
         <Route
@@ -1241,6 +1243,7 @@ function SecureLayoutInner({
     "/financeiro/contestacoes": "Contestações",
     "/financeiro/jt/indicadores": "Indicadores J&T",
     "/financeiro/jt/expedicao": "Fim de expedição J&T",
+    "/financeiro/jt/monitoramento": "Monitoramento J&T",
     "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
@@ -1393,6 +1396,7 @@ function SecureLayoutInner({
                   {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
                     <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
                     <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
+                    <button type="button" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/monitoramento")}>Monitoramento de entregas</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento total</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento detalhes</button>
                   </div>}

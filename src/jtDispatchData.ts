@@ -13,18 +13,23 @@ export const dispatchFields: { key: DispatchField; label: string }[] = [
 ]
 
 export type DispatchInput = {
+  base: string
   id: string
   day: string
   arrival: string
   status: string
+  floorNote: string
   numbers: Record<DispatchField, string>
 }
 
-export type DispatchReport = Omit<DispatchInput, 'numbers'> & { numbers: Record<DispatchField, number> }
+export type DispatchReport = Omit<DispatchInput, 'numbers'> & { numbers: Record<DispatchField, number>; totalDispatched: number }
 
 export function validateDispatch(input: DispatchInput): DispatchReport {
   const id = input.id.trim()
-  if (!id || id.length > 60 || /[\u0000-\u001f\u007f]/.test(id)) throw new Error('Informe um ID/base de até 60 caracteres, sem quebras de linha.')
+  const base = input.base.trim(), floorNote = input.floorNote.trim()
+  if (!id || id.length > 60 || /[\u0000-\u001f\u007f]/.test(id)) throw new Error('Informe um ID de até 60 caracteres, sem quebras de linha.')
+  if (!base || base.length > 60 || /[\u0000-\u001f\u007f]/.test(base)) throw new Error('Informe uma base de até 60 caracteres, sem quebras de linha.')
+  if (floorNote.length > 160 || /[\u0000-\u001f\u007f]/.test(floorNote)) throw new Error('A observação do piso deve ter até 160 caracteres, sem quebras de linha.')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.day) || Number.isNaN(Date.parse(`${input.day}T12:00:00Z`))
     || new Date(`${input.day}T12:00:00Z`).toISOString().slice(0, 10) !== input.day)
     throw new Error('Informe uma data válida.')
@@ -36,7 +41,7 @@ export function validateDispatch(input: DispatchInput): DispatchReport {
     if (!/^\d{1,8}$/.test(raw ?? '') || Number(raw) > 99999999) throw new Error(`Informe ${label} como inteiro não negativo (use 0 quando não houver).`)
     numbers[key] = Number(raw)
   }
-  return { id, day: input.day, arrival: input.arrival, status: input.status, numbers }
+  return { base, id, day: input.day, arrival: input.arrival, status: input.status, floorNote, numbers, totalDispatched: numbers.dispatched }
 }
 
 export async function validateDispatchPhoto(file: File | null, label: string): Promise<File> {
