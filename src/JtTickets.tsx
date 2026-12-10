@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, mergeTicket, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, ticketSourceHash, ticketStatuses, withTicketDeadline, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, mergeTicket, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, ticketSourceHash, ticketStatuses, withTicketDeadline, withTicketDriverPhone, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
 import { recognizeTicketImages } from './jtTicketOcr'
 import type { TicketLayout } from './jtTicketLayout'
 import { loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketHistory } from './jtTicketStore'
@@ -7,7 +7,7 @@ import './jt-tickets.css'
 
 const maxFiles = 20
 const maxSize = 10 * 1024 * 1024
-const sameContent = (a: TicketDraft, b: TicketDraft) => JSON.stringify(ticketContent(a)) === JSON.stringify(ticketContent(b))
+const sameContent = (a: TicketDraft, b: TicketDraft) => a.customerMessage === b.customerMessage && JSON.stringify(ticketContent(a)) === JSON.stringify(ticketContent(b))
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir. Tente novamente e confira a lista salva.'
 const sourceLabel = (source: string) => source.replace(/ · SHA256:[a-f0-9]{64}$/, '')
 
@@ -60,8 +60,7 @@ export default function JtTickets() {
   const normalizedPhone = recipientPhone(phone)
   const generated = active ? ticketMessages(active.values, option) : { customer: '', driver: '' }
   const message = active ? (channel === 'customer' ? active.customerMessage || generated.customer : active.driverMessage || generated.driver) : ''
-  const needsOccurrenceDate = message.includes('[data da ocorrência]')
-  const canMessage = Boolean(active?.version && active.reviewed && !dirty && !busy && normalizedPhone && /^\d{15}$/.test(active.values.remessa) && !duplicate && !needsOccurrenceDate)
+  const canMessage = Boolean(active?.version && active.reviewed && !dirty && !busy && normalizedPhone && /^\d{15}$/.test(active.values.remessa) && !duplicate)
   const statusOptions = [...new Set([...ticketStatuses, ...drafts.map(item => item.values.situacao.trim()).filter(Boolean)])]
   const visibleDrafts = filterTickets(drafts, statusFilter).filter(item =>
     !search.trim() || Object.values(item.values).some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
@@ -73,7 +72,8 @@ export default function JtTickets() {
   }
   const update = (key: TicketKey, value: string) => {
     if (!active) return
-    updateDraft({ values: withTicketDeadline({ ...active.values, [key]: value }), customerMessage: '', driverMessage: '' })
+    const updated = withTicketDriverPhone({ ...active, values: withTicketDeadline({ ...active.values, [key]: value }) })
+    updateDraft({ values: updated.values, driverPhone: updated.driverPhone, driverSent: updated.driverSent, warnings: updated.warnings, customerMessage: '', driverMessage: '' })
   }
   const acceptSaved = (row: TicketDraft) => {
     setDrafts(previous => previous.map(item => item.id === row.id ? row : item))
@@ -102,7 +102,7 @@ export default function JtTickets() {
     }
     setFiles(picked); setHistory(null)
   }
-  const process = async () => {
+  const process = async (reread = false) => {
     if (unsaved) { setError('Salve ou descarte as edições pendentes antes de importar outro lote.'); return }
     setBusy(true); setError(''); setProgress('Conferindo imagens já importadas…')
     let savedCount = 0
@@ -113,11 +113,17 @@ export default function JtTickets() {
         return hash ? [[hash, row.id] as const] : []
       })))
       const pending: { file: File; source: string }[] = []
+      const batchHashes = new Set<string>()
       let skipped = 0, existingId: string | undefined
       for (const file of files) {
         const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
         const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-        if (knownHashes.has(hash)) { skipped++; existingId ||= knownHashes.get(hash); continue }
+        if (batchHashes.has(hash)) { skipped++; continue }
+        batchHashes.add(hash)
+        if (knownHashes.has(hash)) {
+          existingId ||= knownHashes.get(hash)
+          if (!reread) { skipped++; continue }
+        }
         knownHashes.set(hash, '')
         pending.push({ file, source: `${file.name.slice(0, 200)} · SHA256:${hash}` })
       }
@@ -135,7 +141,9 @@ export default function JtTickets() {
       imageUrls.current.push(...previews.map(preview => preview.url))
       let next = readings.reduce((items, reading, index) => mergeTicket(items, reading.values, previews[index].source, reading.warnings), rows)
       const touched = new Set(next.filter(item => !rows.some(row => row.id === item.id && sameContent(row, item))).map(item => item.id))
-      next = next.map(item => touched.has(item.id) ? { ...item, reviewed: false, customerMessage: '', driverMessage: '' } : item)
+      next = next.map(item => touched.has(item.id) ? {
+        ...item, reviewed: false, customerMessage: reread ? item.customerMessage : '', driverMessage: reread ? item.driverMessage : '',
+      } : item)
       setImages(previous => [...previous, ...previews]); setDrafts(next); setSaved(rows)
       setSelected(next.find(item => touched.has(item.id))?.id ?? existingId ?? null); setOption('initial'); setFiles([]); setHistory(null)
       for (const item of next.filter(item => touched.has(item.id))) {
@@ -230,6 +238,8 @@ export default function JtTickets() {
       <p>{files.length ? `${files.length} imagens selecionadas` : 'Selecione os dois prints por remessa; valores conflitantes não sobrescrevem os que já estão salvos.'}</p>
       <p>Envie as duas páginas em boa resolução. O vencimento é calculado automaticamente 22 horas após o registro. O nome do cliente é opcional e não é preenchido pelo OCR. Endereço incerto e descrições ilegíveis ficam para conferência manual; valor ausente aparece como Não informado.</p>
       <button type="button" disabled={busy || !loaded || !files.length} onClick={() => void process()}>Importar prints e salvar tickets</button>{' '}
+      <button type="button" disabled={busy || !loaded || !files.length} onClick={() => void process(true)}>Reler prints selecionados</button>
+      <p>Se o telefone não estiver no texto já salvo, selecione novamente os prints e use Reler prints selecionados. A releitura mantém o mesmo ticket; não substitui campos já preenchidos.</p>
       <button type="button" disabled={busy || !loaded} onClick={addManual}>Novo ticket manual</button>
     </div>
     <div className="jt-ticket-panel">
@@ -274,9 +284,10 @@ export default function JtTickets() {
       <p>Possíveis categorias para conferir: {classifyTicket(active.values).join(' · ') || 'nenhuma'}</p>
       <label>Observações do atendimento<textarea disabled={busy} value={active.notes ?? ''} onChange={event => updateDraft({ notes: event.target.value })} /></label>
       <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
+      <p>O telefone do motorista é localizado no trecho do entregador na última bipagem. Não usamos o telefone do cliente, o código do entregador nem o escaneador. Se estiver ausente, mascarado ou ambíguo, informe manualmente; um telefone já preenchido não é substituído.</p>
       <h2>Mensagens para envio</h2>
       <p>Os textos são editáveis e ficam salvos neste ticket. Alterar os campos do ticket regenera os textos para evitar remessa ou destinatário incorreto. Confira o modelo e o destinatário antes de salvar e enviar.</p>
-      <p>Modelos fornecidos pela operação. Ajuste o nome Talita se outra pessoa atender. O primeiro contato e a pesquisa citam o TikTok; use-os somente quando corresponder à compra. Nos modelos com [data da ocorrência], preencha a data real no texto: ela não é presumida a partir do registro do ticket.</p>
+      <p>Modelos fornecidos pela operação, sem campo de data nas mensagens ao cliente. Ajuste o nome Talita se outra pessoa atender. O primeiro contato e a pesquisa citam o TikTok; use-os somente quando corresponder à compra.</p>
       <label>Modelo de mensagem<select disabled={busy} value={option} onChange={event => {
         const chosen = ticketMessageOptions.find(([key]) => key === event.target.value)
         if (chosen) setOption(chosen[0])
@@ -295,7 +306,6 @@ export default function JtTickets() {
         <label><input type="radio" name="ticket-recipient" checked={channel === 'driver'} onChange={() => setChannel('driver')} /> Motorista</label>
       </fieldset>
       <p>Telefone selecionado: {phone || 'não informado'} {phone && !normalizedPhone && '· inválido; confira DDD e número'}</p>
-      {needsOccurrenceDate && <p className="jt-ticket-warning">Substitua [data da ocorrência] pela data real na mensagem selecionada antes de salvar e enviar.</p>}
       <button type="button" disabled={!canMessage} onClick={openWhatsApp}>Enviar pelo WhatsApp</button>
       <button type="button" disabled={!canMessage} onClick={() => void copy()}>Copiar mensagem selecionada</button>
       <button type="button" disabled={!canMessage || (channel === 'customer' ? active.customerSent : active.driverSent)} onClick={markSent}>Já enviei · registrar envio</button>

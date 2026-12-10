@@ -109,6 +109,8 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
     const open = page.getByRole('button', { name: 'Enviar pelo WhatsApp', exact: true })
     assert.equal(await open.isDisabled(), true)
     await page.getByLabel('Tel cliente').fill('(11) 99999-1234')
+    await page.getByLabel('Último tipo de bipagem', { exact: true }).fill('O entregador é [123456-F ANA TESTE[11988884321]] escaneador [777-F OUTRA PESSOA[11977771234]]')
+    assert.equal(await page.getByLabel('Número do motorista (DDD + número)').inputValue(), '5511988884321')
     await page.getByLabel('Número do motorista (DDD + número)').fill('(11) 98888-4321')
     await page.getByLabel('Observações do atendimento').fill('Conferir entrega com motorista')
     await page.getByLabel('Data de registro', { exact: true }).fill('09/12/2026 15:24:28')
@@ -120,15 +122,19 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
     await page.getByLabel('Modelo de mensagem').selectOption('address')
     await page.getByRole('button', { name: 'Aplicar modelo neste ticket' }).click()
     const addressMessage = page.getByLabel('Mensagem para cliente')
-    assert.match(await addressMessage.inputValue(), /\[data da ocorrência\]/)
+    assert.doesNotMatch(await addressMessage.inputValue(), /\[data da ocorrência\]|na data de/)
+    assert.match(await addressMessage.inputValue(), /123456789012345 possui endereço incompleto/)
     await page.getByLabel(/Conferi remessa/).check()
     await page.getByRole('button', { name: 'Salvar ticket', exact: true }).click()
     await page.getByRole('status').getByText('Ticket salvo na lista compartilhada.').waitFor()
-    assert.equal(await open.isDisabled(), true, 'An occurrence date placeholder must be replaced before sending')
-    await addressMessage.fill((await addressMessage.inputValue()).replace('[data da ocorrência]', '09/12/2026'))
+    assert.equal(await open.isEnabled(), true, 'The supplied customer template no longer requires an occurrence date')
+    const datedCopy = (await addressMessage.inputValue()).replace('123456789012345 possui', '123456789012345, na data de [data da ocorrência], possui')
+    await addressMessage.fill(datedCopy)
     await page.getByLabel(/Conferi remessa/).check()
+    assert.equal(await open.isDisabled(), true, 'A pasted legacy template is still an unsaved edit even if its serialized text is normalized')
     await page.getByRole('button', { name: 'Salvar ticket', exact: true }).click()
     await page.getByRole('status').getByText('Ticket salvo na lista compartilhada.').waitFor()
+    assert.doesNotMatch(await addressMessage.inputValue(), /\[data da ocorrência\]/)
     assert.equal(records[0].content.values.vencimento, '10/12/2026 13:24:28')
     assert.equal(await open.isEnabled(), true)
     await context.route('https://wa.me/**', route => route.fulfill({ status: 200, body: 'Synthetic WhatsApp destination' }))
@@ -259,7 +265,7 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
           text('Assinatura', 1250, 500)
           text('O entregador e', 1450, 490)
           text('[00000000000-F ANA', 1450, 525)
-          text('TESTE(11999990000)]', 1450, 560)
+          text('TESTE(11966661234)]', 1450, 560)
           text('ESCANEADOR IGNORADO', 1450, 720)
         } else {
           text('Nome do Cliente: REMETENTE', 1700, 450)
@@ -292,6 +298,7 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
       assert.equal(row.content.values.vencimento, remessa.endsWith('2') ? '10/12/2026 08:00:00' : '10/12/2026 10:30:00')
       assert.equal(row.content.values.reclamacao, '')
       assert.equal(row.content.values.motorista, 'ANA TESTE')
+      assert.equal(row.content.driverPhone, '5511966661234')
       assert.ok(!row.content.values.ultimaBipagem.includes('ESCANEADOR IGNORADO'))
       assert.equal(row.content.reviewed, false)
     }
@@ -300,11 +307,27 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
     await page.getByRole('button', { name: 'Importar prints e salvar tickets' }).click()
     await page.getByRole('status').getByText(/2 imagem\(ns\) já importada/).waitFor()
     assert.deepEqual(records.map(row => row.version), versions, 'Renaming an image must not defeat duplicate protection')
+    const oldScan = 'O entregador e [123456-F ANA TESTE[11966BB1234]]'
+    const legacyDriver = records.find(row => row.content.values.remessa === '000000000000003')
+    legacyDriver.content.driverPhone = ''
+    legacyDriver.content.values.ultimaBipagem = oldScan
+    legacyDriver.content.customerMessage = 'Mensagem ajustada para o cliente'
+    legacyDriver.content.driverMessage = 'Mensagem ajustada para o motorista'
+    await page.getByLabel(/Imagens dos tickets/).setInputFiles({ name: layoutImages[0].name, mimeType: 'image/png', buffer: Buffer.from(layoutImages[0].data, 'base64') })
+    await page.getByRole('button', { name: 'Reler prints selecionados', exact: true }).click()
+    await page.getByRole('status').getByText(/1 ticket\(s\) salvo/).waitFor({ timeout: 30000 })
+    assert.equal(records.length, 3)
+    assert.equal(legacyDriver.content.driverPhone, '5511966661234')
+    assert.equal(legacyDriver.content.values.ultimaBipagem, oldScan)
+    assert.equal(legacyDriver.content.customerMessage, 'Mensagem ajustada para o cliente')
+    assert.equal(legacyDriver.content.driverMessage, 'Mensagem ajustada para o motorista')
     const seed = structuredClone(records.find(row => row.content.values.remessa === '000000000000002'))
     for (const [remessa, situacao, registro] of [['000000000000004', 'Aguardando resposta do cliente', '08/12/2026 14:00:00'], ['000000000000005', 'Pendente', '']]) {
       const row = structuredClone(seed)
       row.id = crypto.randomUUID(); row.content.values = { ...row.content.values, remessa, situacao, registro, vencimento: '' }
-      row.content.reviewed = true; row.content.customerMessage = 'Texto salvo pela operação sem alterações'
+      row.content.reviewed = true
+      row.content.driverPhone = ''
+      row.content.customerMessage = remessa.endsWith('4') ? 'O pacote de teste, na data de [data da ocorrência], não foi entregue.' : 'Texto salvo pela operação sem alterações'
       row.content.warnings = ['A data lida é a data de registro. O vencimento não aparece neste print e deve ser conferido no JMS.', 'Valor não foi lido com segurança. Confira e preencha manualmente.']
       records.push(row)
     }
@@ -315,7 +338,10 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
     await page.getByRole('button', { name: 'Analisar 000000000000004' }).click()
     assert.equal(await page.getByLabel('Data de vencimento', { exact: true }).inputValue(), '09/12/2026 12:00:00')
     assert.equal(await page.getByLabel(/Conferi remessa/).isChecked(), false, 'A recalculated legacy deadline needs another review')
-    assert.equal(await page.getByLabel('Mensagem para cliente').inputValue(), 'Texto salvo pela operação sem alterações')
+    assert.equal(await page.getByLabel('Mensagem para cliente').inputValue(), 'O pacote de teste não foi entregue.')
+    assert.equal(await page.getByLabel('Número do motorista (DDD + número)').inputValue(), '5511966661234', 'Legacy tickets reuse the last scan without reimporting images')
+    assert.equal(records.find(row => row.content.values.remessa === '000000000000004').content.driverPhone, '', 'Loading must not save the detected phone automatically')
+    assert.match(records.find(row => row.content.values.remessa === '000000000000004').content.customerMessage, /\[data da ocorrência\]/, 'Loading must preserve the stored original until saving')
     assert.equal(await page.getByText('Valor não foi lido com segurança. Confira e preencha manualmente.', { exact: true }).count(), 0)
     assert.equal(await page.getByText('A data lida é a data de registro. O vencimento não aparece neste print e deve ser conferido no JMS.', { exact: true }).count(), 0)
     assert.equal(records.find(row => row.content.values.remessa === '000000000000004').content.values.vencimento, '', 'Loading must not rewrite persisted records or historical snapshots')
@@ -340,6 +366,10 @@ test('OCR saves shared tickets with deadlines, filters, duplicate protection and
       await page.getByRole('status').getByText(index ? /1 imagem\(ns\) já importada/ : /1 ticket\(s\) salvo/).waitFor({ timeout: 20000 })
       assert.equal(records.length, beforeNoId + 1, 'Even an unreadable remessa must not duplicate the same image on reimport')
     }
+    await page.getByLabel(/Imagens dos tickets/).setInputFiles({ name: 'sem-id-releitura.png', mimeType: 'image/png', buffer: Buffer.from(noIdImage, 'base64') })
+    await page.getByRole('button', { name: 'Reler prints selecionados', exact: true }).click()
+    await page.getByRole('status').getByText(/1 imagens lidas/).waitFor({ timeout: 20000 })
+    assert.equal(records.length, beforeNoId + 1, 'Explicit rereading also reuses image identity when no remessa is available')
     assert.deepEqual(outgoing.filter(url => !url.startsWith('https://wa.me/')), [])
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)) }
 })

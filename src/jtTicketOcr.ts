@@ -3,8 +3,8 @@ import workerUrl from 'tesseract.js/dist/worker.min.js?url'
 import coreUrl from 'tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'
 import languageUrl from '@tesseract.js-data/por/4.0.0/por.traineddata.gz?url'
 import englishUrl from '@tesseract.js-data/eng/4.0.0/eng.traineddata.gz?url'
-import { emptyTicket, extractTicket } from './jtTicketData'
-import { extractTicketRegions, firstTableRow, ticketRegions, type Box, type TicketExtraction, type TicketLayout } from './jtTicketLayout'
+import { emptyTicket, extractTicket, recipientPhone, ticketDriverPhone, ticketDriverPhoneSpan } from './jtTicketData'
+import { driverPhoneBox, extractTicketRegions, firstTableRow, ticketRegions, type Box, type TicketExtraction, type TicketLayout } from './jtTicketLayout'
 
 function numberContrast(canvas: HTMLCanvasElement, box: Box, gain: number): HTMLCanvasElement {
   const crop = document.createElement('canvas')
@@ -28,7 +28,7 @@ function numberContrast(canvas: HTMLCanvasElement, box: Box, gain: number): HTML
   return crop
 }
 
-async function prepareTicketImage(file: File): Promise<HTMLCanvasElement> {
+async function prepareTicketImage(file: File): Promise<{ canvas: HTMLCanvasElement; source: { left: number; top: number; width: number; height: number } }> {
   const image = await createImageBitmap(file)
   try {
     if (image.width * image.height > 24_000_000) throw new Error('Print muito grande. Reduza a imagem para até 24 megapixels.')
@@ -68,7 +68,8 @@ async function prepareTicketImage(file: File): Promise<HTMLCanvasElement> {
       data.data[index] = data.data[index + 1] = data.data[index + 2] = value
     }
     output.putImageData(data, 0, 0)
-    return canvas
+    original.width = 0; original.height = 0
+    return { canvas, source: { left, top, width, height } }
   } finally { image.close() }
 }
 
@@ -103,7 +104,7 @@ export async function recognizeTicketImages(files: File[], onProgress: (done: nu
     }
     const results: TicketExtraction[] = []
     for (const file of files) {
-      const canvas = await prepareTicketImage(file)
+      const { canvas, source } = await prepareTicketImage(file)
       await useLanguage('por')
       await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' })
       const full = (await worker.recognize(canvas, {}, { text: true, blocks: true })).data
@@ -119,6 +120,7 @@ export async function recognizeTicketImages(files: File[], onProgress: (done: nu
         ] })
       } else {
         const readings = []
+        let driverPhoneRecovered = false
         const imageData = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
         const row = plan.table ? firstTableRow(imageData.data, canvas.width, plan.table) : null
         for (const region of plan.regions) {
@@ -131,7 +133,54 @@ export async function recognizeTicketImages(files: File[], onProgress: (done: nu
           await worker.setParameters({ tessedit_pageseg_mode: region.digits || date || region.key === 'valor' ? PSM.SINGLE_LINE : PSM.SINGLE_BLOCK, tessedit_char_whitelist: region.digits ? '0123456789' : date ? '0123456789-: ' : region.key === 'valor' ? '0123456789.,' : '' })
           let data = (await worker.recognize(canvas, { rectangle: {
             left: region.box.x0, top: region.box.y0, width: region.box.x1 - region.box.x0, height: region.box.y1 - region.box.y0,
-          } })).data
+          } }, { text: true, blocks: region.key === 'ultimaBipagem' })).data
+          if (region.key === 'ultimaBipagem') {
+            const contact = ticketDriverPhoneSpan(data.text)
+            const words = data.blocks?.flatMap(block => block.paragraphs.flatMap(paragraph => paragraph.lines.flatMap(line => line.words))) ?? []
+            const box = driverPhoneBox(words)
+            let confirmedPhone: string | null = null
+            if (contact && box) {
+              const margin = Math.max(2, Math.round((box.y1 - box.y0) * .15))
+              const cropBox = { x0: Math.max(region.box.x0, box.x0), y0: Math.max(region.box.y0, box.y0 - margin),
+                x1: Math.min(region.box.x1, box.x1), y1: Math.min(region.box.y1, box.y1 + margin) }
+              if (cropBox.x1 > cropBox.x0 && cropBox.y1 > cropBox.y0) {
+                await useLanguage('eng')
+                await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: '0123456789' })
+                const crop = document.createElement('canvas')
+                crop.width = cropBox.x1 - cropBox.x0; crop.height = cropBox.y1 - cropBox.y0
+                const cropContext = crop.getContext('2d')
+                if (!cropContext) throw new Error('O navegador não permite recortar o telefone do motorista.')
+                const original = await createImageBitmap(file)
+                try {
+                  cropContext.drawImage(original, source.left, source.top, source.width, source.height, -cropBox.x0, -cropBox.y0, canvas.width, canvas.height)
+                } finally { original.close() }
+                const phones: (string | null)[] = []
+                for (const scale of [1, 3]) {
+                  const padded = document.createElement('canvas')
+                  padded.width = crop.width * scale + 48; padded.height = crop.height * scale + 48
+                  const ctx = padded.getContext('2d')
+                  if (!ctx) throw new Error('O navegador não permite conferir o telefone do motorista.')
+                  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, padded.width, padded.height)
+                  ctx.imageSmoothingEnabled = false
+                  ctx.drawImage(crop, 24, 24, crop.width * scale, crop.height * scale)
+                  const text = (await worker.recognize(padded)).data.text.replace(/\s/g, '')
+                  phones.push(/^\d+$/.test(text) ? recipientPhone(text) : null)
+                  padded.width = 0; padded.height = 0
+                }
+                crop.width = 0; crop.height = 0
+                if (phones[0] && phones[0] === phones[1]) {
+                  confirmedPhone = phones[0]
+                } else {
+                  const originalPhone = ticketDriverPhone(data.text)
+                  if (originalPhone && phones.includes(originalPhone)) confirmedPhone = originalPhone
+                }
+              }
+              if (contact) {
+                driverPhoneRecovered = Boolean(confirmedPhone && confirmedPhone !== ticketDriverPhone(data.text))
+                data = { ...data, text: data.text.slice(0, contact.start) + (confirmedPhone || '[telefone ilegível]') + data.text.slice(contact.end) }
+              }
+            }
+          }
           const validReading = (reading: { text: string; confidence: number }) => extractTicketRegions([{ region, ...reading }], plan.layout).values[region.key]
           if (region.key === 'endereco') {
             await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO })
@@ -162,6 +211,7 @@ export async function recognizeTicketImages(files: File[], onProgress: (done: nu
           readings.push({ region, text: data.text, confidence: data.confidence })
         }
         const result = extractTicketRegions(readings, plan.layout)
+        if (driverPhoneRecovered) result.warnings.push('Telefone do motorista relido no recorte numérico da última bipagem. Confira o número no print.')
         if (plan.table && !row) result.warnings.push('Não foi possível separar a primeira linha da trajetória. Confira a bipagem e o motorista manualmente.')
         results.push(result)
       }

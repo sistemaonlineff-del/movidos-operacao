@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { buildSync } from 'esbuild'
 
 const code = buildSync({ entryPoints: ['src/jtTicketData.ts'], bundle: true, platform: 'node', format: 'esm', write: false }).outputFiles[0].text
-const { extractTicket, mergeTicket, mergeDuplicateDrafts, orderTickets, filterTickets, doubleCheckRemessas, emptyTicket, ticketMessages, ticketMessageOptions, ticketDeadline, ticketSourceHash, recipientPhone, classifyTicket } =
+const { extractTicket, mergeTicket, mergeDuplicateDrafts, orderTickets, filterTickets, doubleCheckRemessas, emptyTicket, ticketMessages, ticketMessageOptions, ticketDeadline, ticketSourceHash, ticketDriverPhone, withTicketDriverPhone, withoutTicketDatePlaceholder, recipientPhone, classifyTicket } =
   await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 
 test('extracts a 15-digit remessa and distinct labeled values without confusing customer phone with name', () => {
@@ -85,7 +85,7 @@ test('prepares distinct driver details and customer response templates using the
   assert.equal(recipientPhone('12345'), null)
 })
 
-test('uses all supplied customer scripts without inventing an occurrence date from ticket registration', () => {
+test('uses all supplied customer scripts with the order number and no date requirement', () => {
   const values = { ...emptyTicket(), remessa: '123456789012345', registro: '09/12/2026 15:24:28' }
   const expected = {
     satisfaction: /avaliação sobre o nosso atendimento no TikTok/,
@@ -107,13 +107,66 @@ test('uses all supplied customer scripts without inventing an occurrence date fr
     const text = ticketMessages(values, option).customer
     assert.ok(!text.includes('undefined'))
     assert.ok(!text.includes('(nome do cliente)'))
+    assert.doesNotMatch(text, /\[data da ocorrência\]|na data de|09\/12\/2026/)
     if (expected[option]) assert.match(text, expected[option], option)
     if (option !== 'satisfaction') assert.ok(text.includes(values.remessa), option)
   }
-  assert.match(ticketMessages(values, 'address').customer, /\[data da ocorrência\]/)
-  assert.ok(!ticketMessages(values, 'address').customer.includes('09/12/2026'))
+  assert.equal(withoutTicketDatePlaceholder('O pacote 123, na data de [data da ocorrência], não foi entregue.'), 'O pacote 123 não foi entregue.')
+  const custom = 'Contato manual na data de 09/12/2026 conforme combinado'
+  assert.equal(withoutTicketDatePlaceholder(custom), custom)
 })
 
+test('locates only the phone belonging to the labeled delivery driver, not driver IDs, customers or scanners', () => {
+  for (const contact of [
+    'O entregador é [11900001111-F ANA TESTE[11988884321]]',
+    'O entregador e (123456-F ANA\nTESTE/11988884321)',
+    "O entregador é [123456-F JOÃO D'ÁVILA(+55 (11) 98888-4321)]",
+  ]) assert.equal(ticketDriverPhone(`Cliente: 11999991234. ${contact} escaneador [777-F OUTRA PESSOA[11977771234]]`), '5511988884321')
+  for (const missing of [
+    'TEL do cliente: 11999991234',
+    'Escaneador [123456-F ANA TESTE[11988884321]]',
+    'O entregador é [11900001111-F ANA TESTE]',
+    'O entregador é [123456-F ANA TESTE[119****4321]]',
+    'O entregador é [123456-F ANA TESTE[ll988884321]]',
+    'O entregador é [123456-F ANA TESTE[11988884321',
+    'O entregador é [123456-F ANA TESTE[11988884321]] e o entregador é [123457-F OUTRO NOME[11977771234]]',
+  ]) assert.equal(ticketDriverPhone(missing), '', missing)
+})
+
+test('autofills the driver phone during import and unification but preserves manual numbers and requires review', () => {
+  const values = { ...emptyTicket(), remessa: '123456789012345', telCliente: '11999991234', ultimaBipagem: 'O entregador é [123456-F ANA TESTE[11988884321]]' }
+  const imported = mergeTicket([], values, 'a.png')[0]
+  assert.equal(imported.driverPhone, '5511988884321')
+  assert.equal(imported.values.telCliente, '11999991234')
+  const legacy = withTicketDriverPhone({ ...imported, driverPhone: '', reviewed: true, driverSent: true })
+  assert.equal(legacy.driverPhone, '5511988884321')
+  assert.equal(legacy.reviewed, false)
+  assert.equal(legacy.driverSent, false)
+  const manual = withTicketDriverPhone({ ...imported, driverPhone: '(11) 97777-1234', reviewed: true })
+  assert.equal(manual.driverPhone, '(11) 97777-1234')
+  assert.match(manual.warnings.join(' '), /telefone existente foi preservado/)
+  const drafts = mergeTicket([ { ...imported, driverPhone: '', values: { ...values, ultimaBipagem: '' } } ], { ...emptyTicket() }, 'b.png')
+  drafts[1].values.remessa = values.remessa
+  drafts[1].driverPhone = '(11) 98888-4321'
+  assert.equal(mergeDuplicateDrafts(drafts, drafts[1].id)[0].driverPhone, '(11) 98888-4321')
+})
+
+test('rereading an image fills a missing driver phone without duplicating tickets or replacing saved scan text', () => {
+  const source = `same.png · SHA256:${'a'.repeat(64)}`
+  const original = { ...emptyTicket(), remessa: '123456789012345', ultimaBipagem: 'O entregador é [123456-F ANA TESTE[11988BB4321]]' }
+  const drafts = mergeTicket([], original, source)
+  const corrected = { ...original, ultimaBipagem: 'O entregador é [123456-F ANA TESTE[11988884321]]' }
+  const result = mergeTicket(drafts, corrected, source)
+  assert.equal(result.length, 1)
+  assert.equal(result[0].id, drafts[0].id)
+  assert.equal(result[0].driverPhone, '5511988884321')
+  assert.equal(result[0].values.ultimaBipagem, original.ultimaBipagem)
+  const unknown = mergeTicket([], emptyTicket(), source)
+  assert.equal(mergeTicket(unknown, emptyTicket(), source).length, 1)
+  assert.throws(() => mergeTicket(drafts, { ...corrected, remessa: '000000000000006' }, source), /tickets diferentes/)
+  const distinct = mergeTicket(unknown, corrected, 'other.png')
+  assert.throws(() => mergeTicket(distinct, corrected, source), /tickets diferentes/)
+})
 test('derives exactly 22 hours from complete registration across month/year/leap boundaries and rejects uncertain dates', () => {
   for (const [registro, expected] of [
     ['09/12/2026 15:24:28', '10/12/2026 13:24:28'],

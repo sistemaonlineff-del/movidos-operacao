@@ -53,8 +53,13 @@ export function extractTicket(text: string): TicketValues {
 export function mergeTicket(drafts: TicketDraft[], incoming: TicketValues, source: string, incomingWarnings: string[] = []): TicketDraft[] {
   incoming = withTicketDeadline(incoming)
   const remessa = incoming.remessa
-  const index = remessa ? drafts.findIndex(item => item.values.remessa === remessa) : -1
-  if (index < 0) return [...drafts, { id: crypto.randomUUID(), values: incoming, sources: [source], warnings: [...new Set([...incomingWarnings, ...(remessa ? [] : ['Remessa não identificada: preencha manualmente e confira duplicatas.'])])] }]
+  const hash = ticketSourceHash(source)
+  const sourceIndex = hash ? drafts.findIndex(item => item.sources.some(previous => ticketSourceHash(previous) === hash)) : -1
+  const remessaIndex = remessa ? drafts.findIndex(item => item.values.remessa === remessa) : -1
+  if (sourceIndex >= 0 && ((remessaIndex >= 0 && remessaIndex !== sourceIndex) || (remessa && drafts[sourceIndex].values.remessa && drafts[sourceIndex].values.remessa !== remessa)))
+    throw new Error('A imagem e a remessa apontam para tickets diferentes. Confira os registros antes de reler; nenhum registro foi sobrescrito.')
+  const index = remessaIndex >= 0 ? remessaIndex : sourceIndex
+  if (index < 0) return [...drafts, withTicketDriverPhone({ id: crypto.randomUUID(), values: incoming, sources: [source], warnings: [...new Set([...incomingWarnings, ...(remessa ? [] : ['Remessa não identificada: preencha manualmente e confira duplicatas.'])])] })]
   const previous = drafts[index]
   const values = { ...previous.values }
   const warnings = [...new Set([...previous.warnings, ...incomingWarnings])]
@@ -66,7 +71,7 @@ export function mergeTicket(drafts: TicketDraft[], incoming: TicketValues, sourc
       if (!warnings.includes(warning)) warnings.push(warning)
     }
   }
-  return drafts.map((item, position) => position === index ? { ...item, values: withTicketDeadline(values), sources: [...new Set([...item.sources, source])], warnings } : item)
+  return drafts.map((item, position) => position === index ? withTicketDriverPhone({ ...item, values: withTicketDeadline(values), sources: [...new Set([...item.sources, source])], warnings }, incoming.ultimaBipagem || values.ultimaBipagem) : item)
 }
 
 export function mergeDuplicateDrafts(drafts: TicketDraft[], duplicateId: string): TicketDraft[] {
@@ -75,6 +80,7 @@ export function mergeDuplicateDrafts(drafts: TicketDraft[], duplicateId: string)
   if (!duplicate || !original) throw new Error('Selecione dois rascunhos da mesma remessa para unificar.')
   const values = { ...original.values }
   const warnings = [...new Set([...original.warnings, ...duplicate.warnings])]
+  if (original.driverPhone && duplicate.driverPhone && recipientPhone(original.driverPhone) !== recipientPhone(duplicate.driverPhone)) warnings.push('Telefone do motorista: valores diferentes nos rascunhos; o primeiro foi preservado. Confira manualmente.')
   for (const [key, label] of ticketFields) {
     if (key === 'vencimento') continue
     if (!values[key]) values[key] = duplicate.values[key]
@@ -83,7 +89,7 @@ export function mergeDuplicateDrafts(drafts: TicketDraft[], duplicateId: string)
     }
   }
   return drafts.filter(item => item.id !== duplicateId).map(item => item.id === original.id
-    ? { ...item, values: withTicketDeadline(values), sources: [...new Set([...item.sources, ...duplicate.sources])], warnings: [...new Set(warnings)] }
+    ? withTicketDriverPhone({ ...item, values: withTicketDeadline(values), driverPhone: original.driverPhone || duplicate.driverPhone, sources: [...new Set([...item.sources, ...duplicate.sources])], warnings: [...new Set(warnings)] })
     : item)
 }
 
@@ -156,6 +162,34 @@ export function recipientPhone(raw: string): string | null {
   return /^[1-9]\d[1-9]\d{7,8}$/.test(local) ? `55${local}` : null
 }
 
+export function ticketDriverPhoneSpan(text: string): { start: number; end: number; raw: string } | null {
+  const contacts = [...text.matchAll(/\bentregador\s*(?:[ée]\s*)?:?\s*[\[(]\s*[a-z\d.\s()-]{1,40}?-\s*F\s+[\p{L}\s.'’-]{2,120}?\s*(?:\/|\[|\()\s*([+\dOIlSBZ\s().-]{10,30})[\])]/giu)]
+  if (contacts.length !== 1) return null
+  const match = contacts[0], raw = match[1]
+  const start = match.index + match[0].lastIndexOf(raw)
+  return { start, end: start + raw.length, raw }
+}
+
+export function ticketDriverPhone(text: string): string {
+  const contact = ticketDriverPhoneSpan(text)
+  return contact && !/[^+\d\s().-]/.test(contact.raw) ? recipientPhone(contact.raw) ?? '' : ''
+}
+
+export function withTicketDriverPhone(draft: TicketDraft, latestScan = draft.values.ultimaBipagem): TicketDraft {
+  const detected = ticketDriverPhone(latestScan)
+  if (!detected) return draft
+  if (draft.driverPhone?.trim()) {
+    if (recipientPhone(draft.driverPhone) === detected) return draft
+    return { ...draft, warnings: [...new Set([...draft.warnings, 'Telefone do motorista: o número da última bipagem difere do informado; o telefone existente foi preservado. Confira manualmente.'])] }
+  }
+  return {
+    ...draft, driverPhone: detected, reviewed: false, driverSent: false,
+    warnings: [...new Set([...draft.warnings, 'Telefone do motorista identificado na última bipagem. Confira o número antes de salvar e enviar.'])],
+  }
+}
+
+export const withoutTicketDatePlaceholder = (message: string): string => message.replace(/,\s*na data de \[data da ocorrência\],/g, '')
+
 export const ticketMessageOptions = [
   ['initial', 'Atendimento ao cliente · cliente ativo ou ticket TikTok'],
   ['satisfaction', 'Pesquisa de satisfação do cliente'],
@@ -174,8 +208,7 @@ export function ticketMessages(values: TicketValues, option: TicketMessageOption
   const id = values.remessa.trim()
   const greeting = `Caro Cliente${values.cliente.trim() ? ` ${values.cliente.trim()}` : ''}`
   const signature = 'Atenciosamente,\nEquipe de Atendimento ao Cliente – J&T Express'
-  const date = '[data da ocorrência]'
-  const addressMessage = (finding: string, request: string) => `${greeting}\nObrigado(a) por entrar em contato conosco.\nApós verificação, o pacote com número de rastreamento ${id}, na data de ${date}, ${finding}.\nDessa forma, solicitamos, por gentileza, ${request}, para que possamos realizar uma nova tentativa de entrega.\n${signature}`
+  const addressMessage = (finding: string, request: string) => `${greeting}\nObrigado(a) por entrar em contato conosco.\nApós verificação, o pacote com número de rastreamento ${id} ${finding}.\nDessa forma, solicitamos, por gentileza, ${request}, para que possamos realizar uma nova tentativa de entrega.\n${signature}`
   const customerRequest: Record<TicketMessageOption, string> = {
     initial: `Olá, tudo bem?\n\nMeu nome é Talita, representante da transportadora J&T Express.\nVerificamos que você abriu uma reclamação referente ao pedido ${id}, realizado no TikTok Shop.\nPara que possamos auxiliar, escolha uma das opções abaixo e responda apenas com o n°:\n\n1- Recebi o produto.\n2- Recebi o produto, corretamente lacrado e embalado.\n3- Não recebi o produto.\n4- Recebi o produto com itens faltantes.\n5- Recebi o produto, porém com a embalagem externa em más condições.\n6- Recebi o produto diferente do que comprei.\n7- Recebi o produto com defeito.`,
     satisfaction: 'Olá! 😊\nFoi um prazer atendê-lo(a)!\nSe possível, deixe sua avaliação sobre o nosso atendimento no TikTok. Seu feedback faz toda a diferença para nossa equipe. 💙\nObrigado por escolher a J&T Express!',
@@ -184,10 +217,10 @@ export function ticketMessages(values: TicketValues, option: TicketMessageOption
     'wrong-address': addressMessage('possui divergências no endereço informado', 'a confirmação do endereço correto, incluindo CEP e ponto de referência'),
     'imprecise-address': addressMessage('possui endereço impreciso, impossibilitando a localização exata do destinatário', 'a confirmação do endereço completo, incluindo CEP e ponto de referência'),
     'exact-location': addressMessage('não teve o endereço exato informado localizado', 'a confirmação do endereço completo, incluindo CEP e ponto de referência'),
-    damaged: `${greeting}\nObrigado(a) por entrar em contato conosco.\nApós verificação, o pacote com número de rastreamento ${id}, na data de ${date}, apresentou avaria identificada durante o processo de entrega.\nDessa forma, realizamos contato com o cliente para confirmação sobre o aceite do recebimento do pacote nas condições atuais.\n${signature}`,
+    damaged: `${greeting}\nObrigado(a) por entrar em contato conosco.\nApós verificação, o pacote com número de rastreamento ${id} apresentou avaria identificada durante o processo de entrega.\nDessa forma, realizamos contato com o cliente para confirmação sobre o aceite do recebimento do pacote nas condições atuais.\n${signature}`,
     absent: addressMessage('não foi entregue devido à ausência do destinatário no momento da tentativa de entrega', 'a confirmação do melhor horário para recebimento'),
-    'address-not-found': `${greeting},\nObrigado(a) pelo seu contato.\nInformamos que o pacote de número de rastreamento ${id}, na data de ${date}, não foi entregue, pois não foi possível localizar o endereço informado no momento da tentativa.\nPedimos, por gentileza, que confirme os dados do endereço e compartilhe informações complementares que possam auxiliar a equipe responsável na próxima tentativa de entrega.\n${signature}`,
-    inaccessible: `${greeting},\nObrigado(a) pelo seu contato.\nInformamos que o pacote de número de rastreamento ${id}, na data de ${date}, não foi entregue, pois não foi possível acessar o endereço informado no momento da tentativa.\nPedimos, por gentileza, que compartilhe informações complementares que possam auxiliar a equipe responsável na próxima tentativa de entrega.\n${signature}`,
+    'address-not-found': `${greeting},\nObrigado(a) pelo seu contato.\nInformamos que o pacote de número de rastreamento ${id} não foi entregue, pois não foi possível localizar o endereço informado no momento da tentativa.\nPedimos, por gentileza, que confirme os dados do endereço e compartilhe informações complementares que possam auxiliar a equipe responsável na próxima tentativa de entrega.\n${signature}`,
+    inaccessible: `${greeting},\nObrigado(a) pelo seu contato.\nInformamos que o pacote de número de rastreamento ${id} não foi entregue, pois não foi possível acessar o endereço informado no momento da tentativa.\nPedimos, por gentileza, que compartilhe informações complementares que possam auxiliar a equipe responsável na próxima tentativa de entrega.\n${signature}`,
     'out-for-delivery': `Olá! 📦\nTemos uma ótima notícia: seu pacote ${id} já está em rota de entrega e deve chegar ao seu endereço em breve!\nPor favor, certifique-se de que haverá alguém disponível para receber.\n\n${signature}`,
     lost: `Bom dia, tudo bem?\n\nMeu nome é Talita e sou representante da J&T Express Brasil.\n\nPedimos sinceras desculpas pelo transtorno. Após análise do caso, identificamos que o seu pedido ${id} foi extraviado durante o processo logístico, impossibilitando a conclusão da entrega.\nPara dar continuidade ao atendimento, orientamos que entre em contato com a loja responsável pela compra para verificar as opções disponíveis.\n\nAgradecemos pela compreensão e permanecemos à disposição.\n\n${signature}`,
     refused: `Bom dia, tudo bem?\n\nMeu nome é Talita e sou representante da transportadora J&T Express.\n\nEstamos entrando em contato referente ao seu pedido de rastreamento nº ${id}.\n\nNosso entregador registrou que a encomenda foi recusada no momento da entrega. Para que possamos dar andamento ao seu atendimento, poderia, por gentileza, confirmar se a recusa foi realmente realizada por você ou por algum responsável no endereço?\n\nResponda, por favor, com uma das opções abaixo:\n\n1 - Sim, a encomenda foi recusada por mim ou por um responsável no endereço.\n2 - Não, a encomenda não foi recusada e gostaria de receber o pedido.\n\nFicamos no aguardo do seu retorno para prosseguirmos com a tratativa.\n\n${signature}`,
