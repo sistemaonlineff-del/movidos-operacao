@@ -4,7 +4,7 @@
 .jt-ticket-panel { border: 1px solid #cbd9dc; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; background: #fff; min-width: 0; }
 .jt-ticket-layout { display: grid; grid-template-columns: minmax(210px, 1fr) minmax(0, 3fr); gap: 1rem; }
 .jt-ticket-panel label { display: block; margin: .7rem 0; }
-.jt-ticket-panel input:not([type=checkbox]):not([type=radio]), .jt-ticket-panel textarea { display: block; box-sizing: border-box; width: 100%; max-width: 540px; padding: .55rem; margin-top: .3rem; }
+.jt-ticket-panel input:not([type=checkbox]):not([type=radio]), .jt-ticket-panel textarea, .jt-ticket-panel select { display: block; box-sizing: border-box; width: 100%; max-width: 540px; padding: .55rem; margin-top: .3rem; }
 .jt-ticket-panel button { margin: .35rem .35rem .35rem 0; padding: .6rem .8rem; cursor: pointer; }
 .jt-ticket-panel button:disabled { cursor: not-allowed; }
 .jt-ticket-panel aside button, .jt-ticket-layout aside button { display: block; width: 100%; text-align: left; }

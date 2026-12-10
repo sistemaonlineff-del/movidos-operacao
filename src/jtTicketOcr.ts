@@ -113,6 +113,7 @@ export async function recognizeTicketImages(files: File[], onProgress: (done: nu
         const looksLikeJms = plan.layout !== 'auto' || /\bJMS\b|remetente|destinat[aá]rio|trajet[oó]ria/i.test(full.text)
         await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO, tessedit_char_whitelist: '' })
         const values = looksLikeJms ? emptyTicket() : extractTicket((await worker.recognize(file)).data.text)
+        values.cliente = ''
         results.push({ values, layout: 'labels', warnings: [
           'Layout JMS não reconhecido com segurança. Confira os campos ou selecione o modelo do print; não foram usados números da barra do navegador.',
         ] })
@@ -132,6 +133,16 @@ export async function recognizeTicketImages(files: File[], onProgress: (done: nu
             left: region.box.x0, top: region.box.y0, width: region.box.x1 - region.box.x0, height: region.box.y1 - region.box.y0,
           } })).data
           const validReading = (reading: { text: string; confidence: number }) => extractTicketRegions([{ region, ...reading }], plan.layout).values[region.key]
+          if (region.key === 'endereco') {
+            await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO })
+            const confirmation = (await worker.recognize(canvas, { rectangle: {
+              left: region.box.x0, top: region.box.y0, width: region.box.x1 - region.box.x0, height: region.box.y1 - region.box.y0,
+            } })).data
+            const first = validReading(data), second = validReading(confirmation)
+            data = first && first.toLocaleLowerCase() === second.toLocaleLowerCase()
+              ? { ...data, confidence: Math.min(data.confidence, confirmation.confidence) }
+              : { ...data, text: '', confidence: 0 }
+          }
           if (region.key === 'valor' && !validReading(data)) {
             const words = lines.flat().filter(word => word.bbox.x0 >= region.box.x0 && word.bbox.x1 <= region.box.x1 && word.bbox.y0 >= region.box.y0 && word.bbox.y1 <= region.box.y1)
             const sparse = { text: words.map(word => word.text).join(' '), confidence: Math.min(79, ...words.map(word => word.confidence)) }

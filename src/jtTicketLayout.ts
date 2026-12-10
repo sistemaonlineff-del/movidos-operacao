@@ -1,4 +1,4 @@
-import { emptyTicket, recipientPhone, ticketFields, type TicketValues } from './jtTicketData'
+import { emptyTicket, recipientPhone, ticketFields, withTicketDeadline, type TicketValues } from './jtTicketData'
 
 export type TicketLayout = 'auto' | 'tiktok' | 'common'
 export type Box = { x0: number; y0: number; x1: number; y1: number }
@@ -58,8 +58,6 @@ export function ticketRegions(lines: OcrWord[][], width: number, height: number,
   const register = left(/^data de (?:registro|regustro|vegustro|regrstro)$/)[0]
   below('tipo', type, register && type && register.x0 > type.x0 ? register.x0 - type.x0 - unit : unit * 10, layout === 'common' ? 2.5 : 4)
   below('registro', register, unit * 14)
-  const due = left(/^data de vencimento$/)[0]
-  below('vencimento', due, unit * 14)
   const complaint = left(/^descri(?:cao|nao) de (?:item|irem|tem)/)[0]
   const controls = anchors(/^fechar$/).filter(anchor => complaint && anchor.y0 > complaint.y1)[0]
   if (complaint && height - complaint.y1 > unit * 5) {
@@ -73,7 +71,7 @@ export function ticketRegions(lines: OcrWord[][], width: number, height: number,
   const billing = right(/^(?:liqu\w+ [in]\w*|peso co\w+)$/).filter(anchor => name && anchor.x0 > name.x1).sort((a, b) => a.x0 - b.x0)[0]
   const recipientEnd = billing ? billing.x0 - unit : name ? name.x0 + unit * 17 : width
   // Only the recipient card is read; sender, indemnity and billing fields are unrelated.
-  for (const [key, anchor] of [['cliente', name], ['telCliente', phone], ['valor', value]] as const) {
+  for (const [key, anchor] of [['telCliente', phone], ['valor', value]] as const) {
     if (anchor) regions.push({ key, inline: key !== 'valor', box: { x0: key === 'valor' ? anchor.x1 + unit * .05 : anchor.x0 - unit * .3, y0: anchor.y0 - unit * .3, x1: key === 'valor' ? Math.min(width, anchor.x1 + unit * 8) : recipientEnd, y1: anchor.y1 + unit * .5 } })
   }
   if (address && phone && phone.y0 > address.y1) {
@@ -151,6 +149,7 @@ export function extractTicketRegions(readings: { region: TicketRegion; text: str
       const amount = value.match(/^(?:R\$\s*)?(\d+(?:[.,]\d{2})?)$/)
       value = amount ? amount[1].replace('.', ',') : ''
     }
+    if (region.key === 'endereco' && confidence < 85) value = ''
     if (region.key === 'reclamacao' && /user\s*note\s*empt/i.test(value)) value = ''
     if (region.key === 'tipo') {
       value = value.replace(/(Receiv?)\s+ed\b/i, '$1ed')
@@ -162,14 +161,14 @@ export function extractTicketRegions(readings: { region: TicketRegion; text: str
     if (value) values[region.key] = value
     const label = ticketFields.find(([key]) => key === region.key)![1]
     if (confidence < 80 && value) warnings.push(`Leitura incerta em ${label}: confira no print antes de usar.`)
-    if (!value && !['remessa', 'reclamacao'].includes(region.key)) warnings.push(`${label} não foi lido com segurança. Confira e preencha manualmente.`)
+    if (!value && !['remessa', 'reclamacao', 'valor'].includes(region.key)) warnings.push(`${label} não foi lido com segurança. Confira e preencha manualmente.`)
   }
   const driver = values.ultimaBipagem.match(/entregador\s*[ée:]*\s*[\[(].{1,40}?-\s*F\s+([^\d()[\]/]+)/i)
   if (driver) values.motorista = driver[1].trim()
   if (values.motorista) warnings.push('Confira o nome do motorista no último registro; quebras de linha e letras pequenas podem afetar a leitura.')
   if (!values.remessa) warnings.push('Remessa não identificada com segurança no campo Número da Remessa. Preencha manualmente; números da URL ou da busca do navegador não foram usados.')
   if (!values.reclamacao) warnings.push('Descrição/reclamação ausente, vazia ou cortada no print. Complete manualmente; nenhum trecho foi inventado.')
-  if (values.registro && !values.vencimento) warnings.push('A data lida é a data de registro. O vencimento não aparece neste print e deve ser conferido no JMS.')
+  if (!values.registro) warnings.push('Informe a data de registro com horário para calcular o vencimento de 22 horas.')
   if (!values.motorista && values.ultimaBipagem) warnings.push('Motorista não identificado com segurança no último registro. Confira e preencha manualmente.')
-  return { values, warnings, layout }
+  return { values: withTicketDeadline(values), warnings, layout }
 }
