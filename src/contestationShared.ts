@@ -35,6 +35,7 @@ export function evidenceMatches(content: Uint8Array, type: string) {
 }
 
 export type EvidenceManifest = { name: string; type: string; size: number; digest: string; identifier: string }
+export type IdentifierObservation = { identifier: string; observation: string }
 const safeName = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^[_\.]+|[_\.]+$/g, '').slice(0, 70) || 'sem_nome'
 export const safeContestationName = safeName
 export function evidenceDownloadName(drop: string, identifier: string | undefined, name: string, protocol: string, index: number) {
@@ -67,5 +68,19 @@ export function validateContestation(input: Record<string, unknown>) {
       throw new Error('Cada arquivo precisa indicar um Waybill ou saca informado; confira formato e tamanho (até 25 MB).')
     return { name: file.name, type: file.type, size: file.size, digest: file.digest, identifier: file.identifier }
   })
-  return { dropName, responsible, periodId, identifiers, observation, files }
+  const identifierObservations: IdentifierObservation[] = []
+  if (input.identifierObservations !== undefined) {
+    if (!Array.isArray(input.identifierObservations) || input.identifierObservations.length > identifiers.length)
+      throw new Error('Informe no máximo uma observação por Waybill ou saca.')
+    const seen = new Set<string>()
+    for (const entry of input.identifierObservations) {
+      if (!entry || typeof entry !== 'object' || typeof entry.identifier !== 'string' || !identifiers.includes(entry.identifier) ||
+        typeof entry.observation !== 'string' || entry.observation.trim().length > 2000 || seen.has(entry.identifier))
+        throw new Error('Cada observação deve pertencer a um Waybill ou saca informado, sem repetição e com até 2000 caracteres.')
+      seen.add(entry.identifier)
+      const observation = entry.observation.trim()
+      if (observation) identifierObservations.push({ identifier: entry.identifier, observation })
+    }
+  }
+  return { dropName, responsible, periodId, identifiers, observation, files, ...(identifierObservations.length ? { identifierObservations } : {}) }
 }

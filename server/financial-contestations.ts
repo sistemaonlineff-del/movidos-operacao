@@ -67,9 +67,10 @@ async function reserve(admin: SupabaseClient, req: VercelRequest, serviceKey: st
       id: input.clientId, content_hash: contentHash, financial_period_id: fields.periodId,
       period_label: (await periodAvailable(admin, fields.periodId)).label,
       drop_name: fields.dropName, responsible: fields.responsible, identifiers: fields.identifiers, observation: fields.observation, files,
+      ...(fields.identifierObservations ? { identifier_observations: fields.identifierObservations } : {}),
     }).select('*').single()
     if (inserted.error) {
-      if (['PGRST204', '42703'].includes(inserted.error.code)) return fail(503, 'A migração de observações da contestação ainda não foi aplicada no banco.')
+      if (['PGRST204', '42703'].includes(inserted.error.code)) return fail(503, 'Confira as migrações de observações da contestação, incluindo 20261210130500_contestation_identifier_observations.sql.')
       return fail(inserted.error.code === '23505' ? 409 : 503, inserted.error.code === '23505'
         ? 'Envio iniciado em paralelo. Repita com o mesmo protocolo.'
         : 'Não foi possível iniciar a contestação. Tente novamente.')
@@ -135,10 +136,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const drop = req.query.drop
       const periodId = req.query.periodId
       if (exportGroup && (typeof drop !== 'string' || !drop.trim() || drop.length > 160 || typeof periodId !== 'string' || !uuid.test(periodId))) return fail(400, 'Selecione DROP e período válidos.')
-      let query = admin.from('financial_contestations').select('id,financial_period_id,drop_name,responsible,period_label,identifiers,observation,files,status,received_at,created_at,review_note,reviewed_at').neq('status', 'uploading')
+      let query = admin.from('financial_contestations').select('id,financial_period_id,drop_name,responsible,period_label,identifiers,observation,identifier_observations,files,status,received_at,created_at,review_note,reviewed_at').neq('status', 'uploading')
       if (exportGroup) query = query.eq('drop_name', drop).eq('financial_period_id', periodId)
       const list = await query.order('created_at', { ascending: exportGroup }).range(Number(offset), Number(offset) + 49)
-      if (list.error) return fail(503, 'Lista indisponível.')
+      if (list.error) return fail(503, ['PGRST204', '42703'].includes(list.error.code)
+        ? 'Aplique a migração 20261210130500_contestation_identifier_observations.sql para consultar as observações por Waybill/saca.'
+        : 'Lista indisponível.')
       return res.status(200).json({ submissions: list.data, nextOffset: list.data.length === 50 ? Number(offset) + 50 : null })
     }
     const input = req.body ?? {}
