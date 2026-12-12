@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf'
-import { DataRow, date, decimal, key, lossesFor, number, text } from './financialData'
+import { type DataRow, date, decimal, key, lossesFor, number, text } from './financialData.js'
 
 type Column = { label: string; width: number; numeric?: boolean }
 const blue: [number, number, number] = [149, 179, 215]
@@ -23,14 +23,16 @@ export function createClosingPdf(rows: DataRow[], losses: DataRow[], periods: Da
     doc.setFont('helvetica', 'bolditalic'); doc.setFontSize(9); doc.setTextColor(0)
     doc.text(value, 8 + width / 2, y + 6.4, { align: 'center' }); y += 10
   }
-  function cells(values: string[], columns: Column[], fill: [number, number, number], header = false) {
+  function cells(values: string[], columns: Column[], fill: [number, number, number], header = false, negativeColumn = -1) {
     doc.setFont('helvetica', header ? 'bold' : 'normal'); doc.setFontSize(header ? 6 : 6.6)
     const wrapped = values.map((value, index) => doc.splitTextToSize(value || '-', columns[index].width - 2.4) as string[])
     const height = Math.max(header ? 14 : 5, Math.max(...wrapped.map(lines => lines.length)) * 2.7 + 3)
     if (y + height > 196) return false
     let x = 8
     columns.forEach((column, index) => {
-      doc.setFillColor(...fill); doc.rect(x, y, column.width, height, 'F'); doc.setTextColor(0)
+      doc.setFillColor(...fill); doc.rect(x, y, column.width, height, 'F')
+      if (index === negativeColumn) doc.setTextColor(181, 68, 56)
+      else doc.setTextColor(0)
       const align = header ? 'center' : column.numeric ? 'right' : 'left'
       doc.text(wrapped[index], align === 'center' ? x + column.width / 2 : align === 'right' ? x + column.width - 1.2 : x + 1.2, y + 3, { align, lineHeightFactor: 1.12 })
       x += column.width
@@ -51,10 +53,11 @@ export function createClosingPdf(rows: DataRow[], losses: DataRow[], periods: Da
     cells(closingColumns.map(column => column.label), closingColumns, blue, true)
     for (const row of group) {
       const values = [row.period, row.drop, row.partner, row.packageType || '', number(row.packages).toLocaleString('pt-BR'), ...['unit', 'subtotal', 'w2d', 'd2d', 'loss', 'reimbursement', 'receivable'].map(field => decimal(row[field])), date(row.paymentDate), row.pix || '']
-      if (!cells(values, closingColumns, [220, 230, 241])) {
+      const negativeColumn = number(row.receivable) < 0 ? 11 : -1
+      if (!cells(values, closingColumns, [220, 230, 241], false, negativeColumn)) {
         nextPage(); title('Fechamento por DROP - iMile (continuação)', 277, blue)
         cells(closingColumns.map(column => column.label), closingColumns, blue, true)
-        cells(values, closingColumns, [220, 230, 241])
+        cells(values, closingColumns, [220, 230, 241], false, negativeColumn)
       }
     }
     y += 3

@@ -196,7 +196,7 @@ const mockRequests = async route => {
         if (mailTestBlocked) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ status: 'incerto', error: 'Teste anterior sem confirmação.', retryOf: testRetryId }) })
         return json({ status: 'aceito', duplicate: false })
       }
-      assert.ok(Buffer.from(payload.pdf, 'base64').toString('latin1').startsWith('%PDF-'))
+      assert.equal(payload.pdf, undefined, 'The server builds the PDF from saved details')
       assert.equal(payload.period, 'SETEMBRO')
       assert.equal(payload.partner, partner)
       assert.equal(payload.dropId, 'drop1')
@@ -265,7 +265,105 @@ const page = await context.newPage()
 page.on('pageerror', error => failures.push(error.message))
 page.setDefaultTimeout(15000)
 try {
-  if (process.env.FINANCIAL_CONFLICT_ONLY === '1') {
+  if (process.env.CLOSING_EMAILS_ONLY === '1') {
+    tables.financial_periods.push(
+      { id: 'p9', label: '9. 1Q DE ABRIL', partner, is_active: true },
+      { id: 'p40', label: '40. 2Q DE NOVEMBRO', partner, is_active: true },
+    )
+    tables.financial_payment_history.push(
+      { id: 'h9', financial_period_id: 'p9', drop_name_snapshot: 'DROP ANTIGO', total_receivable: 5, is_active: true },
+      { id: 'h40', financial_period_id: 'p40', drop_name_snapshot: 'DROP NEGATIVO', total_receivable: -100, is_active: true },
+    )
+    await page.goto('http://127.0.0.1:5173/financeiro/pagamento-detalhes')
+    const table = page.locator('.payment-details-table')
+    const rows = table.locator('tbody tr').filter({ has: page.getByRole('button', { name: 'Gerar PDF' }) })
+    await rows.first().getByText('40. 2Q DE NOVEMBRO', { exact: true }).waitFor()
+    assert.deepEqual(await rows.locator('td:nth-child(2)').allTextContents(), ['40. 2Q DE NOVEMBRO', '9. 1Q DE ABRIL', 'SETEMBRO'])
+    assert.match(await rows.first().locator('td:nth-child(13)').getAttribute('class'), /loss-value/)
+    assert.match(await table.locator('.financial-totals td.loss-value').textContent(), /82,00/)
+
+    const send = page.getByRole('button', { name: 'Enviar e-mails', exact: true })
+    assert.equal(await send.isDisabled(), true)
+    await page.getByText('Selecione um período e um parceiro nos filtros acima.').waitFor()
+    await page.getByLabel('Período', { exact: true }).selectOption('SETEMBRO')
+    await page.getByLabel('Parceiro', { exact: true }).selectOption(partner)
+    await rows.getByRole('button', { name: 'Editar', exact: true }).click()
+    const editor = page.getByRole('dialog')
+    await editor.getByLabel('Data pagamento', { exact: true }).fill('2026-12-12')
+    await editor.getByRole('button', { name: 'Salvar alterações', exact: true }).click()
+    await rows.getByRole('cell', { name: '12/12/2026', exact: true }).waitFor()
+    const download = page.waitForEvent('download')
+    await rows.getByRole('button', { name: 'Gerar PDF' }).click()
+    const pdf = await readFile(await (await download).path(), 'latin1')
+    assert.match(pdf, /12\/12\/2026/)
+    assert.doesNotMatch(pdf, /15\/09\/2026/)
+
+    mailPilotRecipient = 'pilot@example.com'
+    await send.click()
+    await page.getByRole('status').filter({ hasText: 'MAIL_TEST_RECIPIENT' }).waitFor()
+    assert.equal(mailRequests.length, 0)
+    mailPilotRecipient = null
+    await send.click()
+    const confirm = page.getByRole('button', { name: 'Confirmar envio', exact: true })
+    await confirm.waitFor()
+    assert.equal(mailRequests.length, 0)
+    await page.getByRole('button', { name: 'Cancelar envio', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: 'Envio cancelado' }).waitFor()
+    mailConfigured = false
+    await send.click()
+    await page.getByRole('status').filter({ hasText: 'Conta remetente não configurada no teste.' }).waitFor()
+    assert.equal(mailRequests.length, 0)
+    mailConfigured = true
+    await send.click()
+    await confirm.click()
+    await page.getByRole('status').filter({ hasText: 'Aceitos pelo servidor de e-mail: 1.' }).waitFor()
+    assert.deepEqual(mailRequests[0].detailIds, [paymentRequests[0].payload.id ?? tables.financial_payment_history.at(-1).id])
+    mailUncertain = true
+    await send.click()
+    await confirm.click()
+    await page.getByRole('cell', { name: 'INCERTO', exact: true }).waitFor()
+    await page.getByRole('cell', { name: 'Confira a caixa remetente.', exact: true }).waitFor()
+    assert.equal(mailRequests.length, 2)
+    assert.deepEqual(failures, [])
+    console.log('PASS: newest closing first, negative totals red, edited date in downloaded PDF, and actionable email statuses')
+  } else if (process.env.FINANCIAL_UPLOAD_ONLY === '1') {
+    const period = '40. 2Q DE NOVEMBRO'
+    const workbook = createClosingTemplate(period)
+    workbook.Sheets.Fechamento = XLSX.utils.aoa_to_sheet([
+      ['Periodo', 'Parceiro', 'Drop', 'QuantidadePacote', 'CNPJReferencia'],
+      [period, partner, 'DROP TESTE', 100, 'MOVIDOS'],
+    ])
+    workbook.Sheets['Pagamento Total'] = XLSX.utils.aoa_to_sheet([
+      ['Periodo', 'Parceiro', 'TotalLiquidoAReceber', 'DataPagamento', 'CNPJReferencia'],
+      [period, partner, 100, '-', 'MOVIDOS'],
+    ])
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport)
+      await page.goto('http://127.0.0.1:5173/financeiro')
+      await page.getByLabel('Período do fechamento').fill(period)
+      await page.getByLabel('Início da quinzena', { exact: true }).fill('2026-11-16')
+      await page.getByLabel('Fim da quinzena', { exact: true }).fill('2026-11-30')
+      const before = writes.length
+      await page.locator('.finance-upload input[type="file"]').setInputFiles({
+        name: 'invalid-payment-date.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+      })
+      const message = page.getByRole('status').filter({ hasText: /DataPagamento inválida na linha 2/ })
+      await message.waitFor()
+      assert.match(await message.textContent(), /MOVIDOS.*DD\/MM\/AAAA/)
+      await page.waitForFunction(() => {
+        const message = document.querySelector('.finance-page > [role="status"]')
+        const rect = message?.getBoundingClientRect()
+        return rect && rect.top >= 0 && rect.bottom <= innerHeight
+      })
+      assert.equal(writes.length, before)
+      assert.equal(await page.locator('.finance-upload input[type="file"]').inputValue(), '')
+      assert.equal(await page.getByRole('form', { name: 'Divisão por responsável', exact: true }).count(), 0)
+    }
+    assert.deepEqual(failures, [])
+    console.log('PASS: invalid payment date identifies row/company, stays visible on desktop/mobile and writes nothing')
+  } else if (process.env.FINANCIAL_CONFLICT_ONLY === '1') {
     const conflictNames = ['BRA 75', 'NSR 4', 'PDR 5', 'RDJ 17', 'RDJ 19', 'RDJ 21', 'RDJ 22', 'VLG 5', 'VLS 3']
     const realWorkbookPath = process.env.FINANCIAL_WORKBOOK
     const realBytes = realWorkbookPath ? await readFile(realWorkbookPath) : null
@@ -431,7 +529,7 @@ try {
     assert.equal(await page.locator('script[type="module"][src*="/src/main.tsx"], script[type="module"][src*="/assets/index-"]').count(), 1)
     console.log('PASS: contract and termination download valid PDFs with blank operation dates and no database writes')
   }
-  if (process.env.CAMERA_ONLY !== '1' && process.env.CONTRACT_ONLY !== '1' && process.env.FINANCIAL_CONFLICT_ONLY !== '1') {
+  if (process.env.CLOSING_EMAILS_ONLY !== '1' && process.env.CAMERA_ONLY !== '1' && process.env.CONTRACT_ONLY !== '1' && process.env.FINANCIAL_CONFLICT_ONLY !== '1' && process.env.FINANCIAL_UPLOAD_ONLY !== '1') {
   await page.goto('http://127.0.0.1:5173/financeiro/notas-fiscais')
   await page.getByRole('cell',{name:'DROP TESTE',exact:true}).waitFor()
   await page.getByRole('cell',{name:'Pendente',exact:true}).waitFor()
@@ -571,18 +669,17 @@ try {
   assert.equal(mailRequests.length, 0)
   assert.equal(mailDownloads, 0)
   mailPilotRecipient = null
-  page.once('dialog', dialog => dialog.dismiss())
   await page.getByRole('button', { name: 'Enviar e-mails', exact: true }).click()
-  await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Enviar e-mails' && !button.disabled))
+  await page.getByRole('button', { name: 'Cancelar envio', exact: true }).click()
   assert.equal(mailRequests.length, 0)
-  page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Enviar e-mails', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirmar envio', exact: true }).click()
   await page.getByRole('status').filter({ hasText: 'Aceitos pelo servidor de e-mail: 1.' }).waitFor()
   assert.equal(mailRequests.length, 1)
   assert.equal(mailDownloads, 0)
   mailUncertain = true
-  page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Enviar e-mails', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirmar envio', exact: true }).click()
   await page.getByRole('cell', { name: 'INCERTO', exact: true }).waitFor()
   mailConfigured = false
   await page.getByRole('button', { name: 'Enviar e-mails', exact: true }).click()
@@ -1923,7 +2020,7 @@ try {
   console.log('PASS: real mobile viewport and touch keep reader navigation compact in portrait/landscape/tablet, including expanded submenu; camera opens')
   console.log('PASS: dashboard, registrations and financial retain previous desktop-style mobile layout on direct access, after reader navigation, history back/forward and reload')
   }
-  for (const nativeSize of process.env.CONTRACT_ONLY === '1' || process.env.FINANCIAL_CONFLICT_ONLY === '1' ? [] : [{width:360,height:640},{width:640,height:360}]) {
+  for (const nativeSize of process.env.CLOSING_EMAILS_ONLY === '1' || process.env.CONTRACT_ONLY === '1' || process.env.FINANCIAL_CONFLICT_ONLY === '1' || process.env.FINANCIAL_UPLOAD_ONLY === '1' ? [] : [{width:360,height:640},{width:640,height:360}]) {
     const portraitContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()})
     await portraitContext.route('**/*',mockRequests)
     await portraitContext.addInitScript(({user,jwt})=>{

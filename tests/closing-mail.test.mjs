@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 await mkdir('tmp/mail-tests', { recursive: true })
 await build({ entryPoints: ['server/closing-mail.ts'], outfile: 'tmp/mail-tests/mail.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 await build({ entryPoints: ['api/financial/send-closing.ts'], outfile: 'tmp/mail-tests/handler.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
-await build({ entryPoints: ['api/financial/send-closing.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/dropOptions.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
+await build({ entryPoints: ['api/financial/send-closing.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/financialReport.ts', 'src/dropOptions.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
 const { configuredMailer, mailFailureMessage, verifyMailConnection } = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/mail.cjs`).href)
 
 test('mail failures explain safe error categories without exposing provider responses or secrets', () => {
@@ -131,7 +131,8 @@ test('API checks permissions, uses saved recipient without reading current regis
   let role = 'operador'
   let sends = 0, reservations = 0, log = null
   let snapshotEmail = 'registered@example.com'
-  const payload = { dropId, periodId, detailIds: [detailId], period: 'SETEMBRO', partner, subject: 'Test', body: 'Message', to: 'untrusted@example.com', pdf: Buffer.from('%PDF-1.7\n%%EOF').toString('base64') }
+  let loseFinancialRead = false
+  const payload = { dropId, periodId, detailIds: [detailId], period: 'SETEMBRO', partner, subject: 'Test', body: 'Message', to: 'untrusted@example.com' }
   const invoke = async (body = payload, method = 'POST') => {
     let result
     const response = { setHeader() {}, status(status) { this.statusCode = status; return this }, json(value) { result = { status: this.statusCode, body: value }; return this } }
@@ -152,6 +153,12 @@ test('API checks permissions, uses saved recipient without reading current regis
           assert.match(message.subject, /Teste/)
           assert.equal(message.attachments[0].name, 'movidos-teste-email.pdf')
           assert.match(Buffer.from(message.attachments[0].contentBytes, 'base64').toString('latin1'), /Documento ficticio/)
+        } else {
+          const pdf = Buffer.from(message.attachments[0].contentBytes, 'base64').toString('latin1')
+          assert.match(pdf, /^%PDF-/)
+          assert.match(pdf, /12\/12\/2026/)
+          assert.doesNotMatch(pdf, /10\/12\/2026|08\/12\/2026|DESATUALIZADO|OUTRO-WAYBILL/)
+          assert.match(pdf, /WAYBILL-SALVO/)
         }
         if (providerFails) throw new Error('Simulated lost response')
         return new Response(null, { status: 202 })
@@ -162,10 +169,18 @@ test('API checks permissions, uses saved recipient without reading current regis
       if (testMode) assert.ok(!['/drops', '/financial_periods', '/financial_drop_items', '/financial_payment_history'].some(path => url.pathname.endsWith(path)))
       if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ financeiro_manage: manage }])
       assert.ok(!url.pathname.endsWith('/drops'), 'Sending old closing must not read current registration')
-      if (url.pathname.endsWith('/financial_periods')) return Response.json([{ id: periodId, label: 'SETEMBRO', partner, financial_view_id: 'view' }])
-      if (url.pathname.endsWith('/financial_views')) return Response.json([{ id: 'view' }])
-      if (url.pathname.endsWith('/financial_drop_items')) return Response.json([{ id: detailId, financial_period_id: periodId, drop_name_snapshot: 'DROP', registration_snapshot: { version: 1, dropId, responsible: 'Davi', email: snapshotEmail } }])
-      if (url.pathname.endsWith('/financial_payment_history')) return Response.json([])
+      if (url.pathname.endsWith('/financial_periods')) return Response.json([{ id: periodId, label: 'SETEMBRO', partner, payment_date: '2026-12-08', financial_view_id: 'view' }])
+      if (url.pathname.endsWith('/financial_views')) return Response.json([{ id: 'view', notes: JSON.stringify({ summary: { paymentDate: '2026-12-10' } }) }])
+      if (url.pathname.endsWith('/financial_drop_items')) return Response.json([])
+      if (url.pathname.endsWith('/financial_payment_history')) return Response.json([{ id: detailId, financial_period_id: periodId, drop_name_snapshot: 'DROP', drop_id: dropId, responsible: 'Davi', email: snapshotEmail, paid_at: '2026-12-12T15:00:00Z' }])
+      if (url.pathname.endsWith('/loss_events')) {
+        if (loseFinancialRead) return Response.json({ message: 'Failed to read' }, { status: 503 })
+        if (url.searchParams.get('financial_period_id') === 'is.null') return Response.json([])
+        return Response.json([
+          { financial_period_id: periodId, drop_id: dropId, drop_name_snapshot: 'DROP', waybill: 'WAYBILL-SALVO' },
+          { financial_period_id: periodId, drop_id: userId, drop_name_snapshot: 'DROP', waybill: 'OUTRO-WAYBILL' },
+        ])
+      }
       assert.ok(url.pathname.endsWith('/email_logs'))
       if (init?.method === 'POST') {
         if (log) return Response.json({ code: '23505', message: 'Duplicate' }, { status: 409 })
@@ -185,7 +200,6 @@ test('API checks permissions, uses saved recipient without reading current regis
     manage = true; active = false
     assert.equal((await invoke()).status, 403)
     active = true
-    assert.equal((await invoke({ ...payload, pdf: 'invalid' })).status, 400)
     assert.equal((await invoke({ ...payload, detailIds: ['55555555-5555-4555-8555-555555555555'] })).status, 400)
     assert.equal((await invoke({ ...payload, dropId: userId })).status, 400)
     snapshotEmail = ''
@@ -202,7 +216,12 @@ test('API checks permissions, uses saved recipient without reading current regis
     assert.equal((await invoke(undefined, 'GET')).body.testRecipient, null)
     process.env.MAIL_TEST_RECIPIENT = '   '
     assert.equal((await invoke(undefined, 'GET')).body.testRecipient, null)
-    const concurrent = await Promise.all([invoke(), invoke()])
+    loseFinancialRead = true
+    assert.equal((await invoke()).status, 503)
+    assert.equal(reservations, 0)
+    loseFinancialRead = false
+    const stalePdf = Buffer.from('%PDF-1.7\nDESATUALIZADO 08/12/2026\n%%EOF').toString('base64')
+    const concurrent = await Promise.all([invoke({ ...payload, pdf: stalePdf }), invoke({ ...payload, pdf: stalePdf })])
     delete process.env.MAIL_TEST_RECIPIENT
     assert.ok(concurrent.some(result => result.body.status === 'aceito'))
     assert.equal(sends, 1)

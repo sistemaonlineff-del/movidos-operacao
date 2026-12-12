@@ -114,6 +114,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
     [editError, setEditError] = useState(""),
     [generating, setGenerating] = useState(false),
     [generatingCnab, setGeneratingCnab] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const load = async () => {
     setLoading(true);
     setSelectedLossIds(new Set());
@@ -135,7 +136,9 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       setItems(i);
       setLosses(l);
       setDrops(d);
+      setLoadFailed(false);
     } catch (caught) {
+      setLoadFailed(true);
       setError(
         text((caught as Error).message) ||
           "Não foi possível carregar os dados financeiros.",
@@ -164,8 +167,8 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
     [periods],
   );
   const details = useMemo(
-    () => buildDetails(history, items, losses, periods, drops),
-    [history, items, losses, periods, drops],
+    () => buildDetails(history, items, losses, periods, drops, views),
+    [history, items, losses, periods, drops, views],
   );
   const filteredDetails = useMemo(
     () =>
@@ -178,6 +181,18 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       ),
     [details, periodFilter, partnerFilter, referenceFilter, dropFilter],
   );
+  const paymentDetails = useMemo(() => {
+    const datesByLabel = new Map<string, string>();
+    for (const period of periods) {
+      const paymentDate = text(period.payment_date);
+      if (paymentDate > (datesByLabel.get(period.label) ?? "")) datesByLabel.set(period.label, paymentDate);
+    }
+    return [...filteredDetails].sort((a, b) =>
+      periodOrder(b.period) - periodOrder(a.period) ||
+      (datesByLabel.get(b.period) ?? "").localeCompare(datesByLabel.get(a.period) ?? "") ||
+      b.period.localeCompare(a.period, "pt-BR", { numeric: true }),
+    );
+  }, [filteredDetails, periods]);
   const waybillCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of losses) {
@@ -577,8 +592,8 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
           {kind === "details" && (
             <button
               className="secondary"
-              disabled={loading || generating || !filteredDetails.length}
-              onClick={() => void report(filteredDetails, true)}
+              disabled={loading || loadFailed || saving || generating || !paymentDetails.length}
+              onClick={() => void report(paymentDetails, true)}
             >
               {generating ? "Gerando Excel…" : "Baixar Excel do fechamento"}
             </button>
@@ -697,7 +712,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
         <PaymentTotal rows={totals} onEdit={canEditTotal ? editTotal : undefined} />
       ) : kind === "details" ? (
         <PaymentDetails
-          rows={filteredDetails}
+          rows={paymentDetails}
           onEdit={canEditTotal ? (row) => {
             setEditError("");
             setEditing({
@@ -706,7 +721,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
             });
           } : undefined}
           onReport={(row) => void report([row])}
-          generating={generating}
+          generating={generating || saving || loadFailed}
         />
       ) : kind === "cnab" ? (
         <CnabDetails rows={filteredDetails} />
@@ -730,11 +745,12 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       )}
       {kind === "details" && (
         <ClosingEmails
-          rows={filteredDetails}
-          losses={losses}
-          periods={periods}
+          rows={paymentDetails}
           period={periodFilter}
           partner={partnerFilter}
+          loading={loading || saving}
+          loadFailed={loadFailed}
+          canSend={canEditTotal}
         />
       )}
       {editingTotal && (
@@ -1058,6 +1074,8 @@ function PaymentTotal({ rows, onEdit }: { rows: DataRow[]; onEdit?: (row: DataRo
     </section>
   );
 }
+const receivableClass = (amount: number) => amount < 0 ? "loss-value" : "positive-value";
+
 function PaymentDetails({
   rows,
   onEdit,
@@ -1102,9 +1120,10 @@ function PaymentDetails({
                 "loss",
                 "reimbursement",
                 "receivable",
-              ].map((field) => (
-                <td key={field}>{money(sum(rows, field))}</td>
-              ))}
+              ].map((field) => {
+                const total = sum(rows, field);
+                return <td key={field} className={field === "receivable" ? receivableClass(total) : undefined}>{money(total)}</td>;
+              })}
               <td colSpan={3} />
             </tr>
             {rows.map((row) => (
@@ -1116,7 +1135,7 @@ function PaymentDetails({
                       field === "loss"
                         ? "loss-value"
                         : field === "receivable"
-                          ? "positive-value"
+                          ? receivableClass(row.receivable)
                           : ""
                     }
                   >
