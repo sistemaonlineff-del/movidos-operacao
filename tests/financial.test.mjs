@@ -86,6 +86,34 @@ const periods = [{ id: 'p1', label: '33. 1Q DE AGOSTO', partner: 'IMILE DELIVERY
 const item = { id: 'i1', financial_period_id: 'p1', drop_name_snapshot: 'VNM', quantity_packages: 2168, unit_value: .13, reimbursement: 0 }
 const loss = (id, status, amount, period = 'p1') => ({ id, financial_period_id: period, period_label: periods[0].label, drop_name_snapshot: 'VNM', status, amount })
 
+test('closing gap override requires opt-in and one active owner, records the gap and preserves operation dates', () => {
+  const registrations = [
+    { id: 'previous', name: 'PONTO', partner: 'iMile', responsible: 'Anterior', status: 'EXCLUIDO', is_active: false, monthly_value: .2, operation_started_at: '2026-10-26', operation_ended_at: '2026-11-25' },
+    { id: 'current', name: 'PONTO', partner: 'iMile', responsible: 'Atual', status: 'ATIVO', is_active: true, monthly_value: .15, operation_started_at: '2026-11-27', operation_ended_at: null },
+  ]
+  const before = structuredClone(registrations)
+  const resolve = (rows = registrations, enabled = true) => closingOperators('PONTO', 'iMile', rows, '2026-11-16', '2026-11-30', .99, { useCurrentActive: enabled })
+  assert.throws(() => resolve(registrations, false), /sem responsavel/)
+  const [operator] = resolve()
+  assert.equal(operator.registration_snapshot.dropId, 'current')
+  assert.equal(operator.unit_value, .15)
+  assert.equal(operator.registration_snapshot.operationStartedAt, '2026-11-27')
+  assert.equal(operator.registration_snapshot.operationEndedAt, '')
+  assert.equal(operator.registration_snapshot.registrationResolution.mode, 'current-active-override')
+  assert.deepEqual(operator.registration_snapshot.registrationResolution.ignoredRegistrationIds, ['previous'])
+  assert.match(operator.registration_snapshot.registrationResolution.warning, /2026-11-26/)
+  assert.match(operator.registration_snapshot.registrationResolution.warning, /2026-11-27/)
+  assert.match(operator.registration_snapshot.registrationResolution.warning, /datas de operacao nao serao alteradas/)
+  assert.equal(allocateClosingPackages(100, [operator])[0].quantity_packages, 100)
+  assert.deepEqual(registrations, before)
+  assert.throws(() => resolve(registrations.map(row => ({ ...row, status: 'ATIVO', is_active: true }))), /sem responsavel/)
+  assert.throws(() => resolve(registrations.map(row => ({ ...row, status: 'EXCLUIDO' }))), /sem responsavel/)
+  assert.throws(() => resolve(registrations.map(row => row.id === 'current' ? { ...row, monthly_value: null } : row)), /valor acordado/)
+  const contiguous = resolve(registrations.map(row => row.id === 'current' ? { ...row, operation_started_at: '2026-11-26' } : row))
+  assert.equal(contiguous.length, 2)
+  assert.ok(contiguous.every(row => !row.registration_snapshot.registrationResolution))
+})
+
 test('closing outside-period assignment requires opt-in and one active owner without changing operation dates', () => {
   const registrations = [{ id: 'fabiana', name: 'BRA 108', partner: 'iMile', responsible: 'Fabiana', status: 'ATIVO', is_active: true, monthly_value: .15, operation_started_at: '2026-11-03', operation_ended_at: null, cnpj: 'document', pix_key: 'pix' }]
   const before = structuredClone(registrations)

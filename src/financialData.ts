@@ -180,9 +180,18 @@ export function closingOperators(dropName: unknown, partner: unknown, registrati
   for (let index = 1; index < ordered.length; index++) {
     const previous = ordered[index - 1];
     const current = ordered[index];
-    if (current.from <= previous.to) {
+    const overlaps = current.from <= previous.to;
+    let gapStart = '';
+    if (!overlaps) {
+      const nextDay = new Date(`${previous.to}T12:00:00Z`);
+      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+      gapStart = nextDay.toISOString().slice(0, 10);
+    }
+    if (overlaps || gapStart !== current.from) {
       const describe = (entry: typeof current) => `${text(entry.row.responsible) || 'Responsavel nao informado'} (cadastro ${text(entry.row.id) || 'sem ID'}; inicio: ${text(entry.row.operation_started_at) || 'nao informado'}; fim: ${text(entry.row.operation_ended_at) || 'em aberto'})`;
-      const conflict = `Datas de operacao sobrepostas ou ausentes para ${description}, na quinzena ${start} a ${end}: ${describe(previous)} e ${describe(current)}.`;
+      const conflict = overlaps
+        ? `Datas de operacao sobrepostas ou ausentes para ${description}, na quinzena ${start} a ${end}: ${describe(previous)} e ${describe(current)}.`
+        : `Ha dias sem responsavel na quinzena de ${description}: entre ${gapStart} e o inicio ${current.from}. Cadastros: ${describe(previous)} e ${describe(current)}. Confirme a atribuicao financeira de ${start} a ${end} ao cadastro ATIVO; as datas de operacao nao serao alteradas.`;
       if (options.useCurrentActive) {
         const active = selected.filter(row => row.is_active !== false && key(row.status) === 'ATIVO');
         if (active.length === 1) {
@@ -196,11 +205,9 @@ export function closingOperators(dropName: unknown, partner: unknown, registrati
           break;
         }
       }
+      if (!overlaps) throw new Error(`Ha dias sem responsavel na quinzena de ${description}. Confira as datas de operacao.`);
       throw new Error(`${conflict} Corrija as datas em Cadastros antes de importar; se houve troca de responsavel, o anterior deve terminar antes do inicio do sucessor. Nenhum cadastro foi escolhido automaticamente.`);
     }
-    const nextDay = new Date(`${previous.to}T12:00:00Z`);
-    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-    if (nextDay.toISOString().slice(0, 10) !== current.from) throw new Error(`Ha dias sem responsavel na quinzena de ${description}. Confira as datas de operacao.`);
   }
   return ordered.map(({ row }) => {
     if (row.monthly_value == null && (row.operation_started_at || row.operation_ended_at)) throw new Error(`Preencha o valor acordado de ${text(row.responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
