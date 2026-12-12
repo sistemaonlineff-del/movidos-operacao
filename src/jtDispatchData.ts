@@ -3,13 +3,13 @@ export type DispatchField = 'received' | 'sacks' | 'damaged' | 'sortingErrors' |
 export const dispatchFields: { key: DispatchField; label: string }[] = [
   { key: 'received', label: 'Recebimento JMS' },
   { key: 'sacks', label: 'Quantidade de sacas' },
-  { key: 'damaged', label: 'Avarias' },
-  { key: 'sortingErrors', label: 'Erros de triagem' },
   { key: 'dispatched', label: 'Expedição JMS' },
   { key: 'loose', label: 'Volume avulso' },
   { key: 'notArrived', label: 'Não chegados' },
-  { key: 'backlog', label: 'Backlog' },
+  { key: 'damaged', label: 'Avarias' },
+  { key: 'sortingErrors', label: 'Erros de triagem' },
   { key: 'drivers', label: 'Quantidade de motoristas' },
+  { key: 'backlog', label: 'Backlog' },
 ]
 
 export type DispatchInput = {
@@ -23,6 +23,25 @@ export type DispatchInput = {
 }
 
 export type DispatchReport = Omit<DispatchInput, 'numbers'> & { numbers: Record<DispatchField, number>; totalDispatched: number }
+type DispatchDraft = { input: DispatchInput; arrivalPhoto: File | null; floorPhoto: File | null }
+
+function dispatchDraft(key: string, draft?: DispatchDraft): Promise<DispatchDraft | undefined> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('movidos-jt-dispatch', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('drafts')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const database = open.result
+      const tx = database.transaction('drafts', draft ? 'readwrite' : 'readonly')
+      const store = tx.objectStore('drafts')
+      const request = draft ? store.put(draft, key) : store.get(key)
+      tx.oncomplete = () => { database.close(); resolve(draft ? undefined : request.result) }
+      tx.onabort = () => { database.close(); reject(tx.error) }
+    }
+  })
+}
+export const loadDispatchDraft = (key: string) => dispatchDraft(key)
+export const saveDispatchDraft = (key: string, draft: DispatchDraft) => dispatchDraft(key, draft)
 
 export function validateDispatch(input: DispatchInput): DispatchReport {
   const id = input.id.trim()

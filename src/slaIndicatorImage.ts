@@ -1,52 +1,52 @@
-import { slaWeekDates, type SlaSummary } from './jtSlaData'
+import { slaRate, slaWeekDates, visibleSlaProblems, type SlaSummary } from './jtSlaData'
 
-type Report = { day: string; weekStart: string; rate: number; rates: (number | null)[]; summary: SlaSummary }
+type Report = { day: string; weekStart: string; rates: (number | null)[]; summary: SlaSummary }
 const dateLabel = (day: string) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit' }).format(new Date(`${day}T12:00:00Z`))
-const percent = (value: number | null) => value === null ? '—' : `${value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`
+export const formatSla = (value: number) => `${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 
-function canvas(width: number, height: number, title: string, day: string) {
-  const element = document.createElement('canvas')
-  element.width = width; element.height = height
-  const context = element.getContext('2d')
-  if (!context) throw new Error('Não foi possível gerar a imagem neste navegador.')
-  context.fillStyle = '#fff'; context.fillRect(0, 0, width, height)
-  context.fillStyle = '#ad1723'; context.fillRect(0, 0, width, 105)
-  context.fillStyle = '#fff'; context.font = 'bold 34px Arial'; context.fillText(title, 44, 58)
-  context.font = '20px Arial'; context.fillText(`J&T Express  ·  ${dateLabel(day)}`, 44, 87)
-  return { element, context }
-}
-
-function text(context: CanvasRenderingContext2D, value: string, x: number, y: number, font = '22px Arial', color = '#222', width?: number) {
-  context.font = font; context.fillStyle = color; context.fillText(value, x, y, width)
-}
-
-export function renderSlaImages(report: Report): { sla: HTMLCanvasElement; problems: HTMLCanvasElement } {
-  const dates = slaWeekDates(report.weekStart)
-  const sla = canvas(1100, 680, 'SLA DIÁRIO', report.day)
-  text(sla.context, 'SLA informado pelo operador', 44, 162, '23px Arial')
-  text(sla.context, percent(report.rate), 44, 258, 'bold 90px Arial', '#ad1723')
-  text(sla.context, 'Semana de referência', 44, 326, 'bold 24px Arial')
-  dates.forEach((date, index) => {
-    const y = 375 + index * 39
-    if (index % 2 === 0) { sla.context.fillStyle = '#f6f0f0'; sla.context.fillRect(44, y - 28, 1012, 36) }
-    text(sla.context, dateLabel(date), 58, y, '21px Arial')
-    text(sla.context, percent(report.rates[index]), 830, y, 'bold 21px Arial', '#ad1723')
+export function renderSlaImage({ day, weekStart, rates, summary }: Report): HTMLCanvasElement {
+  const problems = visibleSlaProblems(summary)
+  const canvas = document.createElement('canvas')
+  canvas.width = 1100
+  canvas.height = 655 + problems.length * 38
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Não foi possível gerar a imagem neste navegador.')
+  const red = '#ff0000'
+  const rect = (color: string, x: number, y: number, w: number, h: number) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h) }
+  const text = (value: string, x: number, y: number, font = '22px Arial', color = '#222', max?: number) => {
+    ctx.font = font; ctx.fillStyle = color
+    if (max === undefined) ctx.fillText(value, x, y)
+    else ctx.fillText(value, x, y, max)
+  }
+  rect('#fff', 0, 0, canvas.width, canvas.height)
+  ctx.strokeStyle = red; ctx.lineWidth = 4; ctx.strokeRect(14, 14, 1072, 360)
+  ctx.lineWidth = 2; ctx.strokeRect(22, 22, 1056, 344)
+  rect(red, 34, 34, 620, 66)
+  text('TOTAL GERAL SLA', 52, 80, 'bold 43px Arial', '#fff')
+  text('J&T Express', 823, 79, 'bold 34px Arial', red)
+  text('F VZPA-SP', 52, 153, 'bold 34px Arial', red)
+  text(formatSla(slaRate(summary)), 49, 260, 'bold 100px Arial', red)
+  text(dateLabel(day), 56, 328, 'bold 24px Arial', red)
+  ctx.beginPath(); ctx.roundRect(677, 112, 373, 230, 24); ctx.fillStyle = red; ctx.fill()
+  slaWeekDates(weekStart).forEach((date, index) => {
+    const y = 146 + index * 29
+    text(dateLabel(date), 704, y, 'bold 19px Arial', '#fff')
+    text(rates[index] == null ? '—' : formatSla(rates[index]), 930, y, 'bold 19px Arial', '#fff')
   })
-
-  const height = Math.max(580, 355 + report.summary.problems.length * 38)
-  const problems = canvas(1100, height, 'TIPOS DE PROBLEMA', report.day)
-  text(problems.context, `Remessas: ${report.summary.total.toLocaleString('pt-BR')}`, 44, 158, 'bold 29px Arial')
-  text(problems.context, `Com horário de entrega: ${report.summary.delivered.toLocaleString('pt-BR')}`, 44, 202)
-  text(problems.context, `Sem horário de entrega: ${report.summary.withoutDeliveryTime.toLocaleString('pt-BR')}`, 44, 240)
-  problems.context.fillStyle = '#ad1723'; problems.context.fillRect(44, 263, 1012, 42)
-  text(problems.context, 'Tipo problemático', 58, 292, 'bold 21px Arial', '#fff')
-  text(problems.context, 'Quantidade', 902, 292, 'bold 21px Arial', '#fff')
-  report.summary.problems.forEach(({ name, count }, index) => {
-    const y = 335 + index * 38
-    if (index % 2 === 0) { problems.context.fillStyle = '#f6f0f0'; problems.context.fillRect(44, y - 25, 1012, 36) }
-    text(problems.context, name, 58, y, '20px Arial', '#222', 810)
-    text(problems.context, count.toLocaleString('pt-BR'), 940, y, 'bold 20px Arial', '#ad1723')
+  rect(red, 34, 395, 1032, 47)
+  text('TIPOS DE PROBLEMA', 54, 427, 'bold 25px Arial', '#fff')
+  text(`Total geral · Quantidade total de pacotes (qtd a entregar): ${summary.total.toLocaleString('pt-BR')}`, 45, 482, 'bold 24px Arial')
+  text(`Pacotes entregues (com horário no JMS): ${summary.delivered.toLocaleString('pt-BR')}`, 45, 519)
+  text(`Sem horário de entrega: ${summary.withoutDeliveryTime.toLocaleString('pt-BR')}`, 45, 551)
+  rect(red, 34, 569, 1032, 37)
+  text('Tipo problemático', 52, 595, 'bold 20px Arial', '#fff')
+  text('Quantidade', 922, 595, 'bold 20px Arial', '#fff')
+  problems.forEach(({ name, count }, index) => {
+    const y = 633 + index * 38
+    if (index % 2 === 0) rect('#f6f0f0', 34, y - 24, 1032, 36)
+    text(name, 52, y, '20px Arial', '#222', 850)
+    text(count.toLocaleString('pt-BR'), 954, y, 'bold 20px Arial', red)
   })
-  text(problems.context, 'Sem horário é uma pendência de horário, não prova de atraso.', 44, height - 31, '19px Arial', '#555')
-  return { sla: sla.element, problems: problems.element }
+  if (!problems.length) text('Nenhum tipo de problema informado.', 52, 633, '20px Arial', '#555')
+  return canvas
 }

@@ -47,7 +47,8 @@ export function renderMonitoringImages(summary: MonitoringSummary, header: Retur
 }
 
 export default function JtMonitoring() {
-  const [base, setBase] = useState(''), [day, setDay] = useState(dateInput), [time, setTime] = useState(timeInput)
+  const base = 'F VZPA-SP'
+  const [day, setDay] = useState(dateInput), [time, setTime] = useState(timeInput)
   const [summary, setSummary] = useState<MonitoringSummary | null>(null), [fileName, setFileName] = useState('')
   const [images, setImages] = useState<Image[]>([]), [busy, setBusy] = useState(false)
   const [error, setError] = useState(''), [message, setMessage] = useState('')
@@ -95,11 +96,12 @@ export default function JtMonitoring() {
       <label>Relatório de monitoramento do JMS<input type="file" accept=".xlsx,.xls,.xlsm" disabled={busy} onChange={event => void importFile(event)} /></label>
       <p>Use a exportação com Número de pedido JMS, Entregador, Tempo de digitação e Horário Registro Pacote Problemático na aba sheet0. Não use a planilha de trabalho.</p>
       <div className="jt-dispatch-grid">
-        <label>Base do monitoramento<input value={base} maxLength={60} disabled={busy} onChange={event => { setBase(event.target.value); invalidate() }} /></label>
+        <label>Base do monitoramento<input value={base} readOnly /></label>
         <label>Data do monitoramento<input type="date" value={day} disabled={busy} onChange={event => { setDay(event.target.value); invalidate() }} /></label>
         <label>Horário do monitoramento<input type="time" value={time} disabled={busy} onChange={event => { setTime(event.target.value); invalidate() }} /></label>
       </div>
-      <p>Como na planilha, Tempo de digitação preenchido indica entregue. Sem ele, o registro de pacote problemático indica insucesso; sem ambos, baixa pendente. A taxa é entregue dividido por expedido, não um SLA de prazo.</p>
+      <p>O monitoramento usa Tempo de digitação para contar entregas. Quando toda essa coluna vem vazia, usa Horário da entrega, se disponível. Sem horário de entrega na coluna usada, um registro problemático indica insucesso; sem os dois, fica como baixa pendente. A taxa é entregue dividido por expedido, não um SLA de prazo.</p>
+      {summary?.usedDeliveryTime && <p role="status">Este arquivo veio sem horários de digitação. A contagem usou a coluna Horário da entrega.</p>}
       <p>A data e o horário identificam o relatório e não filtram as linhas. Confira o período na exportação do JMS.</p>
       {summary && <div role="status"><p>{fileName} · {summary.total.toLocaleString('pt-BR')} remessas · {summary.drivers.length} motoristas</p><p>Baixa pendente: {summary.pending} · Entregue: {summary.delivered} · Insucesso: {summary.unsuccessful} · Taxa de baixa: {percent(summary.rate)}</p></div>}
       {summary && summary.duplicateRows > 0 && <p role="alert">{summary.duplicateRows} remessa(s) repetida(s) no arquivo. Cada linha foi contada como na planilha; confira a exportação antes de compartilhar.</p>}

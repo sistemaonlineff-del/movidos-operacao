@@ -1,5 +1,23 @@
 import { supabase } from './lib/supabase'
-import { ticketFields, withTicketDeadline, withTicketDriverPhone, withoutTicketDatePlaceholder, type TicketDraft, type TicketValues } from './jtTicketData'
+import { ticketFields, ticketMessageOptions, withTicketDeadline, withTicketDriverPhone, withoutTicketDatePlaceholder, type TicketDraft, type TicketTemplateKey, type TicketTemplates, type TicketValues } from './jtTicketData'
+
+export async function loadTicketTemplates(): Promise<TicketTemplates> {
+  if (!supabase) throw new Error('Supabase indisponível.')
+  const { data, error } = await supabase.from('last_mile_ticket_templates').select('key,body')
+  if (error || !data) throw new Error('Não foi possível carregar os modelos de tickets.')
+  const templates: TicketTemplates = {}
+  for (const { key, body } of data) {
+    if (typeof body === 'string' && body.trim() && (key === 'driver' || ticketMessageOptions.some(([option]) => option === key))) templates[key as TicketTemplateKey] = body
+  }
+  return templates
+}
+
+export async function saveTicketTemplate(key: TicketTemplateKey, body: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase indisponível.')
+  if (!body.trim() || body.length > 6000) throw new Error('Informe um texto de até 6.000 caracteres.')
+  const { error } = await supabase.from('last_mile_ticket_templates').upsert({ key, body })
+  if (error) throw new Error('Não foi possível salvar o modelo compartilhado. Confira sua permissão e tente novamente.')
+}
 
 export type TicketContent = {
   values: TicketValues; sources: string[]; warnings: string[]
