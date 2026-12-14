@@ -63,6 +63,8 @@ Validacao: `node --test --test-concurrency=1 tests/jt-monitoring.test.mjs tests/
 
 O acesso fica no modulo **Last Mile Varzea > Tickets**, separado do Fechamento, em `/last-mile-varzea/tickets`. A URL antiga `/financeiro/jt/tickets` redireciona para esse modulo, sem dispensar a permissao propria.
 
+No menu lateral, a seta de **Last Mile Varzea** abre ou fecha a lista sem trocar de pagina, assim como em **Cadastros**, **Novo cadastro** e **Fechamento**.
+
 Antes de publicar esta separacao, aplique [20261209193000_last_mile_tickets_access.sql](supabase/migrations/20261209193000_last_mile_tickets_access.sql). Depois, em Configuracoes, um administrador deve habilitar **Last Mile Varzea - Tickets** para a funcionaria e pedir que ela recarregue a pagina. O perfil rapido **Somente tickets Last Mile Varzea** substitui as permissoes da conta: use a caixa individual se quiser preservar os outros acessos. Administradores ativos acessam automaticamente; nenhuma outra conta recebe acesso automatico. A permissao nao libera Fechamento ou Financeiro.
 
 ### Lista salva e atendimento

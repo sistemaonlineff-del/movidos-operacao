@@ -58,6 +58,19 @@ test('Last Mile tickets have independent navigation and permissions in the real 
             await page.goto(`${origin}/financeiro`)
             await page.getByRole('heading', { name: 'Sem permissão', exact: true }).waitFor()
           } else {
+            for (const name of ['Cadastros', 'Novo cadastro', 'Last Mile Várzea']) {
+              const toggle = nav.getByRole('button', { name, exact: true })
+              const submenu = toggle.locator('xpath=following-sibling::*[1]').and(nav.locator('.nav-submenu'))
+              assert.equal(await toggle.locator('svg.lucide-chevron-right').count(), 1)
+              for (let i = 0; i < 2; i++) {
+                const expanded = await toggle.getAttribute('aria-expanded') === 'true'
+                await toggle.press('Enter')
+                assert.equal(await toggle.getAttribute('aria-expanded'), String(!expanded))
+                assert.equal(await submenu.isVisible(), !expanded)
+                assert.equal(await toggle.locator('svg.nav-chevron-open').count(), expanded ? 0 : 1)
+                assert.equal(new URL(page.url()).pathname, '/last-mile-varzea/tickets')
+              }
+            }
             const closing = nav.getByRole('button', { name: 'Fechamento', exact: true })
             if (await closing.getAttribute('aria-expanded') !== 'true') await closing.click()
             const jt = nav.getByRole('button', { name: 'J&T Express', exact: true })
