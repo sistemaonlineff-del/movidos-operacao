@@ -284,8 +284,10 @@ export function buildDetails(
   losses: DataRow[],
   periods: DataRow[],
   _drops: DataRow[] = [],
+  views: DataRow[] = [],
 ) {
   const byId = new Map(periods.map((row) => [row.id, row]));
+  const viewDates = new Map(views.map((row) => [row.id, notes(row.notes).summary?.paymentDate]));
   const used = new Set<string>();
   const reserved = new Set(
     history
@@ -452,7 +454,7 @@ export function buildDetails(
         responsible: row.responsible ?? snapshot.responsible ?? period?.responsible ?? (!PARTNERS.includes(normalizePartner(row.partner ?? period?.partner)) ? text(row.partner ?? period?.partner) : ""),
         email: row.email ?? snapshot.email ?? "",
         dropId: row.drop_id ?? snapshot.dropId ?? null,
-        paymentDate: row.paid_at ?? period?.payment_date ?? "",
+        paymentDate: row.paid_at ?? (period?.net_amount == null ? viewDates.get(period?.financial_view_id) : undefined) ?? period?.payment_date ?? "",
         pix: row.pix_key ?? snapshot.pix ?? "",
         pixHolderName:
           row.pix_holder_name ?? snapshot.pixHolderName ?? "",

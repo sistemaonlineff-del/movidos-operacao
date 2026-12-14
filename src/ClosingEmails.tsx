@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DataRow } from "./financialData";
 import { key, text } from "./financialData";
-import { createClosingPdf } from "./financialReport";
 import { supabase } from "./lib/supabase";
 
 const legacySubject = "FECHAMENTO 2Q DE JUNHO - IMILE";
@@ -21,16 +20,18 @@ type Result = { drop: string; status: string; error: string };
 
 export default function ClosingEmails({
   rows,
-  losses,
-  periods,
   period,
   partner,
+  loading,
+  loadFailed,
+  canSend,
 }: {
   rows: DataRow[];
-  losses: DataRow[];
-  periods: DataRow[];
   period: string;
   partner: string;
+  loading: boolean;
+  loadFailed: boolean;
+  canSend: boolean;
 }) {
   const [subject, setSubject] = useState(legacySubject);
   const [body, setBody] = useState(legacyBody);
@@ -61,6 +62,7 @@ export default function ClosingEmails({
       setResults([]);
       return;
     }
+    let current = true;
     supabase
       .from("email_logs")
       .select("drop_name_snapshot,status,error_message")
@@ -69,6 +71,7 @@ export default function ClosingEmails({
       .order("sent_at", { ascending: false })
       .limit(100)
       .then(({ data }) => {
+        if (!current || sending.current) return;
         setResults(
           (data ?? []).map((row) => ({
             drop: row.drop_name_snapshot || "",
@@ -77,6 +80,7 @@ export default function ClosingEmails({
           })),
         );
       });
+    return () => { current = false; };
   }, [period, partner]);
 
   const groups = useMemo(() => {
@@ -87,6 +91,23 @@ export default function ClosingEmails({
     });
     return [...grouped.values()];
   }, [rows]);
+
+  const blocked = !canSend ? "Você precisa de permissão para gerenciar o financeiro."
+    : loading ? "Aguarde a atualização dos pagamentos salvos."
+    : loadFailed ? "Não foi possível atualizar os pagamentos. Use Atualizar antes de enviar."
+    : !period || !partner ? "Selecione um período e um parceiro nos filtros acima."
+    : !groups.length ? "Nenhum pagamento para estes filtros. Ajuste os filtros e tente novamente."
+    : !subject.trim() || !body.trim() ? "Preencha o assunto e o texto do e-mail."
+    : "";
+  const selection = useMemo(() => ({ groups, period, partner, subject, body, blocked }),
+    [groups, period, partner, subject, body, blocked]);
+  const [plan, setConfirmation] = useState<{ from: string; selection: typeof selection } | null>(null);
+  const confirmation = plan?.selection === selection ? plan : null;
+  const latestSelection = useRef(selection);
+  useEffect(() => {
+    latestSelection.current = selection;
+    setConfirmation(null);
+  }, [selection]);
 
   const save = async () => {
     if (!supabase) return;
@@ -113,11 +134,13 @@ export default function ClosingEmails({
       method: payload ? "POST" : "GET",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: payload ? JSON.stringify(payload) : undefined,
+      signal: AbortSignal.timeout(60_000),
     });
     if (!response.headers.get("content-type")?.includes("application/json")) {
       throw new Error(`A API de e-mail não respondeu corretamente (HTTP ${response.status}). Confira o deploy e os logs da função na Vercel. Nenhum envio foi confirmado.`);
     }
     const result = await response.json();
+    if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("A API retornou uma resposta inválida. Confira os logs do servidor.");
     return { ...result, ok: response.ok, httpStatus: response.status };
   };
 
@@ -168,24 +191,39 @@ export default function ClosingEmails({
   };
 
   const prepare = async () => {
-    if (sending.current) return;
-    if (!period || !partner || !subject.trim() || !body.trim()) {
-      setMessage(
-        "Selecione período e parceiro e preencha o assunto e o texto do e-mail.",
-      );
-      return;
-    }
+    if (sending.current || blocked) return;
     sending.current = true;
     setPreparing(true);
-    setMessage("");
-    const next: Result[] = [];
+    setMessage("Verificando a configuração do envio…");
     try {
       const configuration = await requestMail();
-      if (!configuration.ok) throw new Error(configuration.error || "Envio não configurado.");
-      if (configuration.testRecipient && groups.some(group => text(group[0].email).toLowerCase() !== text(configuration.testRecipient).toLowerCase())) {
-        throw new Error(`Modo de teste ativo: os fechamentos dos clientes estão bloqueados por MAIL_TEST_RECIPIENT. Remova essa variável em Production na Vercel e faça redeploy para liberar os e-mails cadastrados dos DROPs. Nenhum e-mail foi enviado.`);
+      if (latestSelection.current !== selection) {
+        setMessage("A seleção mudou. Confira os filtros e clique em Enviar e-mails novamente.");
+        return;
       }
-      if (!window.confirm(`Enviar o fechamento ${period} de ${partner} para ${groups.length} DROP(s), usando ${configuration.from}?`)) return;
+      if (!configuration.ok || configuration.configured !== true || !text(configuration.from)) {
+        throw new Error(configuration.error || "Envio não configurado. Peça ao administrador para verificar a API e a conta remetente.");
+      }
+      if (configuration.testRecipient && groups.some(group => text(group[0].email).toLowerCase() !== text(configuration.testRecipient).toLowerCase())) {
+        throw new Error("Modo de teste ativo: os fechamentos dos clientes estão bloqueados por MAIL_TEST_RECIPIENT. Fale com o administrador; nenhum e-mail foi enviado.");
+      }
+      setConfirmation({ from: configuration.from, selection });
+      setMessage("Confira o período, o parceiro e o remetente antes de confirmar.");
+    } catch (caught) {
+      setMessage(`${(caught as Error).message || "Não foi possível verificar o serviço de e-mail."} Nenhum envio foi iniciado.`);
+    } finally {
+      sending.current = false;
+      setPreparing(false);
+    }
+  };
+
+  const sendClosing = async () => {
+    if (sending.current || blocked || !confirmation) return;
+    sending.current = true;
+    setPreparing(true);
+    setConfirmation(null);
+    const next: Result[] = [];
+    try {
       setResults([]);
       for (const group of groups) {
         const row = group[0];
@@ -194,19 +232,15 @@ export default function ClosingEmails({
           setResults([...next]);
           continue;
         }
-        let pdf: string;
-        try {
-          pdf = createClosingPdf(group, losses, periods).output("datauristring").split(",")[1];
-        } catch {
-          next.push({ drop: text(row.drop), status: "ERRO", error: "Não foi possível gerar o PDF." });
-          setResults([...next]);
-          continue;
-        }
         setMessage(`Enviando ${next.length + 1} de ${groups.length}: ${text(row.drop)}`);
         try {
-          const result = await requestMail({ dropId: row.dropId, periodId: row.periodId, detailIds: group.map(detail => detail.id), period, partner, subject, body, pdf });
-          const status = result.status === "aceito" ? "ACEITO" : result.status === "incerto" ? "INCERTO" : "ERRO";
-          next.push({ drop: text(row.drop), status, error: result.error || (result.duplicate ? "Já aceito anteriormente; não reenviado." : "") });
+          const result = await requestMail({ dropId: row.dropId, periodId: row.periodId, detailIds: group.map(detail => detail.id), period, partner, subject, body });
+          const status = result.ok && result.status === "aceito" ? "ACEITO"
+            : result.status === "incerto" || result.ok || (result.httpStatus >= 500 && result.httpStatus !== 503) ? "INCERTO" : "ERRO";
+          next.push({ drop: text(row.drop), status, error: result.error || (status === "INCERTO"
+            ? "O envio não foi confirmado. Confira a caixa remetente antes de tentar novamente."
+            : status === "ERRO" ? `A API recusou o envio (HTTP ${result.httpStatus}). Confira a configuração ou tente entrar novamente.`
+            : result.duplicate ? "Já aceito anteriormente; não reenviado." : "") });
           setResults([...next]);
           if (status === "INCERTO" || [401, 403, 503].includes(result.httpStatus)) break;
         } catch {
@@ -215,7 +249,7 @@ export default function ClosingEmails({
           break;
         }
       }
-      setMessage(`Aceitos pelo servidor de e-mail: ${next.filter(item => item.status === "ACEITO").length}. Sem confirmação: ${next.filter(item => item.status === "INCERTO").length}. Erros: ${next.filter(item => item.status === "ERRO").length}. Não processados: ${groups.length - next.length}.`);
+      setMessage(`Aceitos pelo servidor de e-mail: ${next.filter(item => item.status === "ACEITO").length}. Sem confirmação: ${next.filter(item => item.status === "INCERTO").length}. Erros: ${next.filter(item => item.status === "ERRO").length}. Não processados: ${groups.length - next.length}.${next.some(item => item.status !== "ACEITO") ? " Confira os detalhes por DROP abaixo." : " A aceitação não confirma a entrega."}`);
     } catch (caught) {
       setMessage((caught as Error).message || "Não foi possível iniciar o envio.");
     } finally {
@@ -234,7 +268,7 @@ export default function ClosingEmails({
         <div>
           <button
             className="secondary"
-            disabled={saving || preparing}
+            disabled={!canSend || saving || preparing || !!confirmation}
             onClick={() => void verifyConnection()}
             title="Testar autenticação SMTP sem enviar e-mail"
           >
@@ -242,7 +276,7 @@ export default function ClosingEmails({
           </button>
           <button
             className="secondary"
-            disabled={saving || preparing}
+            disabled={!canSend || saving || preparing || !!confirmation}
             onClick={() => void sendTest()}
             title={testRetryId ? "Repetir uma vez após conferir as caixas de e-mail" : "Enviar teste para fabioaf9@gmail.com"}
           >
@@ -250,19 +284,31 @@ export default function ClosingEmails({
           </button>
           <button
             className="secondary"
-            disabled={saving || preparing}
+            disabled={!canSend || saving || preparing || !!confirmation}
             onClick={() => void save()}
           >
             {saving ? "Salvando…" : "Salvar modelo"}
           </button>
           <button
             className="primary compact"
-            disabled={preparing || !groups.length || !period || !partner}
+            disabled={saving || preparing || !!blocked || !!confirmation}
             onClick={() => void prepare()}
           >
-            {preparing && !verifying ? "Enviando…" : "Enviar e-mails"}
+            Enviar e-mails
           </button>
         </div>
+        {blocked && <p className="financial-hint">{blocked}</p>}
+        <p className="form-message" role="status" hidden={!message}>{message}</p>
+        {confirmation && !blocked && (
+          <div role="group" aria-label="Confirmar envio de fechamentos">
+            <p>Enviar o fechamento {period} de {partner} para {groups.length} destinatário(s), usando {confirmation.from}?</p>
+            <button type="button" className="secondary" onClick={() => {
+              setConfirmation(null);
+              setMessage("Envio cancelado. Nenhum e-mail foi enviado.");
+            }}>Cancelar envio</button>
+            <button type="button" className="primary" onClick={() => void sendClosing()}>Confirmar envio</button>
+          </div>
+        )}
       </div>
       <div className="email-template-grid">
         <label>
@@ -282,16 +328,6 @@ export default function ClosingEmails({
           />
         </label>
       </div>
-      {(!period || !partner) && (
-        <p className="financial-hint">
-          Selecione um período e um parceiro nos filtros acima.
-        </p>
-      )}
-      {message && (
-        <p className="form-message" role="status">
-          {message}
-        </p>
-      )}
       {results.length > 0 && (
         <div className="table-wrap">
           <table>

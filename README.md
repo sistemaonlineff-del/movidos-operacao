@@ -26,6 +26,12 @@ Teste adicional no navegador com o PDF fornecido e ViaCEP real: as 10 paradas fo
 
 Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `legacy` oficial do PDF.js, que inclui suporte a funcoes JavaScript recentes ausentes em navegadores mais antigos. O teste de navegador remove `Promise.try` e os metodos novos de Map/WeakMap tanto da pagina quanto do worker; valida a importacao automatica e a geracao do link. Nao exige SQL novo nem preenchimento manual. Essa simulacao nao substitui a verificacao no iPhone fisico nem garante suporte a todas as versoes antigas de iOS; APIs minimas do PDF.js, como `Promise.withResolvers`, continuam necessarias.
 
+## Importacao do fechamento iMile
+
+Na importacao iMile, a aba **Pagamento Total** exige uma **DataPagamento** valida para cada parceiro/CNPJ. Use uma data Excel ou `DD/MM/AAAA`, nunca `-` ou vazio. Datas invalidas bloqueiam antes de qualquer gravacao; a mensagem junto ao upload identifica a linha Excel e a empresa e fica visivel tambem no celular. Corrija a planilha e anexe novamente. Nenhuma data e preenchida automaticamente.
+
+Validacao: `node --test --test-name-pattern="closing template|closing summary|closing totals" tests/financial.test.mjs` e, com o Vite local na porta 5173, `FINANCIAL_UPLOAD_ONLY=1 npm run test:browser` (PowerShell: `$env:FINANCIAL_UPLOAD_ONLY='1'; npm run test:browser`). O teste de navegador usa planilha sintetica e banco simulado, sem importar dados reais.
+
 ## Contestacoes de fechamento
 
 O link publico `/contestar-fechamento` recebe a sigla do DROP, o responsavel, um periodo existente no fechamento e ate 100 linhas de Waybill/saca. Cada linha tem seu codigo, uma observacao opcional de ate 2000 caracteres e seus proprios comprovantes; varios arquivos podem pertencer ao mesmo codigo. O limite existente continua sendo **cinco arquivos no total por envio**, de ate 25 MB cada (fotos, PDF, MP4, MOV ou WEBM), nao cinco por linha. Observacoes gerais continuam opcionais. A pessoa recebe um protocolo. Os anexos ficam em armazenamento privado; a equipe financeira confere e baixa os arquivos no sistema, podendo registrar revisao ou rejeicao. O envio nao altera automaticamente extravios, pagamentos ou valores do fechamento.

@@ -3,7 +3,8 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createHash } from 'node:crypto'
 import { jsPDF } from 'jspdf'
 import { configuredMailer, MailError, mailFailureMessage, verifyMailConnection, type ClosingMail } from '../../server/closing-mail.js'
-import { buildDetails, financialPartner, type DataRow } from '../../src/financialData.js'
+import { buildDetails, financialPartner, key, type DataRow } from '../../src/financialData.js'
+import { createClosingPdf } from '../../src/financialReport.js'
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emailAddress = /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/
@@ -88,34 +89,48 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const subject = typeof input.subject === 'string' ? input.subject.trim() : ''
     const body = typeof input.body === 'string' ? input.body.trim() : ''
     if (!subject || subject.length > 200 || /[\r\n]/.test(subject) || !body || body.length > 30000) throw new MailError(400, 'Confira o assunto e o texto do e-mail.')
-    if (typeof input.pdf !== 'string' || !input.pdf.length || input.pdf.length > 1400000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.pdf)) throw new MailError(400, 'Anexo PDF inválido ou maior que 1 MB.')
-    const pdf = Buffer.from(input.pdf, 'base64')
-    if (pdf.subarray(0, 5).toString() !== '%PDF-' || !pdf.subarray(-1024).includes(Buffer.from('%%EOF'))) throw new MailError(400, 'Anexo não reconhecido como PDF.')
     if (!Array.isArray(input.detailIds) || !input.detailIds.length || input.detailIds.length > 1000 || input.detailIds.some((id: unknown) => typeof id !== 'string' || !uuid.test(id)) || new Set(input.detailIds).size !== input.detailIds.length) throw new MailError(400, 'Atualize a tela e selecione os pagamentos do fechamento antes de enviar.')
     const { data: period, error: periodError } = await admin.from('financial_periods').select('*').eq('id', input.periodId).eq('is_active', true).maybeSingle()
     if (periodError) throw new MailError(503, 'Não foi possível conferir os dados do fechamento.')
     if (!period || period.label !== input.period || financialPartner(period) !== input.partner) throw new MailError(400, 'O DROP ou período não corresponde ao fechamento selecionado.')
+    const views: DataRow[] = []
     if (period.financial_view_id) {
-      const view = await admin.from('financial_views').select('id').eq('id', period.financial_view_id).eq('is_active', true).maybeSingle()
+      const view = await admin.from('financial_views').select('id,notes').eq('id', period.financial_view_id).eq('is_active', true).maybeSingle()
       if (view.error) throw new MailError(503, 'Não foi possível conferir a View.')
       if (!view.data) throw new MailError(400, 'Fechamento inativo.')
+      views.push(view.data)
     }
-    const read = async (table: string) => {
+    const read = async (table: string, unlinked = false) => {
       const rows: DataRow[] = []
       for (let offset = 0; ; offset += 1000) {
-        const result = await admin.from(table).select('*').eq('financial_period_id', period.id).eq('is_active', true).order('id').range(offset, offset + 999)
-        if (result.error) throw new MailError(503, 'Não foi possível conferir os pagamentos salvos.')
+        const query = admin.from(table).select('*').eq('is_active', true)
+        const scoped = unlinked
+          ? query.is('financial_period_id', null).eq('period_label', period.label)
+          : query.eq('financial_period_id', period.id)
+        const result = await scoped.order('id').range(offset, offset + 999)
+        if (result.error) throw new MailError(503, 'Não foi possível carregar os dados salvos para gerar o fechamento. Nenhum e-mail foi enviado.')
         rows.push(...result.data)
         if (result.data.length < 1000) return rows
       }
     }
     const [history, items] = await Promise.all([read('financial_payment_history'), read('financial_drop_items')])
-    const details = buildDetails(history, items, [], [period]).filter(row => input.detailIds.includes(row.id))
-    const saved = details[0]
-    if (details.length !== input.detailIds.length || !saved || details.some(row => row.dropId !== input.dropId || row.drop !== saved.drop || row.email.toLowerCase() !== saved.email.toLowerCase() || row.responsible !== saved.responsible || row.referenceCnpj !== saved.referenceCnpj)) throw new MailError(400, 'Os pagamentos não correspondem ao mesmo destinatário salvo no fechamento.')
+    const ids = new Set(input.detailIds)
+    const selected = buildDetails(history, items, [], [period]).filter(row => ids.has(row.id))
+    const saved = selected[0]
+    if (selected.length !== ids.size || !saved || selected.some(row => row.dropId !== input.dropId || row.period !== input.period || row.partner !== input.partner || key(row.drop) !== key(saved.drop) || row.email.toLowerCase() !== saved.email.toLowerCase() || row.responsible !== saved.responsible || row.referenceCnpj !== saved.referenceCnpj)) throw new MailError(400, 'Os pagamentos não correspondem ao mesmo destinatário salvo no fechamento. Atualize a tela e confira o período e o DROP.')
     const drop = { id: saved.dropId, name: saved.drop, email: saved.email, responsible: saved.responsible }
     if (!emailAddress.test(drop.email)) throw new MailError(400, 'Confira o e-mail salvo neste pagamento pela edição do financeiro antes de enviar.')
     if (restrictedRecipient && drop.email.toLowerCase() !== restrictedRecipient) throw new MailError(403, 'Modo de teste ativo: envio para clientes bloqueado por MAIL_TEST_RECIPIENT. O administrador deve remover essa variável na Vercel e fazer redeploy para liberar os destinatários cadastrados. Nenhum e-mail foi enviado.')
+    const [linkedLosses, unlinkedLosses] = await Promise.all([read('loss_events'), read('loss_events', true)])
+    const losses = [...linkedLosses, ...unlinkedLosses]
+    const details = buildDetails(history, items, losses, [period], [], views).filter(row => ids.has(row.id))
+    let pdf: Buffer
+    try {
+      pdf = Buffer.from(createClosingPdf(details, losses, [period]).output('arraybuffer'))
+    } catch {
+      throw new MailError(422, 'Não foi possível gerar o PDF com os pagamentos salvos. Confira o fechamento. Nenhum e-mail foi enviado.')
+    }
+    if (pdf.length > 1_050_000) throw new MailError(400, 'O PDF do fechamento excede 1 MB. Reduza a seleção antes de enviar. Nenhum e-mail foi enviado.')
     const attachmentName = 'fechamento.pdf'
     const deliveryKey = createHash('sha256').update(JSON.stringify([period.financial_view_id || period.id, period.label, input.partner, drop.id])).digest('hex')
     return await deliver(admin, res, { delivery_key: deliveryKey, financial_period_id: period.id, drop_id: drop.id, recipient_email: drop.email, period_label: period.label, partner: input.partner, drop_name_snapshot: drop.name, responsible: drop.responsible, subject, attachment_name: attachmentName, status: 'enviando', created_by: auth.user.id }, { to: drop.email, subject, body, attachmentName, pdf }, send)

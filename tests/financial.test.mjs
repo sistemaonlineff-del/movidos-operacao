@@ -393,6 +393,8 @@ test('manual payment totals target one source without duplicating legacy net or 
   assert.equal(total.paymentDate, '2026-09-20'); assert.equal(total.reimbursement, 12)
   const updated = buildTotals([detail], [], [{ ...periods[0], net_amount: 1200.5, payment_date: '2026-09-21' }], [view])[0]
   assert.equal(updated.net, 1200.5); assert.equal(updated.paymentDate, '2026-09-21')
+  assert.equal(buildDetails([], [item], [], legacyPeriods, [], [view])[0].paymentDate, '2026-09-20')
+  assert.equal(buildDetails([], [item], [], [{ ...periods[0], net_amount: 1200.5, payment_date: '2026-09-21' }], [], [view])[0].paymentDate, '2026-09-21')
 })
 
 test('closing template imports one net amount and date per partner without duplicating totals', async () => {
@@ -417,6 +419,25 @@ test('closing template imports one net amount and date per partner without dupli
   assert.throws(() => readClosingSummary(workbook, [partner], '34. 2Q DE AGOSTO'), /não corresponde/)
   workbook.Sheets['Pagamento Total'].A2.v = ''
   assert.deepEqual(readClosingSummary(workbook, [partner], '33. 1Q DE AGOSTO').get(partner), summary)
+})
+
+test('closing summary identifies invalid payment dates by Excel row and company without filling them', async () => {
+  const XLSX = await import('xlsx')
+  const partner = periods[0].partner
+  const groups = ['MOVIDOS', 'BELLY'].map(referenceCnpj => ({ partner, referenceCnpj }))
+  for (const invalid of ['-', '', '31/11/2026']) {
+    const workbook = createClosingTemplate()
+    workbook.Sheets['Pagamento Total'] = XLSX.utils.aoa_to_sheet([
+      ['Parceiro', 'TotalLiquidoAReceber', 'DataPagamento', 'CNPJReferencia'],
+      [partner, 100, '10/12/2026', 'MOVIDOS'],
+      [],
+      [partner, 200, invalid, 'BELLY'],
+    ])
+    assert.throws(() => readClosingSummary(workbook, groups), /DataPagamento inválida na linha 4 .*BELLY.*DD\/MM\/AAAA/)
+    assert.equal(workbook.Sheets['Pagamento Total'].C4.v, invalid)
+    workbook.Sheets['Pagamento Total'].C4.v = '11/12/2026'
+    assert.equal(readClosingSummary(workbook, groups).get(`${partner}|BELLY`).payment_date, '2026-12-11')
+  }
 })
 
 test('closing totals keep BELLY and MOVIDOS separate for the same fortnight and partner', async () => {

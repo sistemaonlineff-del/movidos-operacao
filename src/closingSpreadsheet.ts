@@ -48,9 +48,9 @@ export function readClosingSummary(workbook: XLSX.WorkBook, partners: Array<stri
   const groups = partners.map(group => typeof group === 'string' ? { partner: group, referenceCnpj: 'MOVIDOS', identity: group } : { ...group, identity: closingIdentity(group.partner, group.referenceCnpj) })
   const sheet = workbook.Sheets['Pagamento Total']
   if (!sheet) throw new Error('Baixe o modelo atualizado e preencha a aba Pagamento Total.')
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '', blankrows: true })
   const result = new Map<string, { net_amount: number; payment_date: string }>()
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     if (!Object.values(row).some(value => text(value))) continue
     const period = text(row.Periodo)
     if (expectedPeriod && period && period !== expectedPeriod.trim()) {
@@ -71,8 +71,12 @@ export function readClosingSummary(workbook: XLSX.WorkBook, partners: Array<stri
       const decoded = XLSX.SSF.parse_date_code(input, { date1904: workbook.Workbook?.WBProps?.date1904 })
       if (decoded) paymentDate = parsePaymentDate(`${decoded.y}-${decoded.m}-${decoded.d}`)
     } else paymentDate = parsePaymentDate(input)
-    if (!group || !amount || !Number.isFinite(Number(numeric)) || !paymentDate) {
+    if (!group || !amount || !Number.isFinite(Number(numeric))) {
       throw new Error(`Pagamento Total: confira parceiro, total líquido e data de pagamento (${partner || 'sem parceiro'}).`)
+    }
+    if (!paymentDate) {
+      const line = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1').s.r + index + 2
+      throw new Error(`Pagamento Total: DataPagamento inválida na linha ${line} (${partner} / ${reference}). Informe uma data válida no formato DD/MM/AAAA; não use "-" nem deixe em branco.`)
     }
     if (result.has(group.identity)) throw new Error(`Pagamento Total: informe apenas uma linha para ${partner} / ${reference}.`)
     result.set(group.identity, { net_amount: number(row.TotalLiquidoAReceber), payment_date: paymentDate })
