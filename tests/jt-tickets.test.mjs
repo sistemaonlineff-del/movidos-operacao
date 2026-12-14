@@ -71,7 +71,7 @@ test('prepares distinct driver details and customer response templates using the
   assert.match(messages.driver, /Cliente: Cliente Sintético/)
   assert.match(messages.driver, /Endereço: Rua Sintética, 1/)
   assert.match(messages.driver, /Reclamação: Avaria/)
-  assert.match(messages.customer, /Meu nome é Talita/)
+  assert.match(messages.customer, /Aqui é a equipe de atendimento/)
   assert.match(messages.customer, /pedido 123456789012345, realizado no TikTok Shop/)
   assert.equal(messages.customer.split('\n').filter(line => /^[1-7]- /.test(line)).length, 7)
   assert.match(ticketMessages(values, 'address').customer, /Caro Cliente Cliente Sintético/)

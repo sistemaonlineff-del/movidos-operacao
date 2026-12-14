@@ -8,7 +8,7 @@ export function renderSlaImage({ day, weekStart, rates, summary }: Report): HTML
   const problems = visibleSlaProblems(summary)
   const canvas = document.createElement('canvas')
   canvas.width = 1100
-  canvas.height = 655 + problems.length * 38
+  canvas.height = 685 + problems.length * 38
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Não foi possível gerar a imagem neste navegador.')
   const red = '#ff0000'
@@ -36,17 +36,18 @@ export function renderSlaImage({ day, weekStart, rates, summary }: Report): HTML
   rect(red, 34, 395, 1032, 47)
   text('TIPOS DE PROBLEMA', 54, 427, 'bold 25px Arial', '#fff')
   text(`Total geral · Quantidade total de pacotes (qtd a entregar): ${summary.total.toLocaleString('pt-BR')}`, 45, 482, 'bold 24px Arial')
-  text(`Pacotes entregues (com horário no JMS): ${summary.delivered.toLocaleString('pt-BR')}`, 45, 519)
-  text(`Sem horário de entrega: ${summary.withoutDeliveryTime.toLocaleString('pt-BR')}`, 45, 551)
-  rect(red, 34, 569, 1032, 37)
-  text('Tipo problemático', 52, 595, 'bold 20px Arial', '#fff')
-  text('Quantidade', 922, 595, 'bold 20px Arial', '#fff')
+  text(`Qtd. de entregas no prazo*: ${summary.delivered.toLocaleString('pt-BR')}`, 45, 519)
+  text(`Fora do prazo*: ${summary.withoutDeliveryTime.toLocaleString('pt-BR')}`, 45, 551)
+  text('* Critério deste relatório: ter ou não horário no JMS. Não compara com o prazo prometido.', 45, 581, '18px Arial')
+  rect(red, 34, 599, 1032, 37)
+  text('Tipo problemático', 52, 625, 'bold 20px Arial', '#fff')
+  text('Quantidade', 922, 625, 'bold 20px Arial', '#fff')
   problems.forEach(({ name, count }, index) => {
-    const y = 633 + index * 38
+    const y = 663 + index * 38
     if (index % 2 === 0) rect('#f6f0f0', 34, y - 24, 1032, 36)
     text(name, 52, y, '20px Arial', '#222', 850)
     text(count.toLocaleString('pt-BR'), 954, y, 'bold 20px Arial', red)
   })
-  if (!problems.length) text('Nenhum tipo de problema informado.', 52, 633, '20px Arial', '#555')
+  if (!problems.length) text('Nenhum tipo de problema informado.', 52, 663, '20px Arial', '#555')
   return canvas
 }

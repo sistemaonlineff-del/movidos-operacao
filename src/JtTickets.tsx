@@ -29,6 +29,7 @@ export default function JtTickets() {
   const [checkInput, setCheckInput] = useState('')
   const [history, setHistory] = useState<TicketHistory[] | null>(null)
   const [option, setOption] = useState<TicketMessageOption>('initial')
+  const [attendant, setAttendant] = useState('')
   const analysis = useRef<HTMLHeadingElement>(null)
   const isDirty = (draft: TicketDraft) => {
     const original = saved.find(item => item.id === draft.id)
@@ -69,9 +70,9 @@ export default function JtTickets() {
     : false
   const phone = channel === 'customer' ? active?.values.telCliente ?? '' : active?.driverPhone ?? ''
   const normalizedPhone = recipientPhone(phone)
-  const generated = active ? ticketMessages(active.values, option) : { customer: '', driver: '' }
+  const generated = active ? ticketMessages(active.values, option, {}, attendant) : { customer: '', driver: '' }
   const message = active ? (channel === 'customer' ? active.customerMessage || generated.customer : active.driverMessage || generated.driver) : ''
-  const canMessage = Boolean(active?.version && active.reviewed && !dirty && !busy && normalizedPhone && /^\d{15}$/.test(active.values.remessa) && !duplicate)
+  const canMessage = Boolean(active?.version && !dirty && !busy && normalizedPhone && message.trim() && /^\d{15}$/.test(active.values.remessa) && !duplicate)
   const statusOptions = [...new Set([...ticketStatuses, ...drafts.map(item => item.values.situacao.trim()).filter(Boolean)])]
   const visibleDrafts = filterTickets(drafts, statusFilter).filter(item =>
     !search.trim() || Object.values(item.values).some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
@@ -83,7 +84,7 @@ export default function JtTickets() {
   }
   const update = (key: TicketKey, value: string) => {
     if (!active) return
-    updateDraft({ values: withTicketDeadline({ ...active.values, [key]: value }), customerMessage: '', driverMessage: '', ...(key === 'motorista' ? { driverSent: false } : {}) })
+    updateDraft({ values: withTicketDeadline({ ...active.values, [key]: value }), customerMessage: '', driverMessage: '', ...(key === 'motorista' ? { driverPhone: '', driverSent: false } : {}) })
   }
   const chooseDriver = (id: string) => {
     const driver = drivers?.find(item => item.id === id)
@@ -239,14 +240,13 @@ export default function JtTickets() {
       </div>
       <p className="jt-ticket-help">Possíveis categorias: {classifyTicket(active.values).join(' · ') || 'nenhuma'}. Confira o número do motorista antes de salvar e enviar.</p>
       <h2>Mensagens para envio</h2>
-      <p>Os textos são editáveis e ficam salvos neste ticket. Alterar os campos do ticket regenera os textos para evitar remessa ou destinatário incorreto. Confira o modelo e o destinatário antes de salvar e enviar.</p>
-      <p>Modelos fornecidos pela operação, sem campo de data nas mensagens ao cliente. Ajuste o nome Talita se outra pessoa atender. O primeiro contato e a pesquisa citam o TikTok; use-os somente quando corresponder à compra.</p>
-      <JtTicketTemplates values={active.values} option={option} onOption={setOption} onApply={applyTemplate} disabled={busy} />
+      <label>Nome de quem atende (opcional)<input value={attendant} maxLength={100} disabled={busy} onChange={event => setAttendant(event.target.value)} /></label>
+      {active.customerMessage && attendant.trim() && <p className="jt-ticket-help">Aplique o modelo novamente para usar este nome no texto já preenchido.</p>}
+      <JtTicketTemplates values={active.values} option={option} attendant={attendant} onOption={setOption} onApply={applyTemplate} disabled={busy} />
       <div className="jt-ticket-previews">
         <label>Mensagem para motorista<textarea disabled={busy} value={active.driverMessage || generated.driver} onChange={event => updateDraft({ driverMessage: event.target.value, driverSent: false })} /></label>
         <label>Mensagem para cliente<textarea disabled={busy} value={active.customerMessage || generated.customer} onChange={event => updateDraft({ customerMessage: event.target.value, customerSent: false })} /></label>
       </div>
-      <label><input type="checkbox" disabled={busy || !/^\d{15}$/.test(active.values.remessa)} checked={active.reviewed ?? false} onChange={event => updateDraft({ reviewed: event.target.checked })} /> Conferi remessa, campos e textos com a fonte original.</label>
       <button type="button" disabled={busy || duplicate} onClick={() => void saveCurrent()}>Salvar ticket</button>
       <button type="button" disabled={busy || !dirty} onClick={discard}>{active.version ? 'Descartar edições e carregar versão salva' : 'Descartar rascunho não salvo'}</button>
       <button type="button" disabled={busy || !active.version} onClick={() => void showHistory()}>Ver histórico</button>
@@ -258,7 +258,7 @@ export default function JtTickets() {
       <button type="button" disabled={!canMessage} onClick={openWhatsApp}>Enviar pelo WhatsApp</button>
       <button type="button" disabled={!canMessage} onClick={() => void copy()}>Copiar mensagem selecionada</button>
       <button type="button" disabled={!canMessage || (channel === 'customer' ? active.customerSent : active.driverSent)} onClick={markSent}>Já enviei · registrar envio</button>
-      <p>Salve o ticket revisado antes de enviar. O botão abre o WhatsApp com o texto pronto; clique em enviar no WhatsApp. A confirmação de envio aqui é manual, não confirmação de entrega nem leitura. Não há automação de respostas.</p>
+      <p>Salve o ticket com remessa e telefone válidos. O envio é feito manualmente no WhatsApp.</p>
       {history && <div><h3>Histórico · últimas 50 versões</h3>{history.map(entry => <details key={entry.version}>
         <summary>Versão {entry.version} · {new Date(entry.changed_at).toLocaleString('pt-BR')} · {entry.content.values.situacao || 'Pendente'}</summary>
         <p>Responsável (ID): {entry.changed_by}</p>
