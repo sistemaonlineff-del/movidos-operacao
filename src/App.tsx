@@ -1221,7 +1221,7 @@ function SecureLayoutInner({
   const { can, isAdmin, loading, permissions, canReadLabels, canManageDeliveryRoutes, canAccessFinancas } = useAccess();
   const [open, setOpen] = useState(loc.pathname.startsWith("/cadastros"));
   const [newOpen, setNewOpen] = useState(loc.pathname.endsWith("/novo"));
-  const lastMileActive = loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
+  const lastMileActive = loc.pathname === "/cadastros/last-mile" || loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
   const [lastMileOpen, setLastMileOpen] = useState(true);
   useEffect(() => {
     if (lastMileActive) setLastMileOpen(true);
@@ -1240,7 +1240,7 @@ function SecureLayoutInner({
     "/cadastros": "Cadastros",
     "/cadastros/novo": "Novo cadastro",
     "/cadastros/pre-cadastros": "Pre-cadastros recebidos",
-    "/cadastros/last-mile": "Cadastros Last Mile",
+    "/cadastros/last-mile": "Last Mile Várzea - Motoristas",
     "/cadastros/last-mile/novo": "Novo cadastro Last Mile",
     "/cadastros/mais-envios": "Cadastros Mais Envios",
     "/cadastros/mais-envios/novo": "Cadastro Mais Envios",
@@ -1315,7 +1315,6 @@ function SecureLayoutInner({
                       Drop off
                     </button>
                   )}
-                  {can("cadastros_view") && <button className={loc.pathname === "/cadastros/last-mile" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Last Mile</button>}
                   {can("cadastros_view") && <button className={loc.pathname === "/cadastros/mais-envios" ? "sub-active" : ""} onClick={() => nav("/cadastros/mais-envios")}>Mais Envios</button>}
                   {can("cadastros_create") && can("cadastros_edit") && <button className={loc.pathname === "/cadastros/pre-cadastros" ? "sub-active" : ""} onClick={() => nav("/cadastros/pre-cadastros")}>Pre-cadastros</button>}
                 </div>
@@ -1332,12 +1331,13 @@ function SecureLayoutInner({
               </>}
             </>
           )}
-          {(can("last_mile_tickets_access") || can("financeiro_view")) && (
+          {(can("last_mile_tickets_access") || can("financeiro_view") || can("cadastros_view")) && (
             <>
               <button type="button" className={lastMileActive ? "active nav-parent" : "nav-parent"} aria-expanded={lastMileOpen} onClick={() => setLastMileOpen(value => !value)}>
                 Last Mile Várzea <ChevronRight size={17} aria-hidden="true" className={lastMileOpen ? "nav-chevron-open" : ""} />
               </button>
               {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
+                {can("cadastros_view") && <button type="button" className={loc.pathname === "/cadastros/last-mile" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Motoristas</button>}
                 {can("last_mile_tickets_access") && <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>}
                 {can("financeiro_view") && <>
                   <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>

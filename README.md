@@ -65,6 +65,8 @@ O acesso fica no modulo **Last Mile Varzea > Tickets**, separado do Fechamento, 
 
 No menu lateral, a seta de **Last Mile Varzea** abre ou fecha a lista sem trocar de pagina, assim como em **Cadastros**, **Novo cadastro** e **Fechamento**.
 
+A lista de cadastros Last Mile fica em **Last Mile Varzea > Motoristas**, com a mesma permissao `cadastros_view`. Na analise do ticket, quem possui essa permissao pode selecionar um motorista para preencher nome e telefone (principal ou alternativo valido); quem tem apenas Tickets continua com preenchimento manual. A lista de tickets vem antes da conferencia de remessas. Na analise, a data de registro vem antes do vencimento calculado; valor e campos de bipagem nao aparecem, mas seus dados antigos sao preservados.
+
 Antes de publicar esta separacao, aplique [20261209193000_last_mile_tickets_access.sql](supabase/migrations/20261209193000_last_mile_tickets_access.sql). Depois, em Configuracoes, um administrador deve habilitar **Last Mile Varzea - Tickets** para a funcionaria e pedir que ela recarregue a pagina. O perfil rapido **Somente tickets Last Mile Varzea** substitui as permissoes da conta: use a caixa individual se quiser preservar os outros acessos. Administradores ativos acessam automaticamente; nenhuma outra conta recebe acesso automatico. A permissao nao libera Fechamento ou Financeiro.
 
 ### Lista salva e atendimento

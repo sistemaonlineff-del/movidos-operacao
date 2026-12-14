@@ -15,7 +15,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
         : id === './access' ? '\0virtual:ticket-access' : null,
       load: id => id === '\0virtual:ticket-entry'
         ? `import React from 'react'; import {createRoot} from 'react-dom/client'; import JtTickets from '${root}/src/JtTickets.tsx'; import '${root}/src/jt-tickets.css'; createRoot(document.getElementById('ticket-root')).render(React.createElement(React.StrictMode, null, React.createElement(JtTickets)));`
-        : id === '\0virtual:ticket-access' ? 'export const useAccess = () => ({ isAdmin: !location.search.includes("operator") });' : null,
+        : id === '\0virtual:ticket-access' ? 'export const useAccess = () => ({ isAdmin: !location.search.includes("operator"), can: key => key === "cadastros_view" && !location.search.includes("operator") });' : null,
     }],
     build: { write: false, rollupOptions: { input: 'virtual:ticket-entry' } },
   })
@@ -53,13 +53,24 @@ test('manual tickets and shared templates work without OCR or live requests', as
       },
     }]
     const templates = new Map(), history = [], blocked = []
-    let failSave = false, missingTemplates = false
+    let failSave = false, missingTemplates = false, driverRequests = 0
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url())
       if (url.origin === new URL(origin).origin) return route.continue()
       if (url.hostname === 'wa.me') return route.fulfill({ status: 200, body: 'Synthetic WhatsApp destination' })
       const json = (data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
       if (url.hostname === 'hcpvmahmiqipghceylle.supabase.co') {
+        if (url.pathname === '/rest/v1/drops') {
+          driverRequests++
+          assert.equal(url.searchParams.get('registration_type'), 'eq.last_mile')
+          assert.equal(url.searchParams.get('is_active'), 'eq.true')
+          assert.equal(url.searchParams.get('select'), 'id,name,phone,alternate_phone')
+          return json([
+            { id: 'driver-a', name: 'Ana Teste', phone: '(11) 98888-4321' },
+            { id: 'driver-b', name: 'Ana Teste', phone: null, alternate_phone: '(11) 98888-5555' },
+            { id: 'driver-c', name: 'Sem telefone', phone: null },
+          ])
+        }
         if (url.pathname === '/rest/v1/last_mile_ticket_templates') {
           if (missingTemplates) return json({ code: 'PGRST205', message: 'Missing table' }, 404)
           if (request.method() === 'GET') return json(Array.from(templates, ([key, body]) => ({ key, body })))
@@ -105,6 +116,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
     const filter = field('Filtrar por situação')
     const y = async locator => (await locator.boundingBox()).y
     assert.equal(await y(search), await y(filter))
+    assert.ok(await y(page.getByRole('heading', { name: /Lista de tickets/ })) < await y(page.getByRole('heading', { name: 'Conferir lista de remessas' })))
     await filter.selectOption('Resolvido')
     await search.fill('Motorista teste')
     const old = page.getByRole('row').filter({ hasText: legacy })
@@ -121,8 +133,14 @@ test('manual tickets and shared templates work without OCR or live requests', as
     await field('Data de registro').fill('09/12/2026 15:24:28')
     assert.equal(await field('Data de vencimento').inputValue(), '10/12/2026 13:24:28')
     await field('Tel cliente').fill('(11) 99999-1234')
-    await field('Último tipo de bipagem').fill('O entregador é [123456-F ANA TESTE[11988884321]]')
-    assert.equal(await field('Número do motorista (DDD + número)').inputValue(), '5511988884321')
+    for (const hidden of ['Valor', 'Tipo de bipagem', 'Último tipo de bipagem']) assert.equal(await page.getByLabel(hidden, { exact: true }).count(), 0)
+    const formFields = await page.locator('.jt-ticket-fields > label').allTextContents()
+    assert.ok(formFields.indexOf('Data de registro') < formFields.indexOf('Data de vencimento'))
+    const driver = field('Motorista do cadastro')
+    await driver.selectOption('driver-b')
+    assert.equal(await driver.locator('option[value="driver-c"]:disabled').count(), 1)
+    assert.equal(await page.getByRole('textbox', { name: 'Motorista', exact: true }).inputValue(), 'Ana Teste')
+    await page.getByText(/Telefone do motorista: 5511988885555/).waitFor()
     await field('Reclamação do cliente').fill('Não recebi\nConferir a entrega')
     await field('Tratativa/observações').fill('Conferir com motorista')
     await field('Modelo de mensagem').selectOption('address')
@@ -150,6 +168,8 @@ test('manual tickets and shared templates work without OCR or live requests', as
     await reviewed.check()
     await button('Salvar ticket').click()
     await saved()
+    assert.equal(records[1].content.driverPhone, '5511988885555')
+    assert.equal(records[1].content.values.motorista, 'Ana Teste')
     assert.equal(await open.isEnabled(), true)
     const popupPromise = page.waitForEvent('popup')
     await open.click()
@@ -163,7 +183,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
     assert.equal(records[1].content.customerSent, true)
     await button('Ver histórico').click()
     await page.getByRole('heading', { name: 'Histórico · últimas 50 versões' }).waitFor()
-    assert.equal(await page.locator('details').count(), 2)
+    assert.equal(await page.locator('details > summary').filter({ hasText: /^Versão \d/ }).count(), 2)
     await field('Tratativa/observações').fill('Preservar esta edição')
     failSave = true
     await button('Salvar ticket').click()
@@ -173,8 +193,12 @@ test('manual tickets and shared templates work without OCR or live requests', as
     await field('Remessa').fill(remessa)
     assert.equal(await button('Salvar ticket').isDisabled(), true, 'Duplicate waybills cannot overwrite saved tickets')
     page.on('dialog', dialog => dialog.accept())
+    const permittedDriverRequests = driverRequests
     await page.goto(`${origin}?operator`)
     await button(`Analisar ${remessa}`).click()
+    assert.equal(await field('Motorista do cadastro').count(), 0)
+    await page.getByText(/Telefone do motorista: 5511988885555/).click()
+    assert.equal(await field('Número do motorista (DDD + número)').inputValue(), '5511988885555')
     assert.equal(await field('Tratativa/observações').inputValue(), 'Conferir com motorista')
     assert.equal(await button('Editar modelo do cliente').count(), 0)
     await field('Modelo de mensagem').selectOption('address')
@@ -188,6 +212,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
     await button(`Analisar ${remessa}`).click()
     await page.getByText(/Os modelos padrão continuam disponíveis/).waitFor()
     assert.equal(await button('Aplicar modelo neste ticket').isEnabled(), true)
+    assert.equal(driverRequests, permittedDriverRequests, 'Users without Cadastros do not query the directory')
     assert.deepEqual(blocked, [])
     assert.deepEqual(errors, [])
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)) }

@@ -1,5 +1,22 @@
 import { supabase } from './lib/supabase'
-import { ticketFields, ticketMessageOptions, withTicketDeadline, withTicketDriverPhone, withoutTicketDatePlaceholder, type TicketDraft, type TicketTemplateKey, type TicketTemplates, type TicketValues } from './jtTicketData'
+import { recipientPhone, ticketFields, ticketMessageOptions, withTicketDeadline, withTicketDriverPhone, withoutTicketDatePlaceholder, type TicketDraft, type TicketTemplateKey, type TicketTemplates, type TicketValues } from './jtTicketData'
+
+export type TicketDriver = { id: string; name: string; phone: string | null }
+
+export async function loadTicketDrivers(): Promise<TicketDriver[]> {
+  if (!supabase) throw new Error('Supabase indisponível.')
+  const drivers: TicketDriver[] = []
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await supabase.from('drops').select('id,name,phone,alternate_phone')
+      .eq('registration_type', 'last_mile').eq('is_active', true)
+      .order('name').order('id').range(offset, offset + 499)
+    if (error || !data) throw new Error('Não foi possível carregar os motoristas. Confira o acesso em Cadastros ou informe o telefone manualmente.')
+    for (const { id, name, phone, alternate_phone } of data) {
+      if (name?.trim()) drivers.push({ id, name: name.trim(), phone: recipientPhone(phone ?? '') || recipientPhone(alternate_phone ?? '') || null })
+    }
+    if (data.length < 500) return drivers
+  }
+}
 
 export async function loadTicketTemplates(): Promise<TicketTemplates> {
   if (!supabase) throw new Error('Supabase indisponível.')

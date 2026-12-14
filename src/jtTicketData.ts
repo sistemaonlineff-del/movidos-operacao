@@ -1,6 +1,6 @@
 export const ticketFields = [
-  ['remessa', 'Remessa'], ['situacao', 'Situação'], ['vencimento', 'Data de vencimento'],
-  ['registro', 'Data de registro'],
+  ['remessa', 'Remessa'], ['situacao', 'Situação'], ['registro', 'Data de registro'],
+  ['vencimento', 'Data de vencimento'],
   ['tipo', 'Tipo de ticket'], ['motorista', 'Motorista'], ['cliente', 'Nome do cliente (opcional)'],
   ['telCliente', 'Tel cliente'], ['endereco', 'Endereço'], ['valor', 'Valor'],
   ['reclamacao', 'Reclamação do cliente'], ['bipagem', 'Tipo de bipagem'],

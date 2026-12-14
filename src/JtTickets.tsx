@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, recipientPhone, ticketFields, ticketMessages, ticketStatuses, withTicketDeadline, withTicketDriverPhone, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, recipientPhone, ticketFields, ticketMessages, ticketStatuses, withTicketDeadline, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import { useAccess } from './access'
 import JtTicketTemplates from './JtTicketTemplates'
-import { loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketHistory } from './jtTicketStore'
+import { loadTicketDrivers, loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketDriver, type TicketHistory } from './jtTicketStore'
 import './jt-tickets.css'
 
 const sameContent = (a: TicketDraft, b: TicketDraft) => a.customerMessage === b.customerMessage && JSON.stringify(ticketContent(a)) === JSON.stringify(ticketContent(b))
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir. Tente novamente e confira a lista salva.'
 const sourceLabel = (source: string) => source.replace(/ · SHA256:[a-f0-9]{64}$/, '')
+const analysisFields = ticketFields
+  .filter(([key]) => !['reclamacao', 'ultimaBipagem', 'bipagem', 'valor'].includes(key))
 
 export default function JtTickets() {
+  const { can } = useAccess()
+  const canReadDrivers = can('cadastros_view')
+  const [drivers, setDrivers] = useState<TicketDriver[] | null>(null)
+  const [driverError, setDriverError] = useState('')
   const [drafts, setDrafts] = useState<TicketDraft[]>([])
   const [saved, setSaved] = useState<TicketDraft[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -46,6 +53,16 @@ export default function JtTickets() {
   }, [unsaved, busy])
 
   const active = drafts.find(item => item.id === selected)
+  const analysisOpen = Boolean(active)
+  useEffect(() => {
+    if (!canReadDrivers || !analysisOpen) return
+    let alive = true
+    setDrivers(null)
+    setDriverError('')
+    void loadTicketDrivers().then(rows => { if (alive) setDrivers(rows) })
+      .catch(caught => { if (alive) setDriverError(errorText(caught)) })
+    return () => { alive = false }
+  }, [canReadDrivers, analysisOpen])
   const dirty = active ? isDirty(active) : false
   const duplicate = active?.values.remessa
     ? drafts.some(item => item.id !== active.id && item.values.remessa === active.values.remessa)
@@ -66,8 +83,15 @@ export default function JtTickets() {
   }
   const update = (key: TicketKey, value: string) => {
     if (!active) return
-    const updated = withTicketDriverPhone({ ...active, values: withTicketDeadline({ ...active.values, [key]: value }) })
-    updateDraft({ values: updated.values, driverPhone: updated.driverPhone, driverSent: updated.driverSent, warnings: updated.warnings, customerMessage: '', driverMessage: '' })
+    updateDraft({ values: withTicketDeadline({ ...active.values, [key]: value }), customerMessage: '', driverMessage: '', ...(key === 'motorista' ? { driverSent: false } : {}) })
+  }
+  const chooseDriver = (id: string) => {
+    const driver = drivers?.find(item => item.id === id)
+    if (!active || !driver?.phone) return
+    updateDraft({
+      values: { ...active.values, motorista: driver.name }, driverPhone: driver.phone,
+      driverSent: false, driverMessage: '',
+    })
   }
   const acceptSaved = (row: TicketDraft) => {
     setDrafts(previous => previous.map(item => item.id === row.id ? row : item))
@@ -163,12 +187,6 @@ export default function JtTickets() {
     {!loaded && <p>Lista ainda não carregada. Aguarde ou tente atualizar.</p>}
     {unsaved && <p className="jt-ticket-warning">Há alterações não salvas. Use Salvar ticket antes de sair desta página.</p>}
     <div className="jt-ticket-panel">
-      <h2>Conferir lista de remessas</h2>
-      <p>Cole os números do JMS separados por espaço, vírgula ou linha. A comparação inclui a lista salva carregada e as edições desta tela.</p>
-      <label>Remessas para conferir<textarea value={checkInput} onChange={event => setCheckInput(event.target.value)} /></label>
-      {checkInput.trim() && loaded && <p role="status">Já cadastradas: {checkedRemessas.registered.join(', ') || 'nenhuma'} · Novas: {checkedRemessas.newRemessas.join(', ') || 'nenhuma'} · Inválidas: {checkedRemessas.invalid.join(', ') || 'nenhuma'}</p>}
-    </div>
-    <div className="jt-ticket-panel">
       <h2>Lista de tickets ({drafts.length})</h2>
       <div className="jt-ticket-filters">
         <label>Pesquisar remessa, motorista ou cliente<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
@@ -188,6 +206,12 @@ export default function JtTickets() {
       </tr>)}</tbody></table></div>
       {loaded && !visibleDrafts.length && <p>Nenhum ticket para este filtro.</p>}
     </div>
+    <div className="jt-ticket-panel">
+      <h2>Conferir lista de remessas</h2>
+      <p>Cole os números do JMS separados por espaço, vírgula ou linha. A comparação inclui a lista salva carregada e as edições desta tela.</p>
+      <label>Remessas para conferir<textarea value={checkInput} onChange={event => setCheckInput(event.target.value)} /></label>
+      {checkInput.trim() && loaded && <p role="status">Já cadastradas: {checkedRemessas.registered.join(', ') || 'nenhuma'} · Novas: {checkedRemessas.newRemessas.join(', ') || 'nenhuma'} · Inválidas: {checkedRemessas.invalid.join(', ') || 'nenhuma'}</p>}
+    </div>
     {active && <div className="jt-ticket-panel">
       <h2 tabIndex={-1} ref={analysis}>Análise do ticket {active.values.remessa || 'sem remessa'}</h2>
       <p>{active.version ? `Salvo · versão ${active.version} · ${active.updatedAt ? new Date(active.updatedAt).toLocaleString('pt-BR') : ''}` : 'Ainda não salvo'}{dirty && ' · existem alterações não salvas'}</p>
@@ -196,17 +220,24 @@ export default function JtTickets() {
       {duplicate && <p role="alert">Já existe outro ticket com esta remessa. Abra o registro existente para conferir; não é permitido sobrescrevê-lo por duplicação.</p>}
       {duplicate && !active.version && <button type="button" disabled={busy} onClick={mergeDuplicate}>Unificar com o outro ticket</button>}
       <div className="jt-ticket-fields">
-        {ticketFields.filter(([key]) => key !== 'reclamacao' && key !== 'ultimaBipagem').map(([key, label]) => <label key={key}>{label}<input disabled={busy} readOnly={key === 'vencimento'} placeholder={key === 'valor' ? 'Não informado' : key === 'registro' ? 'DD/MM/AAAA HH:mm:ss' : undefined} aria-describedby={key === 'registro' || key === 'vencimento' ? 'jt-ticket-deadline-help' : undefined} value={active.values[key]} onChange={event => update(key, event.target.value)} list={key === 'situacao' ? 'ticket-statuses' : undefined} /></label>)}
-        <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
+        {analysisFields.map(([key, label]) => <label key={key}>{label}<input disabled={busy} readOnly={key === 'vencimento'} placeholder={key === 'registro' ? 'DD/MM/AAAA HH:mm:ss' : undefined} aria-describedby={key === 'registro' || key === 'vencimento' ? 'jt-ticket-deadline-help' : undefined} value={active.values[key]} onChange={event => update(key, event.target.value)} list={key === 'situacao' ? 'ticket-statuses' : undefined} /></label>)}
+        {canReadDrivers && <label>Motorista do cadastro<select disabled={busy || !drivers?.length} value="" onChange={event => chooseDriver(event.target.value)}>
+          <option value="" disabled>{driverError ? 'Lista indisponível' : !drivers ? 'Carregando…' : !drivers.length ? 'Nenhum motorista encontrado' : 'Selecionar motorista'}</option>
+          {drivers?.map(driver => <option key={driver.id} value={driver.id} disabled={!driver.phone}>{driver.name} · {driver.phone ? `final ${driver.phone.slice(-4)}` : 'sem telefone válido'}</option>)}
+        </select></label>}
       </div>
+      {canReadDrivers && driverError && <p role="alert">{driverError}</p>}
+      <details>
+        <summary>Telefone do motorista: {active.driverPhone || 'não informado'} · editar manualmente</summary>
+        <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
+      </details>
       <p className="jt-ticket-help" id="jt-ticket-deadline-help">Vencimento = registro + 22 horas. Sem data e horário válidos, não há prazo calculado.</p>
       <datalist id="ticket-statuses">{ticketStatuses.map(value => <option key={value} value={value} />)}</datalist>
       <div className="jt-ticket-narrative">
         <label>Reclamação do cliente<textarea rows={3} disabled={busy} value={active.values.reclamacao} onChange={event => update('reclamacao', event.target.value)} /></label>
-        <label>Último tipo de bipagem<textarea rows={3} disabled={busy} value={active.values.ultimaBipagem} onChange={event => update('ultimaBipagem', event.target.value)} /></label>
         <label>Tratativa/observações<textarea rows={3} disabled={busy} value={active.notes ?? ''} onChange={event => updateDraft({ notes: event.target.value })} /></label>
       </div>
-      <p className="jt-ticket-help">Possíveis categorias: {classifyTicket(active.values).join(' · ') || 'nenhuma'}. Confira o telefone sugerido pela última bipagem ou informe-o manualmente.</p>
+      <p className="jt-ticket-help">Possíveis categorias: {classifyTicket(active.values).join(' · ') || 'nenhuma'}. Confira o número do motorista antes de salvar e enviar.</p>
       <h2>Mensagens para envio</h2>
       <p>Os textos são editáveis e ficam salvos neste ticket. Alterar os campos do ticket regenera os textos para evitar remessa ou destinatário incorreto. Confira o modelo e o destinatário antes de salvar e enviar.</p>
       <p>Modelos fornecidos pela operação, sem campo de data nas mensagens ao cliente. Ajuste o nome Talita se outra pessoa atender. O primeiro contato e a pesquisa citam o TikTok; use-os somente quando corresponder à compra.</p>
