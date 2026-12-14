@@ -6,6 +6,9 @@
 .sla-input-row, .sla-week { display: flex; flex-wrap: wrap; gap: 18px; margin: 18px 0 }
 .sla-input-row label { flex: 1 1 180px }
 .sla-week label { flex: 1 1 105px }
+.sla-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; text-align: center }
+.sla-calendar > div { background: #f7f3f3; border-radius: 4px; padding: 5px 0; font-size: clamp(.62rem, 2vw, .9rem) }
+.sla-calendar > div strong { display: block }
 .sla-inputs fieldset { border: 1px solid #ddd; border-radius: 8px }
 .sla-page button { padding: 10px 16px; border: 0; border-radius: 6px; background: #ae1724; color: white; cursor: pointer; margin-right: 10px }
 .sla-page button:disabled { opacity: .5; cursor: default }

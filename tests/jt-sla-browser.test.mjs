@@ -6,7 +6,7 @@ import { chromium } from 'playwright'
 import XLSX from 'xlsx'
 import { readFile } from 'node:fs/promises'
 
-test('J&T indicators import an Excel export and download two complete PNG reports', async () => {
+test('J&T indicators store the calculated daily SLA and download one combined PNG', async () => {
   const bundle = await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import SlaIndicators from './src/SlaIndicators';createRoot(document.getElementById('root')).render(<SlaIndicators/>);`,
     resolveDir: process.cwd(), loader: 'tsx' }, outdir: 'tmp/jt-sla-tests', bundle: true, write: false, platform: 'browser', format: 'esm', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).contents
@@ -22,30 +22,41 @@ test('J&T indicators import an Excel export and download two complete PNG report
     browser = await chromium.launch({ headless: true, channel: 'chrome' })
     const context = await browser.newContext({ acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] })
     const page = await context.newPage()
+    await page.addInitScript(() => {
+      window.reportTexts = []
+      const original = CanvasRenderingContext2D.prototype.fillText
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+        window.reportTexts.push([text, this.fillStyle])
+        return original.call(this, text, ...args)
+      }
+    })
     await page.goto(`http://127.0.0.1:${server.address().port}`)
     const excel = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(excel, XLSX.utils.aoa_to_sheet([
       ['Número da Remessa', 'Tipo Problemático', 'Horário da entrega'],
       ['TEST-1', 'Atraso', ''], ['TEST-2', 'Outro', '12:00'], ['TEST-3', '', ''],
     ]), 'sheet0')
-    await page.getByLabel(/Relatório exportado do JMS/).setInputFiles({ name: 'relatorio.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(excel, { type: 'buffer', bookType: 'xlsx' }) })
-    await page.getByText('Importado: relatorio.xlsx').waitFor()
     await page.getByLabel('Data do relatório').fill('2026-12-09')
-    await page.getByLabel('Primeiro dia da semana').fill('2026-12-07')
-    await page.getByLabel('SLA geral informado (%)').fill('91,71')
-    await page.locator('.sla-week input').nth(2).fill('90')
-    await page.getByRole('button', { name: 'Gerar imagens' }).click()
+    await page.getByLabel(/Relatório exportado do JMS/).setInputFiles({ name: 'relatorio.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(excel, { type: 'buffer', bookType: 'xlsx' }) })
+    await page.getByLabel('2026-12-09', { exact: true }).getByText('33,33%').waitFor()
+    await page.getByRole('button', { name: 'Gerar imagem' }).click()
     await page.getByAltText('Imagem do relatório SLA diário').waitFor()
     const sizes = await page.locator('.sla-previews img').evaluateAll(images => images.map(image => [image.naturalWidth, image.naturalHeight]))
-    assert.deepEqual(sizes, [[1100, 680], [1100, 580]])
+    assert.deepEqual(sizes, [[1100, 731]])
+    const drawn = await page.evaluate(() => window.reportTexts)
+    assert.ok(drawn.some(([text, color]) => text === '33,33%' && color === '#ff0000'))
+    assert.deepEqual(drawn.map(([text]) => text).filter(text => ['Atraso', 'Outro', 'Sem tipo informado'].includes(text)), ['Atraso', 'Outro'])
     await page.getByRole('article').filter({ hasText: 'SLA diário' }).getByRole('button', { name: 'Copiar imagem' }).click()
     await page.getByText('Imagem copiada. Cole no WhatsApp e confira antes de enviar.').waitFor()
     assert.ok(await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType('image/png')).size > 1000))
     const downloadPromise = page.waitForEvent('download')
-    await page.getByRole('article').filter({ hasText: 'Tipos de problema' }).getByRole('button', { name: 'Baixar PNG' }).click()
+    await page.getByRole('button', { name: 'Baixar PNG' }).click()
     const download = await downloadPromise
-    assert.equal(download.suggestedFilename(), 'jt-problems-2026-12-09.png')
+    assert.equal(download.suggestedFilename(), 'jt-sla-2026-12-09.png')
     assert.deepEqual((await readFile(await download.path())).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     assert.equal(await page.getByRole('alert').count(), 0)
+    await page.reload()
+    await page.getByLabel('Mês do calendário').fill('2026-12')
+    await page.getByLabel('2026-12-09', { exact: true }).getByText('33,33%').waitFor()
   } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)) }
 })

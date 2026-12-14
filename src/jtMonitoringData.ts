@@ -1,6 +1,6 @@
 export type MonitoringCounts = { pending: number; delivered: number; unsuccessful: number; total: number }
 export type MonitoringDriver = MonitoringCounts & { name: string; rate: number }
-export type MonitoringSummary = MonitoringCounts & { rate: number; drivers: MonitoringDriver[]; duplicateRows: number }
+export type MonitoringSummary = MonitoringCounts & { rate: number; drivers: MonitoringDriver[]; duplicateRows: number; usedDeliveryTime: boolean }
 
 const headerKey = (value: unknown) => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 const columns = [
@@ -18,26 +18,32 @@ export function summarizeMonitoringSheet(rows: unknown[][]): MonitoringSummary {
   const indexes = columns.map(([, names]) => keys.flatMap((key, index) => names.some(name => key === name) ? [index] : []))
   if (indexes.some(matches => matches.length !== 1)) throw new Error('Há colunas repetidas no monitoramento. Confira os cabeçalhos exportados do JMS.')
   if (rows.length - header - 1 > 20000) throw new Error('Monitoramento acima de 20.000 linhas. Divida a exportação.')
-  const [shipmentColumn, driverColumn, deliveredColumn, unsuccessfulColumn] = indexes.map(matches => matches[0])
+  const [shipmentColumn, driverColumn, scanColumn, unsuccessfulColumn] = indexes.map(matches => matches[0])
+  const dataRows = rows.slice(header + 1)
+  const filled = (value: unknown) => Boolean(String(value ?? '').trim())
+  const deliveryColumns = keys.flatMap((key, index) => ['HORARIODAENTREGA', 'HORARIODEENTREGA'].includes(key) ? [index] : [])
+  const scanMissing = !dataRows.some(row => filled(row[shipmentColumn]) && filled(row[scanColumn]))
+  if (scanMissing && deliveryColumns.length > 1) throw new Error('Há mais de uma coluna de horário da entrega. Confira a exportação do JMS.')
+  const usedDeliveryTime = scanMissing && deliveryColumns.length === 1
+  const deliveredColumn = usedDeliveryTime ? deliveryColumns[0] : scanColumn
   const totals = emptyCounts(), drivers = new Map<string, MonitoringCounts>(), shipments = new Set<string>()
   let duplicateRows = 0
-  for (const row of rows.slice(header + 1)) {
+  for (const row of dataRows) {
     const shipment = String(row[shipmentColumn] ?? '').trim()
     if (!shipment) continue
     if (shipments.has(shipment)) duplicateRows++
     shipments.add(shipment)
     const name = String(row[driverColumn] ?? '').trim() || 'Sem motorista informado'
     if (name.length > 200 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Nome do entregador inválido ou acima de 200 caracteres. Confira a exportação.')
-    // Same precedence as the workbook: scan/digitization time, then problematic-package time.
-    const status = String(row[deliveredColumn] ?? '').trim() ? 'delivered'
-      : String(row[unsuccessfulColumn] ?? '').trim() ? 'unsuccessful' : 'pending'
+    const status = filled(row[deliveredColumn]) ? 'delivered'
+      : filled(row[unsuccessfulColumn]) ? 'unsuccessful' : 'pending'
     const driver = drivers.get(name) ?? emptyCounts()
     driver[status]++; driver.total++; totals[status]++; totals.total++
     drivers.set(name, driver)
     if (drivers.size > 200) throw new Error('Monitoramento acima de 200 motoristas. Divida a exportação antes de gerar as imagens.')
   }
   if (!totals.total) throw new Error('Nenhuma remessa encontrada no monitoramento.')
-  return { ...totals, rate: totals.delivered / totals.total * 100, duplicateRows,
+  return { ...totals, rate: totals.delivered / totals.total * 100, duplicateRows, usedDeliveryTime,
     drivers: [...drivers].map(([name, counts]) => ({ name, ...counts, rate: counts.delivered / counts.total * 100 }))
       .sort((a, b) => b.rate - a.rate || a.name.localeCompare(b.name, 'pt-BR')) }
 }

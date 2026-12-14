@@ -36,6 +36,17 @@ test('monitoring rejects ambiguous, empty or oversized exports and invalid repor
   for (const args of [['', '2026-12-09', '15:24'], ['BASE', '2026-02-31', '15:24'], ['BASE', '2026-12-09', '25:00']]) assert.throws(() => validateMonitoringHeader(...args))
 })
 
+test('monitoring uses actual delivery time when the export has no digitization events', () => {
+  const summary = summarizeMonitoringSheet([headers,
+    ['1', 'Ana', '', 46001, 46002],
+    ['2', 'Ana', '', 46001, ''],
+    ['3', 'Ana', '', '', ''],
+  ])
+  assert.equal(summary.usedDeliveryTime, true)
+  assert.deepEqual([summary.delivered, summary.unsuccessful, summary.pending], [1, 1, 1])
+  assert.throws(() => summarizeMonitoringSheet([[...headers, 'Horário de entrega'], ['1', 'Ana']]), /mais de uma coluna/)
+})
+
 test('private workbook monitoring formulas agree with the port without importing its records', { skip: !process.env.JT_MONITORING_WORKBOOK }, () => {
   const workbook = XLSX.read(readFileSync(process.env.JT_MONITORING_WORKBOOK), { type: 'buffer', sheets: ['Monitoramento'], cellFormula: true, sheetRows: 20031 })
   const sheet = workbook.Sheets.Monitoramento

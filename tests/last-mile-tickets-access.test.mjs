@@ -47,6 +47,8 @@ test('Last Mile tickets have independent navigation and permissions in the real 
         await page.goto(`${origin}/financeiro/jt/tickets`)
         if (scenario.allowed) {
           await page.getByRole('heading', { name: /Tickets Last Mile Várzea/ }).waitFor()
+          await page.getByRole('button', { name: '+ Novo ticket', exact: true }).waitFor()
+          assert.equal(await page.getByRole('button', { name: 'Importar prints e salvar tickets' }).count(), 0)
           assert.equal(new URL(page.url()).pathname, '/last-mile-varzea/tickets')
           const nav = page.locator('aside nav')
           await nav.getByRole('group', { name: 'Last Mile Várzea' }).getByRole('button', { name: 'Tickets', exact: true }).click()
@@ -64,17 +66,21 @@ test('Last Mile tickets have independent navigation and permissions in the real 
           }
         } else if (scenario.active) {
           await page.getByRole('heading', { name: 'Sem permissão', exact: true }).waitFor()
-          assert.equal(await page.locator('aside nav').getByRole('group', { name: 'Last Mile Várzea' }).count(), 0)
+          const operations = page.locator('aside nav').getByRole('group', { name: 'Last Mile Várzea' })
+          assert.equal(await operations.count(), scenario.finance ? 1 : 0)
+          assert.equal(await operations.getByRole('button', { name: 'Tickets', exact: true }).count(), 0)
         } else {
           await page.waitForURL('**/bipar')
         }
-        assert.equal(await page.getByRole('button', { name: 'Importar prints e salvar tickets' }).count(), scenario.allowed && scenario.role === 'admin' ? 1 : 0)
+        if (!scenario.allowed) assert.equal(await page.getByRole('button', { name: '+ Novo ticket', exact: true }).count(), 0)
         assert.deepEqual(errors, [])
         if (scenario.active) {
           await page.goto(`${origin}/financeiro/jt/monitoramento`)
           await page.getByRole('heading', { name: scenario.finance || scenario.role === 'admin' ? 'J&T · Monitoramento de entregas' : 'Sem permissão', exact: true }).waitFor()
           if (scenario.finance || scenario.role === 'admin') {
-            await page.locator('aside nav').getByRole('group', { name: 'Fechamento J&T Express' }).getByRole('button', { name: 'Monitoramento de entregas', exact: true }).waitFor()
+            const operations = page.locator('aside nav').getByRole('group', { name: 'Last Mile Várzea' })
+            assert.deepEqual(await operations.getByRole('button').allTextContents(),
+              [...(scenario.allowed ? ['Tickets'] : []), 'Indicadores SLA', 'Fim de expedição', 'Monitoramento de entregas'])
           }
           assert.deepEqual(errors, [])
         }

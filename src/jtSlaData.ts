@@ -5,6 +5,10 @@ export type SlaSummary = {
   problems: { name: string; count: number }[]
 }
 
+export const slaRate = (summary: Pick<SlaSummary, 'delivered' | 'total'>) => summary.delivered / summary.total * 100
+export const visibleSlaProblems = (summary: SlaSummary) => summary.problems.filter(row => row.name !== 'Sem tipo informado')
+  .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+
 const headerKey = (value: unknown) => String(value ?? '').trim().toUpperCase().normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '').replace(/[\s_.-]/g, '')
 

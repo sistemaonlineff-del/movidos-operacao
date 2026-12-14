@@ -269,7 +269,7 @@ function Select({
   );
 }
 
-function Login({ onSuccess }: { onSuccess: () => void }) {
+function Login({ onSuccess }: { onSuccess: (userId: string) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [register, setRegister] = useState(false);
@@ -292,7 +292,7 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
       setMessage("Conta criada. Confirme seu e-mail e entre.");
       return;
     }
-    onSuccess();
+    if (result.data.session) onSuccess(result.data.session.user.id);
   };
   return (
     <main className="auth-page">
@@ -1058,7 +1058,8 @@ function Empty({ title }: { title: string }) {
 }
 function App() {
   const location = useLocation();
-  const [logged, setLogged] = useState(false);
+  const [userId, setUserId] = useState("");
+  const logged = Boolean(userId);
   const [checking, setChecking] = useState(true);
   useReaderViewport(location.pathname.replace(/\/+$/, '') === '/bipar' && !logged);
   useEffect(() => {
@@ -1067,11 +1068,11 @@ function App() {
       return;
     }
     supabase.auth.getSession().then(({ data }) => {
-      setLogged(Boolean(data.session));
+      setUserId(data.session?.user.id ?? "");
       setChecking(false);
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, s) =>
-      setLogged(Boolean(s)),
+      setUserId(s?.user.id ?? ""),
     );
     return () => listener.subscription.unsubscribe();
   }, []);
@@ -1081,10 +1082,10 @@ function App() {
   if (location.pathname.replace(/\/+$/, '') === '/mapa-drops') return <Suspense fallback={<main>Carregando mapa...</main>}><PublicDropMap /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/roteiro') return <Suspense fallback={<main>Carregando roteiro...</main>}><SharedRouteDriver /></Suspense>;
   if (checking) return <main className="auth-page" />;
-  if (!logged) return <Login onSuccess={() => setLogged(true)} />;
+  if (!logged) return <Login onSuccess={setUserId} />;
   const exit = async () => {
     await supabase?.auth.signOut();
-    setLogged(false);
+    setUserId("");
   };
   if (location.pathname.replace(/\/+$/, '') === '/bipar') return <AccessProvider revalidateMs={15000}><Suspense fallback={<main>Carregando leitor...</main>}><LabelReaderPortal onExit={() => void exit()} /></Suspense></AccessProvider>;
   return (
@@ -1116,8 +1117,8 @@ function App() {
         <Route path="/financeiro/mais-envios/*" element={<Guard permission="financeiro_view"><MaisEnviosFinanceiro /></Guard>} />
         <Route path="/financeiro/notas-fiscais" element={<Guard permission="financeiro_view"><FinancialInvoices /></Guard>} />
         <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
-        <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators /></Guard>} />
-        <Route path="/financeiro/jt/expedicao" element={<Guard permission="financeiro_view"><JtDispatch /></Guard>} />
+        <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators key={userId} userId={userId} /></Guard>} />
+        <Route path="/financeiro/jt/expedicao" element={<Guard permission="financeiro_view"><JtDispatch key={userId} userId={userId} /></Guard>} />
         <Route path="/financeiro/jt/monitoramento" element={<Guard permission="financeiro_view"><JtMonitoring /></Guard>} />
         <Route path="/financeiro/jt/tickets" element={<Navigate to="/last-mile-varzea/tickets" replace />} />
         <Route path="/last-mile-varzea/tickets" element={<Guard permission="last_mile_tickets_access"><JtTickets /></Guard>} />
@@ -1323,11 +1324,16 @@ function SecureLayoutInner({
               </>}
             </>
           )}
-          {can("last_mile_tickets_access") && (
+          {(can("last_mile_tickets_access") || can("financeiro_view")) && (
             <>
-              <button type="button" className={loc.pathname.startsWith("/last-mile-varzea") ? "active nav-parent" : "nav-parent"} onClick={() => nav("/last-mile-varzea/tickets")}>Last Mile Várzea</button>
+              <button type="button" className={loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname) ? "active nav-parent" : "nav-parent"} onClick={() => nav(can("last_mile_tickets_access") ? "/last-mile-varzea/tickets" : "/financeiro/jt/indicadores")}>Last Mile Várzea</button>
               <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
-                <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>
+                {can("last_mile_tickets_access") && <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>}
+                {can("financeiro_view") && <>
+                  <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
+                  <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
+                  <button type="button" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/monitoramento")}>Monitoramento de entregas</button>
+                </>}
               </div>
             </>
           )}
@@ -1335,7 +1341,7 @@ function SecureLayoutInner({
             <>
               <button
                 className={
-                  loc.pathname.startsWith("/financeiro")
+                  loc.pathname.startsWith("/financeiro") && !/^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname)
                     ? "active nav-parent"
                     : "nav-parent"
                 }
@@ -1394,9 +1400,6 @@ function SecureLayoutInner({
                   </div>}
                   <button type="button" className="nav-company" aria-label="J&T Express" aria-expanded={financeCompany === "jt"} aria-controls="closing-jt" onClick={() => setFinanceCompany(value => value === "jt" ? null : "jt")}>J&amp;T Express<ChevronRight size={16} aria-hidden="true" className={financeCompany === "jt" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
-                    <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
-                    <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
-                    <button type="button" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/monitoramento")}>Monitoramento de entregas</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento total</button>
                     <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento detalhes</button>
                   </div>}

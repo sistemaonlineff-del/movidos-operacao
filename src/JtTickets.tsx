@@ -1,12 +1,9 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, mergeTicket, recipientPhone, ticketFields, ticketMessageOptions, ticketMessages, ticketSourceHash, ticketStatuses, withTicketDeadline, withTicketDriverPhone, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
-import { recognizeTicketImages } from './jtTicketOcr'
-import type { TicketLayout } from './jtTicketLayout'
+import { useEffect, useRef, useState } from 'react'
+import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, recipientPhone, ticketFields, ticketMessages, ticketStatuses, withTicketDeadline, withTicketDriverPhone, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import JtTicketTemplates from './JtTicketTemplates'
 import { loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketHistory } from './jtTicketStore'
 import './jt-tickets.css'
 
-const maxFiles = 20
-const maxSize = 10 * 1024 * 1024
 const sameContent = (a: TicketDraft, b: TicketDraft) => a.customerMessage === b.customerMessage && JSON.stringify(ticketContent(a)) === JSON.stringify(ticketContent(b))
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Não foi possível concluir. Tente novamente e confira a lista salva.'
 const sourceLabel = (source: string) => source.replace(/ · SHA256:[a-f0-9]{64}$/, '')
@@ -15,9 +12,6 @@ export default function JtTickets() {
   const [drafts, setDrafts] = useState<TicketDraft[]>([])
   const [saved, setSaved] = useState<TicketDraft[]>([])
   const [selected, setSelected] = useState<string | null>(null)
-  const [files, setFiles] = useState<File[]>([])
-  const [layout, setLayout] = useState<TicketLayout>('auto')
-  const [images, setImages] = useState<{ source: string; url: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [progress, setProgress] = useState('')
@@ -28,8 +22,7 @@ export default function JtTickets() {
   const [checkInput, setCheckInput] = useState('')
   const [history, setHistory] = useState<TicketHistory[] | null>(null)
   const [option, setOption] = useState<TicketMessageOption>('initial')
-  const alive = useRef(true)
-  const imageUrls = useRef<string[]>([])
+  const analysis = useRef<HTMLHeadingElement>(null)
   const isDirty = (draft: TicketDraft) => {
     const original = saved.find(item => item.id === draft.id)
     return !original || !sameContent(draft, original)
@@ -37,13 +30,14 @@ export default function JtTickets() {
   const unsaved = drafts.some(isDirty)
 
   useEffect(() => {
-    alive.current = true
+    let alive = true
     void loadTickets().then(rows => {
-      if (!alive.current) return
+      if (!alive) return
       setDrafts(rows); setSaved(rows); setLoaded(true)
-    }).catch(caught => { if (alive.current) setError(errorText(caught)) })
-    return () => { alive.current = false; imageUrls.current.forEach(url => URL.revokeObjectURL(url)) }
+    }).catch(caught => { if (alive) setError(errorText(caught)) })
+    return () => { alive = false }
   }, [])
+  useEffect(() => { if (selected) analysis.current?.focus() }, [selected])
   useEffect(() => {
     if (!unsaved && !busy) return
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -91,74 +85,6 @@ export default function JtTickets() {
       setProgress('Lista atualizada. Edições não salvas foram mantidas; descarte-as no ticket para carregar a versão do servidor.')
     } catch (caught) { setError(errorText(caught)) }
     finally { setBusy(false) }
-  }
-  const selectFiles = (event: ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(event.target.files ?? [])
-    event.target.value = ''
-    setError(''); setProgress('')
-    if (!picked.length) return
-    if (picked.length > maxFiles || picked.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || !file.size || file.size > maxSize)) {
-      setFiles([]); setError('Selecione até 20 imagens PNG, JPEG ou WebP, de até 10 MB cada.'); return
-    }
-    setFiles(picked); setHistory(null)
-  }
-  const process = async (reread = false) => {
-    if (unsaved) { setError('Salve ou descarte as edições pendentes antes de importar outro lote.'); return }
-    setBusy(true); setError(''); setProgress('Conferindo imagens já importadas…')
-    let savedCount = 0
-    try {
-      const rows = await loadTickets()
-      const knownHashes = new Map(rows.flatMap(row => row.sources.flatMap(source => {
-        const hash = ticketSourceHash(source)
-        return hash ? [[hash, row.id] as const] : []
-      })))
-      const pending: { file: File; source: string }[] = []
-      const batchHashes = new Set<string>()
-      let skipped = 0, existingId: string | undefined
-      for (const file of files) {
-        const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
-        const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-        if (batchHashes.has(hash)) { skipped++; continue }
-        batchHashes.add(hash)
-        if (knownHashes.has(hash)) {
-          existingId ||= knownHashes.get(hash)
-          if (!reread) { skipped++; continue }
-        }
-        knownHashes.set(hash, '')
-        pending.push({ file, source: `${file.name.slice(0, 200)} · SHA256:${hash}` })
-      }
-      if (!alive.current) return
-      if (!pending.length) {
-        setDrafts(rows); setSaved(rows); setSelected(existingId ?? null); setOption('initial'); setFiles([]); setHistory(null)
-        setProgress(`${skipped} imagem(ns) já importada(s). Nenhum ticket novo criado e nenhuma leitura repetida.`)
-        return
-      }
-      const readings = await recognizeTicketImages(pending.map(item => item.file), (done, total) => {
-        if (alive.current) setProgress(`OCR local: ${done}/${total} imagens`)
-      }, layout)
-      if (!alive.current) return
-      const previews = pending.map(({ file, source }) => ({ source, url: URL.createObjectURL(file) }))
-      imageUrls.current.push(...previews.map(preview => preview.url))
-      let next = readings.reduce((items, reading, index) => mergeTicket(items, reading.values, previews[index].source, reading.warnings), rows)
-      const touched = new Set(next.filter(item => !rows.some(row => row.id === item.id && sameContent(row, item))).map(item => item.id))
-      next = next.map(item => touched.has(item.id) ? {
-        ...item, reviewed: false, customerMessage: reread ? item.customerMessage : '', driverMessage: reread ? item.driverMessage : '',
-      } : item)
-      setImages(previous => [...previous, ...previews]); setDrafts(next); setSaved(rows)
-      setSelected(next.find(item => touched.has(item.id))?.id ?? existingId ?? null); setOption('initial'); setFiles([]); setHistory(null)
-      for (const item of next.filter(item => touched.has(item.id))) {
-        const row = await saveTicket(item)
-        savedCount++
-        if (!alive.current) return
-        acceptSaved(row)
-      }
-      setProgress(`${readings.length} imagens lidas. ${savedCount} ticket(s) salvo(s) na lista.${skipped ? ` ${skipped} imagem(ns) repetida(s) ignorada(s).` : ''} Confira os campos e marque como revisado antes de enviar.`)
-    } catch (caught) {
-      if (alive.current) {
-        setError(`${errorText(caught)} ${savedCount} ticket(s) tiveram salvamento confirmado neste lote. Os demais rascunhos permanecem nesta tela; não feche antes de salvar ou conferir a lista.`)
-        setProgress('')
-      }
-    } finally { if (alive.current) setBusy(false) }
   }
   const addManual = () => {
     const id = crypto.randomUUID()
@@ -213,35 +139,29 @@ export default function JtTickets() {
     catch (caught) { setError(errorText(caught)) }
     finally { setBusy(false) }
   }
-  const applyTemplate = () => {
+  const applyTemplate = (messages: { customer: string; driver: string }) => {
     if (!active) return
     if ((active.customerMessage || active.driverMessage) && !window.confirm('Substituir os textos deste ticket pelo modelo selecionado?')) return
-    const messages = ticketMessages(active.values, option)
-    updateDraft({ customerMessage: messages.customer, driverMessage: messages.driver })
+    if ([messages.customer, messages.driver].some(text => !text.trim() || text.length > 6000)) {
+      setError('A mensagem preenchida deve ter entre 1 e 6.000 caracteres. Confira o modelo e os campos do ticket.')
+      return
+    }
+    setError('')
+    updateDraft({ customerMessage: messages.customer, driverMessage: messages.driver, customerSent: false, driverSent: false })
   }
   return <section className="jt-tickets">
     <header>
       <h1>Tickets Last Mile Várzea · lista e atendimento</h1>
-      <p>Os tickets ficam salvos no Movidos e compartilhados com a equipe autorizada. Os prints são lidos pelo OCR local e não são armazenados; os dados extraídos são salvos automaticamente como pendentes de revisão. Confira antes de enviar mensagens. Não há sincronização com o JMS.</p>
+      <p>Copie os dados do JMS, cole nos campos e salve na lista compartilhada. Não há sincronização automática com o JMS.</p>
+      <div className="jt-ticket-actions">
+        <button type="button" className="jt-ticket-new" disabled={busy || !loaded} onClick={addManual}>+ Novo ticket</button>
+        <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar lista salva</button>
+      </div>
     </header>
     {error && <p role="alert">{error}</p>}
     {progress && <p role="status">{progress}</p>}
-    {!loaded && <p>Lista ainda não carregada. Aguarde ou tente atualizar; não importe antes do carregamento.</p>}
-    <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar lista salva</button>
+    {!loaded && <p>Lista ainda não carregada. Aguarde ou tente atualizar.</p>}
     {unsaved && <p className="jt-ticket-warning">Há alterações não salvas. Use Salvar ticket antes de sair desta página.</p>}
-    <div className="jt-ticket-panel">
-      <label>Modelo dos prints<select disabled={busy} value={layout} onChange={event => {
-        const value = event.target.value
-        if (value === 'auto' || value === 'tiktok' || value === 'common') setLayout(value)
-      }}><option value="auto">Detectar automaticamente (TikTok ou comum)</option><option value="tiktok">Ticket TikTok</option><option value="common">Ticket comum</option></select></label>
-      <label>Imagens dos tickets (até {maxFiles})<input type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy || !loaded} onChange={selectFiles} /></label>
-      <p>{files.length ? `${files.length} imagens selecionadas` : 'Selecione os dois prints por remessa; valores conflitantes não sobrescrevem os que já estão salvos.'}</p>
-      <p>Envie as duas páginas em boa resolução. O vencimento é calculado automaticamente 22 horas após o registro. O nome do cliente é opcional e não é preenchido pelo OCR. Endereço incerto e descrições ilegíveis ficam para conferência manual; valor ausente aparece como Não informado.</p>
-      <button type="button" disabled={busy || !loaded || !files.length} onClick={() => void process()}>Importar prints e salvar tickets</button>{' '}
-      <button type="button" disabled={busy || !loaded || !files.length} onClick={() => void process(true)}>Reler prints selecionados</button>
-      <p>Se o telefone não estiver no texto já salvo, selecione novamente os prints e use Reler prints selecionados. A releitura mantém o mesmo ticket; não substitui campos já preenchidos.</p>
-      <button type="button" disabled={busy || !loaded} onClick={addManual}>Novo ticket manual</button>
-    </div>
     <div className="jt-ticket-panel">
       <h2>Conferir lista de remessas</h2>
       <p>Cole os números do JMS separados por espaço, vírgula ou linha. A comparação inclui a lista salva carregada e as edições desta tela.</p>
@@ -250,49 +170,47 @@ export default function JtTickets() {
     </div>
     <div className="jt-ticket-panel">
       <h2>Lista de tickets ({drafts.length})</h2>
-      <label>Pesquisar remessa, motorista ou cliente<input value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <label>Filtrar por situação<select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
-        <option value="open">Em aberto (não resolvidos)</option><option value="all">Todos</option>
-        {statusOptions.map(status => <option key={status} value={status}>{status}</option>)}
-      </select></label>
+      <div className="jt-ticket-filters">
+        <label>Pesquisar remessa, motorista ou cliente<input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
+        <label>Filtrar por situação<select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+          <option value="open">Em aberto (não resolvidos)</option><option value="all">Todos</option>
+          {statusOptions.map(status => <option key={status} value={status}>{status}</option>)}
+        </select></label>
+      </div>
       <p>Os tickets em aberto com vencimento mais próximo aparecem primeiro. Tickets vencidos vêm antes dos próximos a vencer; sem data válida ficam no fim dos em aberto.</p>
       <div className="table-wrap"><table className="jt-ticket-table"><thead><tr>
-        <th>Remessa</th><th>Situação</th><th>Vencimento</th><th>Tipo</th><th>Motorista</th><th>Cliente</th><th>Valor</th><th>Revisão</th><th>Envio informado</th><th>Ação</th>
+        <th>Remessa</th><th>Situação</th><th>Vencimento</th><th>Tipo</th><th>Motorista</th><th>Reclamação do cliente</th><th>Tratativa/observações</th><th>Ação</th>
       </tr></thead><tbody>{visibleDrafts.map(item => <tr key={item.id} className={selected === item.id ? 'selected' : ''}>
         <td>{item.values.remessa || 'Não identificada'}</td><td>{item.values.situacao || 'Pendente'}</td>
-        <td>{item.values.vencimento || 'Registro com horário não informado'}</td><td>{item.values.tipo}</td><td>{item.values.motorista}</td><td>{item.values.cliente}</td><td>{item.values.valor || 'Não informado'}</td>
-        <td>{isDirty(item) ? 'Não salvo' : item.reviewed ? 'Revisado' : 'Conferir'}</td>
-        <td>Cliente: {item.customerSent ? 'sim' : 'não'} · Motorista: {item.driverSent ? 'sim' : 'não'}</td>
-        <td><button type="button" disabled={busy} onClick={() => select(item.id)}>Analisar {item.values.remessa || 'ticket sem remessa'}</button></td>
+        <td>{item.values.vencimento || 'Registro com horário não informado'}</td><td>{item.values.tipo}</td><td>{item.values.motorista}</td>
+        <td className="jt-ticket-long">{item.values.reclamacao || '—'}</td><td className="jt-ticket-long">{item.notes || '—'}</td>
+        <td><button type="button" disabled={busy} onClick={() => selected === item.id ? analysis.current?.focus() : select(item.id)}>Analisar {item.values.remessa || 'ticket sem remessa'}</button></td>
       </tr>)}</tbody></table></div>
       {loaded && !visibleDrafts.length && <p>Nenhum ticket para este filtro.</p>}
     </div>
     {active && <div className="jt-ticket-panel">
-      <h2>Análise do ticket {active.values.remessa || 'sem remessa'}</h2>
+      <h2 tabIndex={-1} ref={analysis}>Análise do ticket {active.values.remessa || 'sem remessa'}</h2>
       <p>{active.version ? `Salvo · versão ${active.version} · ${active.updatedAt ? new Date(active.updatedAt).toLocaleString('pt-BR') : ''}` : 'Ainda não salvo'}{dirty && ' · existem alterações não salvas'}</p>
-      <p>Origem: {active.sources.map(sourceLabel).join(', ') || 'manual'}. Os prints ficam disponíveis só nesta sessão; a lista e os campos salvos permanecem após sair.</p>
-      <div className="jt-ticket-originals">{active.sources.map(source => {
-        const image = images.find(item => item.source === source)
-        return image && <figure key={source}><img src={image.url} alt={`Print original ${sourceLabel(source)}`} /><figcaption>{sourceLabel(source)}</figcaption></figure>
-      })}</div>
+      {active.sources.length > 0 && <p>Origem registrada: {active.sources.map(sourceLabel).join(', ')}</p>}
       {active.warnings.map(warning => <p className="jt-ticket-warning" key={warning}>{warning}</p>)}
       {duplicate && <p role="alert">Já existe outro ticket com esta remessa. Abra o registro existente para conferir; não é permitido sobrescrevê-lo por duplicação.</p>}
       {duplicate && !active.version && <button type="button" disabled={busy} onClick={mergeDuplicate}>Unificar com o outro ticket</button>}
-      <div className="jt-ticket-fields">{ticketFields.map(([key, label]) => <label key={key}>{label}<input disabled={busy} readOnly={key === 'vencimento'} placeholder={key === 'valor' ? 'Não informado' : undefined} value={active.values[key]} onChange={event => update(key, event.target.value)} list={key === 'situacao' ? 'ticket-statuses' : undefined} /></label>)}</div>
-      <p>Vencimento = registro + 22 horas. Informe a data de registro com horário (DD/MM/AAAA HH:mm:ss); sem registro válido, o prazo não é inventado.</p>
+      <div className="jt-ticket-fields">
+        {ticketFields.filter(([key]) => key !== 'reclamacao' && key !== 'ultimaBipagem').map(([key, label]) => <label key={key}>{label}<input disabled={busy} readOnly={key === 'vencimento'} placeholder={key === 'valor' ? 'Não informado' : key === 'registro' ? 'DD/MM/AAAA HH:mm:ss' : undefined} aria-describedby={key === 'registro' || key === 'vencimento' ? 'jt-ticket-deadline-help' : undefined} value={active.values[key]} onChange={event => update(key, event.target.value)} list={key === 'situacao' ? 'ticket-statuses' : undefined} /></label>)}
+        <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
+      </div>
+      <p className="jt-ticket-help" id="jt-ticket-deadline-help">Vencimento = registro + 22 horas. Sem data e horário válidos, não há prazo calculado.</p>
       <datalist id="ticket-statuses">{ticketStatuses.map(value => <option key={value} value={value} />)}</datalist>
-      <p>Possíveis categorias para conferir: {classifyTicket(active.values).join(' · ') || 'nenhuma'}</p>
-      <label>Observações do atendimento<textarea disabled={busy} value={active.notes ?? ''} onChange={event => updateDraft({ notes: event.target.value })} /></label>
-      <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
-      <p>O telefone do motorista é localizado no trecho do entregador na última bipagem. Não usamos o telefone do cliente, o código do entregador nem o escaneador. Se estiver ausente, mascarado ou ambíguo, informe manualmente; um telefone já preenchido não é substituído.</p>
+      <div className="jt-ticket-narrative">
+        <label>Reclamação do cliente<textarea rows={3} disabled={busy} value={active.values.reclamacao} onChange={event => update('reclamacao', event.target.value)} /></label>
+        <label>Último tipo de bipagem<textarea rows={3} disabled={busy} value={active.values.ultimaBipagem} onChange={event => update('ultimaBipagem', event.target.value)} /></label>
+        <label>Tratativa/observações<textarea rows={3} disabled={busy} value={active.notes ?? ''} onChange={event => updateDraft({ notes: event.target.value })} /></label>
+      </div>
+      <p className="jt-ticket-help">Possíveis categorias: {classifyTicket(active.values).join(' · ') || 'nenhuma'}. Confira o telefone sugerido pela última bipagem ou informe-o manualmente.</p>
       <h2>Mensagens para envio</h2>
       <p>Os textos são editáveis e ficam salvos neste ticket. Alterar os campos do ticket regenera os textos para evitar remessa ou destinatário incorreto. Confira o modelo e o destinatário antes de salvar e enviar.</p>
       <p>Modelos fornecidos pela operação, sem campo de data nas mensagens ao cliente. Ajuste o nome Talita se outra pessoa atender. O primeiro contato e a pesquisa citam o TikTok; use-os somente quando corresponder à compra.</p>
-      <label>Modelo de mensagem<select disabled={busy} value={option} onChange={event => {
-        const chosen = ticketMessageOptions.find(([key]) => key === event.target.value)
-        if (chosen) setOption(chosen[0])
-      }}>{ticketMessageOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <button type="button" disabled={busy} onClick={applyTemplate}>Aplicar modelo neste ticket</button>
+      <JtTicketTemplates values={active.values} option={option} onOption={setOption} onApply={applyTemplate} disabled={busy} />
       <div className="jt-ticket-previews">
         <label>Mensagem para motorista<textarea disabled={busy} value={active.driverMessage || generated.driver} onChange={event => updateDraft({ driverMessage: event.target.value, driverSent: false })} /></label>
         <label>Mensagem para cliente<textarea disabled={busy} value={active.customerMessage || generated.customer} onChange={event => updateDraft({ customerMessage: event.target.value, customerSent: false })} /></label>
