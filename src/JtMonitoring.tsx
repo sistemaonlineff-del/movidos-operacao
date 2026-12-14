@@ -2,12 +2,9 @@ import { useEffect, useState, type ChangeEvent } from 'react'
 import { summarizeMonitoringWorkbook, validateMonitoringHeader, type MonitoringSummary } from './jtMonitoringData'
 import './jtDispatch.css'
 
-const dateInput = () => {
-  const day = new Date()
-  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
-}
-const timeInput = () => new Date().toTimeString().slice(0, 5)
+const dateInput = (day: Date) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
 const percent = (rate: number) => `${rate.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+export const monitoringRateColor = (rate: number) => rate >= 98 ? '#63a889' : rate >= 96 ? '#ffbf40' : '#f1683c'
 type Image = { url: string; blob: Blob; day: string }
 
 export function renderMonitoringImages(summary: MonitoringSummary, header: ReturnType<typeof validateMonitoringHeader>): HTMLCanvasElement[] {
@@ -15,40 +12,66 @@ export function renderMonitoringImages(summary: MonitoringSummary, header: Retur
   return Array.from({ length: pages }, (_, page) => {
     const rows = summary.drivers.slice(page * pageSize, (page + 1) * pageSize)
     const canvas = document.createElement('canvas')
-    canvas.width = 1800; canvas.height = 390 + rows.length * 42
+    canvas.width = 1800; canvas.height = 358 + rows.length * 42
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('O navegador não permite gerar as imagens do monitoramento.')
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.fillStyle = '#ad1723'; ctx.fillRect(0, 0, canvas.width, 120)
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 35px Arial'; ctx.fillText('MONITORAMENTO DE ENTREGAS', 40, 50)
-    ctx.font = '25px Arial'; ctx.fillText(`${header.base} · ${header.day.split('-').reverse().join('/')} · ${header.time}`, 40, 93)
-    ctx.textAlign = 'right'; ctx.fillText(`${page + 1}/${pages}`, 1755, 50)
-    const headings = ['Motorista', 'Baixa pendente', 'Entregue', 'Insucesso', 'Expedido', 'Taxa de baixa']
-    const positions = [55, 900, 1100, 1300, 1500, 1745]
-    const counts = (name: string, row: MonitoringSummary | MonitoringSummary['drivers'][number], y: number) => {
-      ctx.textAlign = 'left'; ctx.fillText(name, positions[0], y, 650)
-      const values = [row.pending, row.delivered, row.unsuccessful, row.total].map(value => value.toLocaleString('pt-BR'))
-      values.push(percent(row.rate))
-      values.forEach((value, index) => { ctx.textAlign = 'right'; ctx.fillText(value, positions[index + 1], y) })
+    const red = '#ff0000', ink = '#161616', grid = '#bababa'
+    const cell = (x: number, y: number, w: number, h: number, color: string) => {
+      ctx.fillStyle = color; ctx.fillRect(x, y, w, h)
+      ctx.strokeStyle = grid; ctx.strokeRect(x, y, w, h)
     }
-    ctx.fillStyle = '#173c43'; ctx.font = 'bold 24px Arial'
-    headings.forEach((label, index) => { ctx.textAlign = index ? 'right' : 'left'; ctx.fillText(label, positions[index], 175) })
-    ctx.fillStyle = '#f9e38c'; ctx.fillRect(35, 198, 1730, 52)
-    ctx.fillStyle = '#173c43'; ctx.font = 'bold 25px Arial'; counts('Total geral', summary, 233)
-    rows.forEach((row, index) => {
-      const y = 304 + index * 42
-      ctx.fillStyle = index % 2 ? '#fff' : '#f5f0f0'; ctx.fillRect(35, y - 30, 1730, 41)
-      ctx.fillStyle = '#173c43'; ctx.font = '23px Arial'; counts(row.name, row, y)
+    const text = (value: string, x: number, y: number, width: number, color = ink, font = 'bold 24px Arial', align: CanvasTextAlign = 'center') => {
+      ctx.fillStyle = color; ctx.font = font; ctx.textAlign = align; ctx.textBaseline = 'middle'
+      ctx.fillText(value, x, y, width)
+    }
+    const rate = (value: number, x: number, y: number) => {
+      ctx.fillStyle = monitoringRateColor(value); ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill()
+      text(percent(value), x + 23, y, 118, ink, 'bold 24px Arial', 'left')
+    }
+    const counts = (row: MonitoringSummary | MonitoringSummary['drivers'][number]) =>
+      [row.pending, row.delivered, row.unsuccessful, row.total].map(value => value.toLocaleString('pt-BR'))
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height)
+    cell(24, 22, 545, 182, red)
+    text('MONITORAMENTO DE', 296, 64, 505, '#fff', 'bold 40px Arial')
+    text(`ENTREGAS ${header.base}`, 296, 113, 505, '#fff', 'bold 36px Arial')
+    text('J&T Express', 296, 166, 505, '#fff', 'italic bold 40px Arial')
+    const summaryLabels = ['DATA:', header.day.split('-').reverse().join('/'), 'HORÁRIO', header.time]
+    summaryLabels.forEach((label, index) => {
+      const x = 569 + index * 302
+      cell(x, 22, 302, 70, index % 2 === 0 ? red : '#eee')
+      text(label, x + 151, 57, 284, index % 2 === 0 ? '#fff' : ink, 'bold 30px Arial')
     })
-    ctx.textAlign = 'left'; ctx.fillStyle = '#555'; ctx.font = '20px Arial'
-    ctx.fillText('Taxa = entregue / expedido · dados do arquivo importado · confira a data e o filtro no JMS', 40, canvas.height - 28)
+    const headings = ['BAIXA PENDENTE', 'ENTREGUE', 'INSUCESSO', 'EXPEDIDO']
+    headings.forEach((label, index) => {
+      const x = 569 + index * 242
+      cell(x, 92, 242, 48, red); text(label, x + 121, 116, 228, '#fff')
+      cell(x, 140, 242, 64, '#f5f5f5'); text(counts(summary)[index], x + 121, 172, 228)
+    })
+    cell(1537, 92, 240, 48, red); text('TAXA BAIXA DE ENTREGA', 1657, 116, 224, '#fff')
+    cell(1537, 140, 240, 64, '#f5f5f5'); rate(summary.rate, 1586, 172)
+    cell(24, 236, 1489, 40, red); text('MOTORISTA', 42, 256, 738, '#fff', 'bold 24px Arial', 'left')
+    headings.forEach((label, index) => text(index === 3 ? 'TOTAL GERAL' : label, 881 + index * 180, 256, 171, '#fff'))
+    cell(1537, 236, 240, 40, red); text('TAXA DE BAIXA', 1657, 256, 224, '#fff')
+    const row = (name: string, data: MonitoringSummary | MonitoringSummary['drivers'][number], y: number, total: boolean, striped = false) => {
+      const background = total ? red : striped ? '#f0f0f0' : '#fff'
+      const color = total ? '#fff' : ink
+      const font = total ? 'bold 24px Arial' : '24px Arial'
+      cell(24, y, 767, 42, background); text(name, 42, y + 21, 734, color, font, 'left')
+      counts(data).forEach((value, index) => {
+        const x = 791 + index * 180
+        cell(x, y, 180, 42, background); text(value, x + 90, y + 21, 164, color, font)
+      })
+      cell(1537, y, 240, 42, striped ? '#f0f0f0' : '#fff'); rate(data.rate, 1586, y + 21)
+    }
+    rows.forEach((driver, index) => row(driver.name, driver, 276 + index * 42, false, index % 2 === 0))
+    row('Total geral', summary, 276 + rows.length * 42, true)
+    text(`Página ${page + 1}/${pages} · Taxa = entregue ÷ expedido`, 24, canvas.height - 19, 1748, '#555', '20px Arial', 'left')
     return canvas
   })
 }
 
 export default function JtMonitoring() {
   const base = 'F VZPA-SP'
-  const [day, setDay] = useState(dateInput), [time, setTime] = useState(timeInput)
   const [summary, setSummary] = useState<MonitoringSummary | null>(null), [fileName, setFileName] = useState('')
   const [images, setImages] = useState<Image[]>([]), [busy, setBusy] = useState(false)
   const [error, setError] = useState(''), [message, setMessage] = useState('')
@@ -61,7 +84,7 @@ export default function JtMonitoring() {
     try {
       if (!/\.(xlsx|xls|xlsm)$/i.test(file.name) || !file.size || file.size > 8 * 1024 * 1024) throw new Error('Selecione o Excel exportado do JMS, de até 8 MB.')
       setSummary(await summarizeMonitoringWorkbook(await file.arrayBuffer())); setFileName(file.name)
-      setMessage('Monitoramento lido. Confira a data, o horário e os filtros usados na exportação do JMS.')
+      setMessage('Monitoramento lido. Confira o período e os filtros usados na exportação do JMS.')
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível ler o monitoramento.') }
     finally { setBusy(false) }
   }
@@ -71,7 +94,8 @@ export default function JtMonitoring() {
     setBusy(true)
     const generated: Image[] = []
     try {
-      const header = validateMonitoringHeader(base, day, time)
+      const now = new Date()
+      const header = validateMonitoringHeader(base, dateInput(now), now.toTimeString().slice(0, 5))
       for (const canvas of renderMonitoringImages(summary, header)) {
         const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Não foi possível gerar o PNG.')), 'image/png'))
         generated.push({ blob, url: URL.createObjectURL(blob), day: header.day })
@@ -97,12 +121,10 @@ export default function JtMonitoring() {
       <p>Use a exportação com Número de pedido JMS, Entregador, Tempo de digitação e Horário Registro Pacote Problemático na aba sheet0. Não use a planilha de trabalho.</p>
       <div className="jt-dispatch-grid">
         <label>Base do monitoramento<input value={base} readOnly /></label>
-        <label>Data do monitoramento<input type="date" value={day} disabled={busy} onChange={event => { setDay(event.target.value); invalidate() }} /></label>
-        <label>Horário do monitoramento<input type="time" value={time} disabled={busy} onChange={event => { setTime(event.target.value); invalidate() }} /></label>
       </div>
       <p>O monitoramento usa Tempo de digitação para contar entregas. Quando toda essa coluna vem vazia, usa Horário da entrega, se disponível. Sem horário de entrega na coluna usada, um registro problemático indica insucesso; sem os dois, fica como baixa pendente. A taxa é entregue dividido por expedido, não um SLA de prazo.</p>
       {summary?.usedDeliveryTime && <p role="status">Este arquivo veio sem horários de digitação. A contagem usou a coluna Horário da entrega.</p>}
-      <p>A data e o horário identificam o relatório e não filtram as linhas. Confira o período na exportação do JMS.</p>
+      <p>A imagem usa a data e o horário locais do momento em que é gerada. O período dos dados é o da exportação do JMS.</p>
       {summary && <div role="status"><p>{fileName} · {summary.total.toLocaleString('pt-BR')} remessas · {summary.drivers.length} motoristas</p><p>Baixa pendente: {summary.pending} · Entregue: {summary.delivered} · Insucesso: {summary.unsuccessful} · Taxa de baixa: {percent(summary.rate)}</p></div>}
       {summary && summary.duplicateRows > 0 && <p role="alert">{summary.duplicateRows} remessa(s) repetida(s) no arquivo. Cada linha foi contada como na planilha; confira a exportação antes de compartilhar.</p>}
       <button type="button" disabled={busy || !summary} onClick={() => void generate()}>Gerar imagens do monitoramento</button>

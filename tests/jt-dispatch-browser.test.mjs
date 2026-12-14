@@ -29,10 +29,18 @@ test('dispatch and monitoring generate local PNGs with video fields, copied/down
     page.on('request', request => { if (!request.url().startsWith('blob:') && !['/app.js', '/app.css', '/', '/monitoring'].includes(new URL(request.url()).pathname)) unexpected.push(request.url()) })
     await page.addInitScript(() => {
       window.drawnTexts = []
+      window.drawnFonts = {}
+      window.reportDots = []
+      const arc = CanvasRenderingContext2D.prototype.arc
+      CanvasRenderingContext2D.prototype.arc = function (...args) {
+        window.reportDots.push(this.fillStyle)
+        return arc.apply(this, args)
+      }
       window.floorNotes = []
       const fillText = CanvasRenderingContext2D.prototype.fillText
       CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
         window.drawnTexts.push(text)
+        window.drawnFonts[text] = this.font
         if (args[0] === 1260 && args[1] >= 207 && args[1] < 310) window.floorNotes.push(text)
         return fillText.call(this, text, ...args)
       }
@@ -70,6 +78,9 @@ test('dispatch and monitoring generate local PNGs with video fields, copied/down
     await image.waitFor()
     assert.deepEqual(await image.evaluate(image => [image.naturalWidth, image.naturalHeight]), [1800, 900])
     const texts = await page.evaluate(() => window.drawnTexts)
+    const headerFonts = await page.evaluate(() => [window.drawnFonts['FIM DE EXPEDIÇÃO'], window.drawnFonts['09/12/2026']])
+    assert.match(headerFonts[0], /43px/)
+    assert.equal(headerFonts[1], headerFonts[0])
     for (const expected of ['F VZPA-SP', 'ID: ID-SINTETICO', 'Total expedido (JMS)']) assert.ok(texts.includes(expected), expected)
     const expectedOrder = ['Recebimento JMS', 'Quantidade de sacas', 'Expedição JMS', 'Volume avulso', 'Não chegados', 'Avarias', 'Erros de triagem', 'Total expedido (JMS)', 'Horário de chegada do caminhão', 'Quantidade de motoristas', 'Backlog', 'Status']
     assert.deepEqual(texts.filter(text => expectedOrder.includes(text)), expectedOrder)
@@ -87,8 +98,7 @@ test('dispatch and monitoring generate local PNGs with video fields, copied/down
     await page.getByLabel('Volume avulso', { exact: true }).fill('12')
     assert.equal(await image.count(), 0)
     await page.goto(`http://127.0.0.1:${server.address().port}/monitoring`)
-    assert.equal(await page.getByLabel('Data do monitoramento').inputValue(), '2026-12-09')
-    assert.equal(await page.getByLabel('Horário do monitoramento').inputValue(), '22:20')
+    assert.equal(await page.getByLabel('Data do monitoramento').count(), 0)
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
       ['Número de pedido JMS', 'Entregador', 'Tempo de digitação', 'Horário Registro Pacote Problemático', 'Horário da entrega'],
@@ -98,20 +108,19 @@ test('dispatch and monitoring generate local PNGs with video fields, copied/down
     await page.getByLabel('Relatório de monitoramento do JMS').setInputFiles(file)
     await page.getByText('Baixa pendente: 3 · Entregue: 30 · Insucesso: 3 · Taxa de baixa: 83,33%').waitFor()
     assert.equal(await page.getByLabel('Base do monitoramento').inputValue(), 'F VZPA-SP')
-    await page.getByLabel('Data do monitoramento').fill('2026-12-09')
-    await page.getByLabel('Horário do monitoramento').fill('15:24')
+    await page.clock.setFixedTime(new Date('2026-12-10T02:24:00Z'))
     await page.getByRole('button', { name: 'Gerar imagens do monitoramento' }).click()
     await page.getByAltText('Imagem do monitoramento página 2').waitFor()
     assert.equal(await page.getByAltText(/Imagem do monitoramento página/).count(), 2)
     const monitoringTexts = await page.evaluate(() => window.drawnTexts)
-    for (const expected of ['Motorista 1', 'Motorista 36', 'Total geral', '83,33%']) assert.ok(monitoringTexts.includes(expected), expected)
+    for (const expected of ['Motorista 1', 'Motorista 36', 'Total geral', '83,33%', '09/12/2026', '23:24', 'TAXA BAIXA DE ENTREGA']) assert.ok(monitoringTexts.includes(expected), expected)
+    const dots = await page.evaluate(() => window.reportDots)
+    assert.ok(dots.includes('#63a889') && dots.includes('#f1683c'))
     await page.getByRole('button', { name: 'Copiar imagem 1', exact: true }).click()
     await page.getByText('Imagem copiada. Cole no WhatsApp e confira antes de enviar.').waitFor()
     const monitoringDownload = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Baixar PNG 2' }).click()
     assert.equal((await monitoringDownload).suggestedFilename(), 'jt-monitoramento-2026-12-09-2.png')
-    await page.getByLabel('Horário do monitoramento').fill('16:00')
-    assert.equal(await page.getByAltText(/Imagem do monitoramento página/).count(), 0)
     await page.getByLabel('Relatório de monitoramento do JMS').setInputFiles({ name: 'invalido.xlsx', mimeType: file.mimeType, buffer: Buffer.from('not an export') })
     await page.getByRole('alert').waitFor()
     assert.equal(await page.getByRole('button', { name: 'Gerar imagens do monitoramento' }).isDisabled(), true)

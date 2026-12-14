@@ -1221,6 +1221,11 @@ function SecureLayoutInner({
   const { can, isAdmin, loading, permissions, canReadLabels, canManageDeliveryRoutes, canAccessFinancas } = useAccess();
   const [open, setOpen] = useState(loc.pathname.startsWith("/cadastros"));
   const [newOpen, setNewOpen] = useState(loc.pathname.endsWith("/novo"));
+  const lastMileActive = loc.pathname === "/cadastros/last-mile" || loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
+  const [lastMileOpen, setLastMileOpen] = useState(true);
+  useEffect(() => {
+    if (lastMileActive) setLastMileOpen(true);
+  }, [lastMileActive, loc.pathname]);
   const [financeOpen, setFinanceOpen] = useState(
     loc.pathname.startsWith("/financeiro"),
   );
@@ -1235,7 +1240,7 @@ function SecureLayoutInner({
     "/cadastros": "Cadastros",
     "/cadastros/novo": "Novo cadastro",
     "/cadastros/pre-cadastros": "Pre-cadastros recebidos",
-    "/cadastros/last-mile": "Cadastros Last Mile",
+    "/cadastros/last-mile": "Last Mile Várzea - Motoristas",
     "/cadastros/last-mile/novo": "Novo cadastro Last Mile",
     "/cadastros/mais-envios": "Cadastros Mais Envios",
     "/cadastros/mais-envios/novo": "Cadastro Mais Envios",
@@ -1294,8 +1299,9 @@ function SecureLayoutInner({
                     : "nav-parent"
                 }
                 onClick={() => setOpen(!open)}
+                aria-expanded={open}
               >
-                Cadastros <span>{open ? "−" : "+"}</span>
+                Cadastros <ChevronRight size={17} aria-hidden="true" className={open ? "nav-chevron-open" : ""} />
               </button>
               {open && (
                 <div className="nav-submenu">
@@ -1309,13 +1315,14 @@ function SecureLayoutInner({
                       Drop off
                     </button>
                   )}
-                  {can("cadastros_view") && <button className={loc.pathname === "/cadastros/last-mile" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Last Mile</button>}
                   {can("cadastros_view") && <button className={loc.pathname === "/cadastros/mais-envios" ? "sub-active" : ""} onClick={() => nav("/cadastros/mais-envios")}>Mais Envios</button>}
                   {can("cadastros_create") && can("cadastros_edit") && <button className={loc.pathname === "/cadastros/pre-cadastros" ? "sub-active" : ""} onClick={() => nav("/cadastros/pre-cadastros")}>Pre-cadastros</button>}
                 </div>
               )}
               {can("cadastros_create") && <>
-                <button className="nav-parent" onClick={() => setNewOpen(value => !value)}>Novo cadastro <span>{newOpen ? "−" : "+"}</span></button>
+                <button type="button" className="nav-parent" aria-expanded={newOpen} onClick={() => setNewOpen(value => !value)}>
+                  Novo cadastro <ChevronRight size={17} aria-hidden="true" className={newOpen ? "nav-chevron-open" : ""} />
+                </button>
                 {newOpen && <div className="nav-submenu">
                   <button className={loc.pathname === "/cadastros/novo" ? "sub-active" : ""} onClick={() => nav("/cadastros/novo")}>Drop off</button>
                   <button className={loc.pathname === "/cadastros/last-mile/novo" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile/novo")}>Last Mile</button>
@@ -1324,24 +1331,27 @@ function SecureLayoutInner({
               </>}
             </>
           )}
-          {(can("last_mile_tickets_access") || can("financeiro_view")) && (
+          {(can("last_mile_tickets_access") || can("financeiro_view") || can("cadastros_view")) && (
             <>
-              <button type="button" className={loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname) ? "active nav-parent" : "nav-parent"} onClick={() => nav(can("last_mile_tickets_access") ? "/last-mile-varzea/tickets" : "/financeiro/jt/indicadores")}>Last Mile Várzea</button>
-              <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
+              <button type="button" className={lastMileActive ? "active nav-parent" : "nav-parent"} aria-expanded={lastMileOpen} onClick={() => setLastMileOpen(value => !value)}>
+                Last Mile Várzea <ChevronRight size={17} aria-hidden="true" className={lastMileOpen ? "nav-chevron-open" : ""} />
+              </button>
+              {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
+                {can("cadastros_view") && <button type="button" className={loc.pathname === "/cadastros/last-mile" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Motoristas</button>}
                 {can("last_mile_tickets_access") && <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>}
                 {can("financeiro_view") && <>
                   <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
                   <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
                   <button type="button" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/monitoramento")}>Monitoramento de entregas</button>
                 </>}
-              </div>
+              </div>}
             </>
           )}
           {can("financeiro_view") && (
             <>
               <button
                 className={
-                  loc.pathname.startsWith("/financeiro") && !/^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname)
+                  loc.pathname.startsWith("/financeiro") && !lastMileActive
                     ? "active nav-parent"
                     : "nav-parent"
                 }

@@ -34,8 +34,8 @@ export function renderDispatchReport(data: DispatchReport, arrivalPhoto: HTMLIma
   ctx.fillStyle = '#f3f6f7'; ctx.fillRect(0, 0, 1800, 900)
   ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 1800, 118)
   ctx.fillStyle = '#fff'; ctx.font = 'bold 43px Arial, sans-serif'; ctx.fillText('FIM DE EXPEDIÇÃO', 56, 76)
-  ctx.font = '25px Arial, sans-serif'; ctx.textAlign = 'right'
-  ctx.fillText(new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(`${data.day}T12:00:00Z`)), 1740, 73)
+  ctx.textAlign = 'right'
+  ctx.fillText(new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(`${data.day}T12:00:00Z`)), 1740, 76)
   ctx.textAlign = 'left'; ctx.fillStyle = '#123b43'; ctx.font = 'bold 26px Arial, sans-serif'
   ctx.fillText(data.base, 55, 169, 650)
   ctx.font = '24px Arial, sans-serif'; ctx.fillText(`ID: ${data.id}`, 55, 206, 650)

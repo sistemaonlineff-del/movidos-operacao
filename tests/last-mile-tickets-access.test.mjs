@@ -53,11 +53,26 @@ test('Last Mile tickets have independent navigation and permissions in the real 
           const nav = page.locator('aside nav')
           await nav.getByRole('group', { name: 'Last Mile Várzea' }).getByRole('button', { name: 'Tickets', exact: true }).click()
           if (scenario.role !== 'admin') {
+            assert.equal(await nav.getByRole('button', { name: 'Motoristas', exact: true }).count(), 0)
             assert.equal(await nav.getByRole('button', { name: 'Fechamento', exact: true }).count(), 0)
             assert.equal(await nav.getByRole('button', { name: 'Financeiro', exact: true }).count(), 0)
             await page.goto(`${origin}/financeiro`)
             await page.getByRole('heading', { name: 'Sem permissão', exact: true }).waitFor()
           } else {
+            assert.equal(await nav.getByRole('group', { name: 'Last Mile Várzea' }).getByRole('button', { name: 'Motoristas', exact: true }).count(), 1)
+            for (const name of ['Cadastros', 'Novo cadastro', 'Last Mile Várzea']) {
+              const toggle = nav.getByRole('button', { name, exact: true })
+              const submenu = toggle.locator('xpath=following-sibling::*[1]').and(nav.locator('.nav-submenu'))
+              assert.equal(await toggle.locator('svg.lucide-chevron-right').count(), 1)
+              for (let i = 0; i < 2; i++) {
+                const expanded = await toggle.getAttribute('aria-expanded') === 'true'
+                await toggle.press('Enter')
+                assert.equal(await toggle.getAttribute('aria-expanded'), String(!expanded))
+                assert.equal(await submenu.isVisible(), !expanded)
+                assert.equal(await toggle.locator('svg.nav-chevron-open').count(), expanded ? 0 : 1)
+                assert.equal(new URL(page.url()).pathname, '/last-mile-varzea/tickets')
+              }
+            }
             const closing = nav.getByRole('button', { name: 'Fechamento', exact: true })
             if (await closing.getAttribute('aria-expanded') !== 'true') await closing.click()
             const jt = nav.getByRole('button', { name: 'J&T Express', exact: true })
@@ -80,7 +95,7 @@ test('Last Mile tickets have independent navigation and permissions in the real 
           if (scenario.finance || scenario.role === 'admin') {
             const operations = page.locator('aside nav').getByRole('group', { name: 'Last Mile Várzea' })
             assert.deepEqual(await operations.getByRole('button').allTextContents(),
-              [...(scenario.allowed ? ['Tickets'] : []), 'Indicadores SLA', 'Fim de expedição', 'Monitoramento de entregas'])
+              [...(scenario.role === 'admin' ? ['Motoristas'] : []), ...(scenario.allowed ? ['Tickets'] : []), 'Indicadores SLA', 'Fim de expedição', 'Monitoramento de entregas'])
           }
           assert.deepEqual(errors, [])
         }

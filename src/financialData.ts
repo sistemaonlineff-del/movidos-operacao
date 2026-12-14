@@ -454,7 +454,9 @@ export function buildDetails(
         responsible: row.responsible ?? snapshot.responsible ?? period?.responsible ?? (!PARTNERS.includes(normalizePartner(row.partner ?? period?.partner)) ? text(row.partner ?? period?.partner) : ""),
         email: row.email ?? snapshot.email ?? "",
         dropId: row.drop_id ?? snapshot.dropId ?? null,
-        paymentDate: row.paid_at ?? (period?.net_amount == null ? viewDates.get(period?.financial_view_id) : undefined) ?? period?.payment_date ?? "",
+        paymentDate: (meta.paymentDateOverride === true ? row.paid_at : null) ||
+          (period?.net_amount == null ? viewDates.get(period?.financial_view_id) : undefined) ||
+          period?.payment_date || row.paid_at || "",
         pix: row.pix_key ?? snapshot.pix ?? "",
         pixHolderName:
           row.pix_holder_name ?? snapshot.pixHolderName ?? "",

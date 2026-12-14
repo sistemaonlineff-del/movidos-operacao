@@ -396,6 +396,10 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
         period = result.data;
       }
       const previous = notes(editing.raw.observation);
+      const savedDetail = details.find(row => row.id === editing.id);
+      const paymentDateOverride = paymentDate !== text(savedDetail?.paymentDate).slice(0, 10)
+        ? Boolean(paymentDate)
+        : previous.movidosClosing?.paymentDateOverride === true;
       const observation = JSON.stringify({
         ...previous,
         originalObservation:
@@ -403,6 +407,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
           (Object.keys(previous).length ? undefined : editing.raw.observation),
         movidosClosing: {
           ...previous.movidosClosing,
+          ...(paymentDateOverride || previous.movidosClosing?.paymentDateOverride ? { paymentDateOverride } : {}),
           registrationSnapshot: { ...editing.registrationSnapshot, version: 1, capturedAt: editing.registrationSnapshot?.capturedAt ?? new Date().toISOString(), dropId: editing.dropId || null, responsible: text(editing.responsible), pix: text(editing.pix), email: text(editing.email), document: text(editing.document), pixHolderName: text(editing.pixHolderName) },
           referenceCnpj: text(editing.referenceCnpj),
           ...(manualDetail ? { manualEntry: true, referenceCnpj: text(editing.referenceCnpj) } : {}),

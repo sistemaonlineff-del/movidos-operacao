@@ -1,6 +1,6 @@
 export const ticketFields = [
-  ['remessa', 'Remessa'], ['situacao', 'Situação'], ['vencimento', 'Data de vencimento'],
-  ['registro', 'Data de registro'],
+  ['remessa', 'Remessa'], ['situacao', 'Situação'], ['registro', 'Data de registro'],
+  ['vencimento', 'Data de vencimento'],
   ['tipo', 'Tipo de ticket'], ['motorista', 'Motorista'], ['cliente', 'Nome do cliente (opcional)'],
   ['telCliente', 'Tel cliente'], ['endereco', 'Endereço'], ['valor', 'Valor'],
   ['reclamacao', 'Reclamação do cliente'], ['bipagem', 'Tipo de bipagem'],
@@ -230,14 +230,15 @@ export function defaultTicketTemplate(option: TicketTemplateKey): string {
     refused: `Bom dia, tudo bem?\n\nMeu nome é Talita e sou representante da transportadora J&T Express.\n\nEstamos entrando em contato referente ao seu pedido de rastreamento nº ${id}.\n\nNosso entregador registrou que a encomenda foi recusada no momento da entrega. Para que possamos dar andamento ao seu atendimento, poderia, por gentileza, confirmar se a recusa foi realmente realizada por você ou por algum responsável no endereço?\n\nResponda, por favor, com uma das opções abaixo:\n\n1 - Sim, a encomenda foi recusada por mim ou por um responsável no endereço.\n2 - Não, a encomenda não foi recusada e gostaria de receber o pedido.\n\nFicamos no aguardo do seu retorno para prosseguirmos com a tratativa.\n\n${signature}`,
     'sorting-error': `${greeting},\nObrigado(a) pelo seu contato.\n\nInformamos que o pacote de número de rastreamento ${id} apresentou uma divergência durante o processo de triagem operacional, ocasionando um atraso temporário em seu encaminhamento.\nEsclarecemos que a situação já foi identificada e o objeto está sendo tratado pela equipe responsável para regularização do fluxo logístico. O prazo estimado para que o pedido retorne ao fluxo normal de transporte é de até 7 dias corridos.\n\nLamentamos os transtornos causados e permanecemos à disposição para quaisquer esclarecimentos adicionais.\n\n${signature}`,
   }
-  return customerRequest[option]
+  return customerRequest[option].replace('Meu nome é Talita', 'Aqui é {{atendente}}')
 }
 
-export function renderTicketTemplate(body: string, values: TicketValues): string {
+export function renderTicketTemplate(body: string, values: TicketValues, attendant = ''): string {
   const tokens: Record<string, string> = {
     remessa: values.remessa.trim(),
     cliente: values.cliente.trim(),
     motorista: values.motorista.trim(),
+    atendente: attendant.trim() || 'a equipe de atendimento',
     saudacao_cliente: `Caro Cliente${values.cliente.trim() ? ` ${values.cliente.trim()}` : ''}`,
     saudacao_motorista: values.motorista ? `, ${values.motorista}` : '',
     detalhes_ticket: [
@@ -248,12 +249,13 @@ export function renderTicketTemplate(body: string, values: TicketValues): string
         .filter(([, value]) => value.trim()).map(([label, value]) => `${label}: ${value}`),
     ].join('\n'),
   }
-  return body.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => Object.hasOwn(tokens, name) ? tokens[name] : placeholder)
+  return body.replace(/Meu nome é Talita(?=[, ]|$)/gi, 'Aqui é {{atendente}}')
+    .replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => Object.hasOwn(tokens, name) ? tokens[name] : placeholder)
 }
 
-export function ticketMessages(values: TicketValues, option: TicketMessageOption = 'initial', templates: TicketTemplates = {}): { driver: string; customer: string } {
+export function ticketMessages(values: TicketValues, option: TicketMessageOption = 'initial', templates: TicketTemplates = {}, attendant = ''): { driver: string; customer: string } {
   return {
-    driver: renderTicketTemplate(templates.driver ?? defaultTicketTemplate('driver'), values),
-    customer: renderTicketTemplate(templates[option] ?? defaultTicketTemplate(option), values),
+    driver: renderTicketTemplate(templates.driver ?? defaultTicketTemplate('driver'), values, attendant),
+    customer: renderTicketTemplate(templates[option] ?? defaultTicketTemplate(option), values, attendant),
   }
 }

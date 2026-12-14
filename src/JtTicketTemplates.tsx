@@ -6,12 +6,13 @@ import { loadTicketTemplates, saveTicketTemplate } from './jtTicketStore'
 type Props = {
   values: TicketValues
   option: TicketMessageOption
+  attendant: string
   onOption: (option: TicketMessageOption) => void
   onApply: (messages: ReturnType<typeof ticketMessages>) => void
   disabled: boolean
 }
 
-export default function JtTicketTemplates({ values, option, onOption, onApply, disabled }: Props) {
+export default function JtTicketTemplates({ values, option, attendant, onOption, onApply, disabled }: Props) {
   const { isAdmin } = useAccess()
   const [templates, setTemplates] = useState<TicketTemplates | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -75,7 +76,7 @@ export default function JtTicketTemplates({ values, option, onOption, onApply, d
         if (choice) onOption(choice[0])
       }}>{ticketMessageOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       <div className="jt-ticket-actions">
-        <button type="button" disabled={locked || Boolean(editor) || (!templates && !loadError)} onClick={() => onApply(ticketMessages(values, option, templates ?? {}))}>Aplicar modelo neste ticket</button>
+        <button type="button" disabled={locked || Boolean(editor) || (!templates && !loadError)} onClick={() => onApply(ticketMessages(values, option, templates ?? {}, attendant))}>Aplicar modelo neste ticket</button>
         {isAdmin && <>
           <button type="button" disabled={locked || !templates || Boolean(editor)} onClick={() => edit(option)}>Editar modelo do cliente</button>
           <button type="button" disabled={locked || !templates || Boolean(editor)} onClick={() => edit('driver')}>Editar modelo do motorista</button>
@@ -85,7 +86,7 @@ export default function JtTicketTemplates({ values, option, onOption, onApply, d
     {loadError && <p role="alert">{loadError} <button type="button" onClick={() => { setLoadError(''); setAttempt(value => value + 1) }}>Tentar carregar novamente</button></p>}
     {editor && isAdmin && <div className="jt-ticket-template-editor">
       <h3>{editor.key === 'driver' ? 'Modelo compartilhado do motorista' : `Modelo compartilhado · ${ticketMessageOptions.find(([key]) => key === editor.key)?.[1]}`}</h3>
-      <p className="jt-ticket-help">Variáveis: <code>{'{{remessa}}, {{cliente}}, {{motorista}}, {{saudacao_cliente}}, {{saudacao_motorista}}, {{detalhes_ticket}}'}</code>. Confira o resultado no ticket antes de enviar.</p>
+      <p className="jt-ticket-help">Variáveis: <code>{'{{remessa}}, {{cliente}}, {{motorista}}, {{atendente}}, {{saudacao_cliente}}, {{saudacao_motorista}}, {{detalhes_ticket}}'}</code>. Confira o resultado no ticket antes de enviar.</p>
       <label>Carregar texto do modelo (.txt UTF-8)<input type="file" accept=".txt,text/plain" disabled={locked} onChange={event => void upload(event)} /></label>
       <label>Texto do modelo<textarea value={editor.body} maxLength={6000} disabled={locked} onChange={event => setEditor({ ...editor, body: event.target.value })} /></label>
       <div className="jt-ticket-actions">

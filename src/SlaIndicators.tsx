@@ -87,6 +87,7 @@ export default function SlaIndicators({ userId = 'local' }: { userId?: string })
       <label>Relatório exportado do JMS (.xlsx, .xls, .xlsm)<input type="file" accept=".xlsx,.xls,.xlsm" disabled={busy} onChange={event => void importFile(event)} /></label>
       {fileName && <p role="status">Importado: {fileName} · {summary?.total.toLocaleString('pt-BR')} remessas</p>}
       <p>Use a exportação da tela de entregas do JMS com as colunas Número da Remessa, Tipo Problemático e Horário da entrega. A planilha F VZPA-SP é o modelo, não o arquivo exportado.</p>
+      <p><strong>Caminho para pegar o arquivo para fazer upload:</strong> <span>JMS &gt; Indicadores do negócio &gt; Prazo &gt; Entrega realizada</span></p>
       <div className="sla-input-row"><label>Data do relatório<input type="date" value={day} disabled={busy} onChange={event => { const value = event.target.value; setDay(value); if (value) setMonth(value.slice(0, 7)); setSummary(null); setFileName(''); invalidate() }} /></label>
         {summary && <p>SLA calculado: <strong>{formatSla(slaRate(summary))}</strong></p>}</div>
       <fieldset><legend>Calendário mensal de SLA</legend><label>Mês do calendário<input type="month" value={month} onChange={event => { if (event.target.value) setMonth(event.target.value) }} /></label>
