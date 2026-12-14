@@ -298,6 +298,33 @@ try {
     assert.match(pdf, /12\/12\/2026/)
     assert.doesNotMatch(pdf, /15\/09\/2026/)
 
+    tables.financial_payment_history.push({
+      id: 'legacy-paid', financial_period_id: 'p1', drop_name_snapshot: 'DROP HERDADO',
+      paid_at: '2026-09-15T12:00:00-03:00', total_receivable: 5, is_active: true,
+    })
+    await page.goto('http://127.0.0.1:5173/financeiro/pagamento-total')
+    await page.getByRole('row').filter({ hasText: 'SETEMBRO' }).getByRole('button', { name: 'Editar', exact: true }).click()
+    const totalEditor = page.getByRole('dialog', { name: 'Editar pagamento total' })
+    await totalEditor.getByLabel('Data do pagamento').fill('2026-12-14')
+    await totalEditor.getByRole('button', { name: 'Salvar alterações' }).click()
+    await page.getByRole('status').filter({ hasText: 'Total líquido e data do pagamento atualizados.' }).waitFor()
+    await page.goto('http://127.0.0.1:5173/financeiro/pagamento-detalhes')
+    await page.getByLabel('Período', { exact: true }).selectOption('SETEMBRO')
+    await page.getByLabel('Parceiro', { exact: true }).selectOption(partner)
+    const inherited = rows.filter({ hasText: 'DROP HERDADO' })
+    const overridden = rows.filter({ hasNotText: 'DROP HERDADO' })
+    await inherited.getByRole('cell', { name: '14/12/2026', exact: true }).waitFor()
+    await overridden.getByRole('cell', { name: '12/12/2026', exact: true }).waitFor()
+    const inheritedDownload = page.waitForEvent('download')
+    await inherited.getByRole('button', { name: 'Gerar PDF' }).click()
+    const inheritedPdf = await readFile(await (await inheritedDownload).path(), 'latin1')
+    assert.match(inheritedPdf, /14\/12\/2026/)
+    assert.doesNotMatch(inheritedPdf, /15\/09\/2026/)
+    tables.financial_payment_history.pop()
+    await page.reload()
+    await page.getByLabel('Período', { exact: true }).selectOption('SETEMBRO')
+    await page.getByLabel('Parceiro', { exact: true }).selectOption(partner)
+
     mailPilotRecipient = 'pilot@example.com'
     await send.click()
     await page.getByRole('status').filter({ hasText: 'MAIL_TEST_RECIPIENT' }).waitFor()

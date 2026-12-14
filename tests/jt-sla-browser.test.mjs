@@ -31,6 +31,7 @@ test('J&T indicators store the calculated daily SLA and download one combined PN
       }
     })
     await page.goto(`http://127.0.0.1:${server.address().port}`)
+    await page.getByText('JMS > Indicadores do negócio > Prazo > Entrega realizada', { exact: true }).waitFor()
     const excel = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(excel, XLSX.utils.aoa_to_sheet([
       ['Número da Remessa', 'Tipo Problemático', 'Horário da entrega'],

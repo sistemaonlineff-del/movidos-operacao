@@ -132,6 +132,7 @@ test('API checks permissions, uses saved recipient without reading current regis
   let sends = 0, reservations = 0, log = null
   let snapshotEmail = 'registered@example.com'
   let loseFinancialRead = false
+  let detailDateOverride = false
   const payload = { dropId, periodId, detailIds: [detailId], period: 'SETEMBRO', partner, subject: 'Test', body: 'Message', to: 'untrusted@example.com' }
   const invoke = async (body = payload, method = 'POST') => {
     let result
@@ -156,8 +157,9 @@ test('API checks permissions, uses saved recipient without reading current regis
         } else {
           const pdf = Buffer.from(message.attachments[0].contentBytes, 'base64').toString('latin1')
           assert.match(pdf, /^%PDF-/)
-          assert.match(pdf, /12\/12\/2026/)
-          assert.doesNotMatch(pdf, /10\/12\/2026|08\/12\/2026|DESATUALIZADO|OUTRO-WAYBILL/)
+          assert.match(pdf, detailDateOverride ? /12\/12\/2026/ : /10\/12\/2026/)
+          assert.doesNotMatch(pdf, detailDateOverride ? /10\/12\/2026/ : /12\/12\/2026/)
+          assert.doesNotMatch(pdf, /08\/12\/2026|DESATUALIZADO|OUTRO-WAYBILL/)
           assert.match(pdf, /WAYBILL-SALVO/)
         }
         if (providerFails) throw new Error('Simulated lost response')
@@ -172,7 +174,7 @@ test('API checks permissions, uses saved recipient without reading current regis
       if (url.pathname.endsWith('/financial_periods')) return Response.json([{ id: periodId, label: 'SETEMBRO', partner, payment_date: '2026-12-08', financial_view_id: 'view' }])
       if (url.pathname.endsWith('/financial_views')) return Response.json([{ id: 'view', notes: JSON.stringify({ summary: { paymentDate: '2026-12-10' } }) }])
       if (url.pathname.endsWith('/financial_drop_items')) return Response.json([])
-      if (url.pathname.endsWith('/financial_payment_history')) return Response.json([{ id: detailId, financial_period_id: periodId, drop_name_snapshot: 'DROP', drop_id: dropId, responsible: 'Davi', email: snapshotEmail, paid_at: '2026-12-12T15:00:00Z' }])
+      if (url.pathname.endsWith('/financial_payment_history')) return Response.json([{ id: detailId, financial_period_id: periodId, drop_name_snapshot: 'DROP', drop_id: dropId, responsible: 'Davi', email: snapshotEmail, paid_at: '2026-12-12T15:00:00Z', observation: JSON.stringify({ movidosClosing: { paymentDateOverride: detailDateOverride } }) }])
       if (url.pathname.endsWith('/loss_events')) {
         if (loseFinancialRead) return Response.json({ message: 'Failed to read' }, { status: 503 })
         if (url.searchParams.get('financial_period_id') === 'is.null') return Response.json([])
@@ -230,7 +232,7 @@ test('API checks permissions, uses saved recipient without reading current regis
     assert.equal(log.recipient_email, 'registered@example.com')
     assert.equal((await invoke()).body.duplicate, true)
     assert.equal(sends, 1)
-    log = null; providerFails = true
+    log = null; providerFails = true; detailDateOverride = true
     assert.equal((await invoke()).body.status, 'incerto')
     assert.equal((await invoke()).status, 409)
     assert.equal(sends, 2)

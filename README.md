@@ -28,6 +28,8 @@ Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `le
 
 ## Importacao do fechamento iMile
 
+A data de **Pagamento Total** serve de padrao para os DROPs daquele fechamento, parceiro e empresa. Os PDFs novos (baixados ou gerados para envio) usam a data atual. Uma data informada explicitamente em **Pagamento Detalhes** prevalece para aquele pagamento; limpe o campo se quiser voltar a usar a data do total. Datas antigas do historico sem essa marcacao sao usadas quando nao existe data no total.
+
 Na importacao iMile, a aba **Pagamento Total** exige uma **DataPagamento** valida para cada parceiro/CNPJ. Use uma data Excel ou `DD/MM/AAAA`, nunca `-` ou vazio. Datas invalidas bloqueiam antes de qualquer gravacao; a mensagem junto ao upload identifica a linha Excel e a empresa e fica visivel tambem no celular. Corrija a planilha e anexe novamente. Nenhuma data e preenchida automaticamente.
 
 Validacao: `node --test --test-name-pattern="closing template|closing summary|closing totals" tests/financial.test.mjs` e, com o Vite local na porta 5173, `FINANCIAL_UPLOAD_ONLY=1 npm run test:browser` (PowerShell: `$env:FINANCIAL_UPLOAD_ONLY='1'; npm run test:browser`). O teste de navegador usa planilha sintetica e banco simulado, sem importar dados reais.
