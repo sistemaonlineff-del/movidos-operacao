@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import PostalCodeLookup from './PostalCodeLookup'
-import { pixTypes, smartPixIssue, type SmartPix } from './maisEnviosCnab'
+import { pixTypes, progressiveSmartPix, type SmartPix } from './maisEnviosCnab'
 import { MAIS_ENVIOS_FIELDS, MAIS_ENVIOS_STAGES, emptyMaisEnvios, maisEnviosError,
   maisEnviosPayload, maisEnviosSearch, type MaisEnviosField, type MaisEnviosRow, type MaisEnviosValues } from './maisEnviosData'
 import './mais-envios.css'
@@ -114,7 +114,9 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
   const [notice, setNotice] = useState('')
   const [uncertain, setUncertain] = useState(false)
   const [validatePix, setValidatePix] = useState(false)
-  const pixIssue = validatePix ? smartPixIssue(values) : undefined
+  const pix = progressiveSmartPix(values)
+  const hasPix = !!values.pix_key.trim()
+  const pixIssue = validatePix ? pix.issue : undefined
   const pixFeedback = (field: keyof SmartPix) => pixIssue?.field === field ? { 'aria-invalid': true, 'aria-describedby': 'me-pix-error' } : {}
   const [history, setHistory] = useState<StageEvent[]>([])
   const [historyError, setHistoryError] = useState('')
@@ -162,12 +164,19 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
     return () => { current = false }
   }, [record, historyReload])
   const update = (field: MaisEnviosField | keyof SmartPix, value: string) => setValues(current => ({ ...current, [field]: value }))
+  const updatePixKey = (value: string) => setValues(current => {
+    if (value === current.pix_key) return current
+    return {
+      ...current, pix_key: value, pix_key_type: '',
+      pix_holder_name: '', pix_holder_document: '',
+    }
+  })
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy.current || !canWrite || loading || uncertain || (editId && !record)) return
     setError('')
     setNotice('')
-    const issue = smartPixIssue(values)
+    const issue = pix.issue
     if (issue) {
       setValidatePix(true)
       const field = event.currentTarget.elements.namedItem(issue.field)
@@ -175,7 +184,7 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
       return
     }
     let payload: MaisEnviosValues
-    try { payload = maisEnviosPayload(values) }
+    try { payload = maisEnviosPayload({ ...values, ...pix.values }) }
     catch (failure) { setError(maisEnviosError(failure)); return }
     busy.current = true
     setSaving(true)
@@ -231,16 +240,17 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
       </fieldset>
       <fieldset disabled={loading || saving || !canWrite || uncertain || Boolean(editId && !record)}>
         <legend>Pix para pagamentos</legend>
-        <p>Opcional. Para usar no CNAB, preencha os quatro campos com os dados do titular da chave. Se for telefone, basta informar o DDD e o número: o sistema inclui o +55.</p>
+        <p>Opcional. Digite a chave Pix e preencha só os dados solicitados. Se for telefone, use o DDD e o número; o sistema inclui o +55.</p>
         {pixIssue && <p id="me-pix-error" className="me-error" role="alert">{pixIssue.message}.</p>}
         <div className="me-fields">
-          <label>Tipo da chave Pix<select aria-label="Tipo da chave Pix" name="pix_key_type" {...pixFeedback('pix_key_type')} value={values.pix_key_type} onChange={event => update('pix_key_type', event.target.value)}>
+          <label>Chave Pix<input name="pix_key" {...pixFeedback('pix_key')} value={values.pix_key} maxLength={99} autoComplete="off" onChange={event => updatePixKey(event.target.value)} /></label>
+          {hasPix && !pix.inferred && <label>Tipo da chave Pix<select aria-label="Tipo da chave Pix" name="pix_key_type" {...pixFeedback('pix_key_type')} value={values.pix_key_type} onChange={event => update('pix_key_type', event.target.value)}>
             <option value="">Selecionar</option>{Object.keys(pixTypes).map(type => <option key={type}>{type}</option>)}
-          </select></label>
-          <label>Chave Pix<input name="pix_key" {...pixFeedback('pix_key')} value={values.pix_key} maxLength={99} inputMode={values.pix_key_type === 'Telefone' ? 'tel' : values.pix_key_type === 'E-mail' ? 'email' : undefined} autoComplete="off" onChange={event => update('pix_key', event.target.value)} /></label>
-          <label>Titular do Pix<input name="pix_holder_name" {...pixFeedback('pix_holder_name')} value={values.pix_holder_name} maxLength={150} autoComplete="off" onChange={event => update('pix_holder_name', event.target.value)} /></label>
-          <label>CPF/CNPJ do titular do Pix<input name="pix_holder_document" {...pixFeedback('pix_holder_document')} value={values.pix_holder_document} maxLength={22} inputMode="numeric" autoComplete="off" onChange={event => update('pix_holder_document', event.target.value)} /></label>
+          </select></label>}
+          {hasPix && pix.values.pix_key_type && <label>Titular do Pix<input name="pix_holder_name" {...pixFeedback('pix_holder_name')} value={values.pix_holder_name} maxLength={150} autoComplete="off" onChange={event => update('pix_holder_name', event.target.value)} /></label>}
+          {hasPix && pix.values.pix_key_type && !pix.documentFromKey && <label>CPF/CNPJ do titular do Pix<input name="pix_holder_document" {...pixFeedback('pix_holder_document')} value={values.pix_holder_document} maxLength={22} inputMode="numeric" autoComplete="off" onChange={event => update('pix_holder_document', event.target.value)} /></label>}
         </div>
+        {hasPix && pix.inferred && <p>Tipo da chave: <strong>{pix.values.pix_key_type}</strong>{pix.documentFromKey && ' — o documento do titular vem da própria chave.'}</p>}
       </fieldset>
       <div className="me-actions">
         {canWrite && <button type="submit" className="me-primary" disabled={loading || saving || uncertain || Boolean(editId && !record)}>{saving ? 'Salvando...' : 'Salvar cadastro'}</button>}

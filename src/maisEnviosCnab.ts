@@ -125,6 +125,26 @@ export function smartPixIssue(row: SmartPix) {
   return pix && beneficiaryProblem(pix)
 }
 
+export function progressiveSmartPix(row: SmartPix) {
+  const key = row.pix_key.trim()
+  const digits = docNumber(key)
+  const phoneNumber = phoneDigits(key)
+  const inferred: Beneficiary['type'] = email.test(key) ? 'E-mail' : uuid.test(key) ? 'Chave aleatória' :
+    /^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(key) ? 'CPF' :
+    /^\d{14}$|^\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}$/.test(key) ? 'CNPJ' :
+    phone.test(phoneNumber) || (/^\(\d{2}\)/.test(key) && phone.test(canonicalKey(key, 'Telefone'))) ? 'Telefone' : ''
+  const type = row.pix_key_type || inferred
+  const documentFromKey = type === 'CPF' || type === 'CNPJ'
+  const values = { ...row, pix_key_type: type, pix_holder_document: documentFromKey ? digits : row.pix_holder_document }
+  const issue = smartPixIssue(values)
+  return {
+    values, documentFromKey, inferred,
+    issue: documentFromKey && issue?.field === 'pix_holder_document'
+      ? { field: 'pix_key' as const, message: `A chave não é um ${type} válido. Confira o número no banco` }
+      : issue,
+  }
+}
+
 export function smartCnabPayments(rows: CnabRow[], date: string): CnabPayment[] {
   const parsed = new Date(`${date}T12:00:00Z`)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
