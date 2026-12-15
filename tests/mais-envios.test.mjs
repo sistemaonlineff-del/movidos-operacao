@@ -25,6 +25,13 @@ test('Mais Envios: seis etapas, payload restrito e validacao antes de gravar', (
   assert.equal(pix.pix_holder_name, 'Titular Teste')
   assert.throws(() => helpers.maisEnviosPayload({ ...pix, pix_holder_document: '11222333000181' }), /Pix da Smart/)
   assert.throws(() => helpers.maisEnviosPayload({ ...values, pix_key: 'pix@example.invalid' }), /tipo da chave Pix/)
+  const phonePix = { ...pix, pix_key_type: 'Telefone' }
+  for (const key of ['(11) 99999-0000', '11999990000', '5511999990000', '+55 (11) 99999-0000']) {
+    assert.equal(helpers.maisEnviosPayload({ ...phonePix, pix_key: key }).pix_key, '+5511999990000')
+  }
+  for (const key of ['99999-0000', '+1 212 555 0100', '11999990000 ramal 1']) {
+    assert.throws(() => helpers.maisEnviosPayload({ ...phonePix, pix_key: key }), /telefone brasileiro com DDD/)
+  }
   for (const etapa of [0, 7, 1.5, NaN]) assert.throws(() => helpers.maisEnviosPayload({ ...values, etapa }), /etapa valida/)
   for (const invalid of [{ smart: '' }, { cnpj: '1' }, { cep: '1' }, { uf: 'Sao Paulo' }, { email: 'invalido' }]) {
     assert.throws(() => helpers.maisEnviosPayload({ ...values, ...invalid }))
@@ -250,8 +257,8 @@ test('Mais Envios navegador: lista, filtros, CRUD sem DELETE, CEP, concorrencia,
     await page.getByLabel('Telefone', { exact: true }).fill('(11) 99999-0000')
     await page.getByLabel('Email', { exact: true }).fill('ficticio@example.test')
     await page.getByLabel('Tamanho camiseta', { exact: true }).fill('GG')
-    await page.getByLabel('Tipo da chave Pix', { exact: true }).selectOption('CPF')
-    await page.getByLabel('Chave Pix', { exact: true }).fill('529.982.247-25')
+    await page.getByLabel('Tipo da chave Pix', { exact: true }).selectOption('Telefone')
+    await page.getByLabel('Chave Pix', { exact: true }).fill('(11) 99999-0000')
     await page.getByLabel('Titular do Pix', { exact: true }).fill('Titular Teste')
     await page.getByLabel('CPF/CNPJ do titular do Pix', { exact: true }).fill('529.982.247-25')
     await page.getByLabel('CEP', { exact: true }).fill('01001-000')
@@ -266,11 +273,19 @@ test('Mais Envios navegador: lista, filtros, CRUD sem DELETE, CEP, concorrencia,
     assert.equal(await page.locator('.me-stage-concluida').count(), 2)
     assert.equal(await page.locator('.me-stage-atual').count(), 1)
     assert.equal(await page.locator('.me-stage-pendente').count(), 3)
+    const documentField = page.getByLabel('CPF/CNPJ do titular do Pix', { exact: true })
+    await documentField.fill('529.982.247-26')
+    await page.getByRole('button', { name: 'Salvar cadastro', exact: true }).click()
+    await page.getByRole('group', { name: 'Pix para pagamentos' }).getByRole('alert').filter({ hasText: 'CPF/CNPJ inválido' }).waitFor()
+    assert.equal(await documentField.getAttribute('aria-invalid'), 'true')
+    assert.equal(await documentField.evaluate(field => field === field.ownerDocument.activeElement), true)
+    assert.equal(await page.evaluate(() => __maisTest.client.state.calls.filter(call => call.operation === 'insert').length), 0)
+    await documentField.fill('529.982.247-25')
     await page.evaluate(() => { const form = document.querySelector('.me-form'); form.requestSubmit(); form.requestSubmit() })
     await page.waitForURL(/edit=/)
     await page.getByRole('region', { name: 'Historico de etapas', exact: true }).getByText('Cadastro criado', { exact: true }).waitFor()
     assert.equal(await page.getByLabel('Smart (nome)', { exact: true }).inputValue(), 'Nova smart teste')
-    assert.equal(await page.getByLabel('Chave Pix', { exact: true }).inputValue(), '52998224725')
+    assert.equal(await page.getByLabel('Chave Pix', { exact: true }).inputValue(), '+5511999990000')
     const inserted = await page.evaluate(() => __maisTest.client.state.rows.find(row => row.smart === 'Nova smart teste'))
     assert.equal(inserted.cnpj, '12345678000199'); assert.equal(inserted.cep, '01001000'); assert.equal(inserted.numero, '0010')
     assert.equal(await page.evaluate(() => __maisTest.client.state.calls.filter(call => call.operation === 'insert').length), 1)

@@ -15,6 +15,7 @@ const smartName = (value: string) => value.normalize('NFC').trim().replace(/\s+/
 const email = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const phone = /^\+55[1-9]\d{9,10}$/
+const phoneDigits = (value: string) => value.replace(/[\s().-]/g, '')
 
 function validDocument(number: string) {
   if (!/^(?:\d{11}|\d{14})$/.test(number) || /^(\d)\1+$/.test(number)) return false
@@ -44,7 +45,10 @@ export function cnabTargets(closing: MaisEnviosClosing, registrations: SmartRegi
 function canonicalKey(key: string, type: Beneficiary['type']) {
   const value = key.trim()
   if (type === 'CPF' || type === 'CNPJ') return docNumber(value)
-  if (type === 'Telefone') return value.replace(/[\s().-]/g, '')
+  if (type === 'Telefone') {
+    const number = phoneDigits(value)
+    return /^[1-9]\d{9,10}$/.test(number) ? `+55${number}` : /^55[1-9]\d{9,10}$/.test(number) ? `+${number}` : number
+  }
   return value.toLowerCase()
 }
 
@@ -69,7 +73,7 @@ function suggestion(drop: DropPix): Beneficiary {
   const type = drop.pix_key_type?.trim()
   const knownCpf = numeric.length === 11 && numeric === docNumber(drop.cpf)
   const knownCnpj = numeric.length === 14 && numeric === docNumber(drop.cnpj)
-  const inferred = email.test(key) ? 'E-mail' : uuid.test(key) ? 'Chave aleatória' : phone.test(canonicalKey(key, 'Telefone')) ? 'Telefone' : knownCnpj ? 'CNPJ' : ''
+  const inferred = email.test(key) ? 'E-mail' : uuid.test(key) ? 'Chave aleatória' : phone.test(phoneDigits(key)) ? 'Telefone' : knownCnpj ? 'CNPJ' : ''
   const resolvedType = type && Object.hasOwn(pixTypes, type) ? type as PixType : type ? '' : inferred
   return { key: canonicalKey(key, resolvedType), type: resolvedType, holder: drop.pix_holder_name?.trim() ?? '',
     document: (resolvedType === 'CPF' && knownCpf || resolvedType === 'CNPJ' && knownCnpj) && validDocument(numeric) ? numeric : '' }
@@ -97,17 +101,28 @@ export function prepareSmartCnab(targets: ReturnType<typeof cnabTargets>, drops:
   })
 }
 
-export function beneficiaryIssue({ key, type, holder, document }: Beneficiary) {
-  if (!key.trim()) return 'Cadastrar chave Pix'
-  if (!type) return 'Confirmar tipo da chave Pix'
-  if (!holder.trim()) return 'Informar titular do Pix'
-  if (holder.trim().length > 150) return 'Titular do Pix deve ter até 150 caracteres'
+function beneficiaryProblem({ key, type, holder, document }: Beneficiary): { field: keyof SmartPix; message: string } | undefined {
+  if (!key.trim()) return { field: 'pix_key', message: 'Cadastrar chave Pix' }
+  if (!type) return { field: 'pix_key_type', message: 'Confirmar tipo da chave Pix' }
+  if (!holder.trim()) return { field: 'pix_holder_name', message: 'Informar titular do Pix' }
+  if (holder.trim().length > 150) return { field: 'pix_holder_name', message: 'Titular do Pix deve ter até 150 caracteres' }
   const id = docNumber(document)
-  if (!validDocument(id)) return 'Informar CPF/CNPJ válido do titular do Pix'
+  if (!document.trim()) return { field: 'pix_holder_document', message: 'Informe o CPF ou CNPJ do titular da chave Pix' }
+  if (!validDocument(id)) return { field: 'pix_holder_document', message: 'CPF/CNPJ inválido. Confira no banco o documento do titular da chave Pix' }
   const pix = canonicalKey(key, type)
+  if (type === 'Telefone' && !phone.test(pix)) return { field: 'pix_key', message: 'Informe um telefone brasileiro com DDD, por exemplo (11) 99999-0000' }
   const valid = type === 'CPF' ? id.length === 11 && pix === id : type === 'CNPJ' ? id.length === 14 && pix === id :
     type === 'E-mail' ? pix.length <= 77 && email.test(pix) : type === 'Telefone' ? phone.test(pix) : uuid.test(pix)
-  return valid ? '' : 'Conferir a chave Pix, o tipo e o documento do titular'
+  if (!valid) return { field: 'pix_key', message: 'Conferir a chave Pix, o tipo e o documento do titular' }
+}
+
+export function beneficiaryIssue(pix: Beneficiary) {
+  return beneficiaryProblem(pix)?.message ?? ''
+}
+
+export function smartPixIssue(row: SmartPix) {
+  const pix = readSmartPix(row)
+  return pix && beneficiaryProblem(pix)
 }
 
 export function smartCnabPayments(rows: CnabRow[], date: string): CnabPayment[] {

@@ -28,7 +28,11 @@ test('Smart CNAB refuses incomplete, conflicting or inactive payees and keeps on
   assert.deepEqual(cnab.smartCnabPayments(rows.slice(0,1),'2026-12-17').map(({value,pixType,pix})=>[value,pixType,pix]),[[4.14,'03','52998224725']])
   const [email]=cnab.prepareSmartCnab(targets,[{...drop,cnpj:docs[0],pix_key:'pix@example.invalid',pix_key_type:null}])
   assert.equal(email.beneficiary.document,'')
-  assert.match(cnab.beneficiaryIssue(email.beneficiary),/CPF\/CNPJ/)
+  assert.match(cnab.beneficiaryIssue(email.beneficiary),/CPF ou CNPJ/)
+  const phone = { ...rows[0], beneficiary: { ...rows[0].beneficiary, type: 'Telefone', key: '(11) 99999-0000' } }
+  const [payment] = cnab.smartCnabPayments([phone],'2026-12-17')
+  assert.equal(payment.pixType,'01')
+  assert.equal(payment.pix,'+5511999990000')
 })
 
 test('Mais Envios code rules match VBA M_Inserir_Fechamento instead of the audio transcription',()=>{
