@@ -43,6 +43,7 @@ import { DROP_STATUSES, PARTNERS, PIX_KEY_TYPES, VEHICLE_TYPES, ZONES, normalize
 const Lista = lazy(() => import("./CadastrosLista"));
 const DropMap = lazy(() => import("./DropMap"));
 const LastMileCadastro = lazy(() => import("./LastMileCadastro"));
+const LastMileImport = lazy(() => import("./LastMileImport"));
 const MaisEnvios = lazy(() => import("./MaisEnvios"));
 const MaisEnviosFinanceiro = lazy(() => import("./MaisEnviosFinanceiro"));
 const LastMileClosing = lazy(() => import("./LastMileClosing"));
@@ -1112,6 +1113,7 @@ function App() {
         <Route path="/cadastros/last-mile" element={<Guard permission="cadastros_view"><Lista kind="last_mile" /></Guard>} />
         <Route path="/cadastros/pre-cadastros" element={<DropRegistrationReview onOpenDrop={id => { window.location.assign(`/cadastros/novo?edit=${encodeURIComponent(id)}`); }} />} />
         <Route path="/cadastros/last-mile/novo" element={<Guard permission="cadastros_create"><LastMileCadastro /></Guard>} />
+        <Route path="/last-mile-varzea/importar-motoristas" element={<Guard permission="cadastros_view"><Guard permission="cadastros_create"><LastMileImport /></Guard></Guard>} />
         <Route path="/cadastros/mais-envios" element={<Guard permission="cadastros_view"><MaisEnvios /></Guard>} />
         <Route path="/cadastros/mais-envios/novo" element={<MaisEnvios view="form" />} />
         <Route path="/financas/*" element={<FinancasGate />} />
@@ -1262,6 +1264,7 @@ function SecureLayoutInner({
     "/financeiro/jt/extravios": "J&T - Extravios",
     "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
     "/last-mile-varzea/fechamento-quinzenal": "Last Mile Várzea - Fechamento quinzenal",
+    "/last-mile-varzea/importar-motoristas": "Last Mile Várzea - Importar motoristas",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
     "/financeiro/pagamento-total": "Pagamento Total",
@@ -1348,7 +1351,7 @@ function SecureLayoutInner({
                 Last Mile Várzea <ChevronRight size={17} aria-hidden="true" className={lastMileOpen ? "nav-chevron-open" : ""} />
               </button>
               {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
-                {can("cadastros_view") && <button type="button" className={loc.pathname === "/cadastros/last-mile" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Motoristas</button>}
+                {can("cadastros_view") && <button type="button" className={["/cadastros/last-mile", "/last-mile-varzea/importar-motoristas"].includes(loc.pathname) ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Motoristas</button>}
                 {can("financeiro_view") && can("cadastros_view") && <button type="button" className={loc.pathname === "/last-mile-varzea/fechamento-quinzenal" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/fechamento-quinzenal")}>Fechamento quinzenal</button>}
                 {can("last_mile_tickets_access") && <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>}
                 {can("financeiro_view") && <>
