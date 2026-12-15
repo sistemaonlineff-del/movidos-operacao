@@ -15,7 +15,7 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
   delete process.env.MAIL_TEST_RECIPIENT
   const user='11111111-1111-4111-8111-111111111111',closingId='22222222-2222-4222-8222-222222222222'
   const closing={id:closingId,period:'Outubro',subject:'Fechamento sintetico',body:'Mensagem sintetica',rows:[{id:crypto.randomUUID(),kind:'marketplace',period:'Outubro',values:['001','Pessoa','000','pessoa@example.invalid','Smart A','AB123456789BR','Loja','2026-10-01'],originalCode:'AB123456789BR',code:'AB123456789BR',smart:'Smart A',createdAt:'2026-10-01',valueCents:0,validity:'valid',manual:null}],contacts:[{smart:'Smart A',email:'destino@example.invalid',responsible:'Pessoa sintetica',registrationId:null}]}
-  let active=true,manage=true,failProvider=false,failFinish=false
+  let active=true,manage=true,failProvider=false,failFinish=false,recipient='corrigido@example.invalid',race=false
   const logs=[],deliveries=[],requests=[]
   globalThis.fetch=async(input,init)=>{
     const url=new URL(typeof input==='string'?input:input.url??String(input))
@@ -26,8 +26,10 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
       if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role:'operador',is_active:active}])
       if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
+      if(url.pathname==='/rest/v1/mais_envios_mail_recipients')return Response.json([{recipient}])
       assert.equal(url.pathname,'/rest/v1/mais_envios_closing_mail')
       if(method==='POST'){
+        if(race)return Response.json({code:'40001'},{status:500})
         if(logs.length)return Response.json({code:'23505'},{status:409})
         logs.push({id:crypto.randomUUID(),...body});return Response.json(logs[0],{status:201})
       }
@@ -43,10 +45,10 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     deliveries.push(body.message)
     return new Response(null,{status:202})
   }
-  const invoke=async(auth=true)=>{
+  const invoke=async(auth=true,expectedRecipient=recipient)=>{
     let status,payload
     const res={setHeader(){},status(value){status=value;return this},json(value){payload=value;return this}}
-    await handler({method:'POST',headers:auth?{authorization:'Bearer synthetic'}:{},body:{closingId,smart:'smart a',email:'attacker@example.invalid',pdf:'forged'}},res)
+    await handler({method:'POST',headers:auth?{authorization:'Bearer synthetic'}:{},body:{closingId,smart:'smart a',expectedRecipient,email:'attacker@example.invalid',pdf:'forged'}},res)
     return{status,payload}
   }
   try{
@@ -55,10 +57,13 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     active=true;manage=false;assert.equal((await invoke()).status,403)
     manage=true;process.env.MAIL_TEST_RECIPIENT='other@example.invalid';assert.equal((await invoke()).status,403);assert.equal(logs.length,0)
     delete process.env.MAIL_TEST_RECIPIENT
+    assert.equal((await invoke(true,'destino@example.invalid')).status,409)
+    race=true;assert.equal((await invoke()).status,409);race=false
+    assert.equal(deliveries.length,0);assert.equal(logs.length,0)
     const attempts=await Promise.all([invoke(),invoke()])
     assert.ok(attempts.every(attempt=>[200,409].includes(attempt.status)))
     assert.equal(deliveries.length,1);assert.equal(logs.length,1)
-    assert.equal(deliveries[0].toRecipients[0].emailAddress.address,'destino@example.invalid')
+    assert.equal(deliveries[0].toRecipients[0].emailAddress.address,recipient)
     assert.ok(Buffer.from(deliveries[0].attachments[0].contentBytes,'base64').subarray(0,5).equals(Buffer.from('%PDF-')))
     assert.equal((await invoke()).payload.duplicate,true);assert.equal(deliveries.length,1)
     logs.length=0;failProvider=true

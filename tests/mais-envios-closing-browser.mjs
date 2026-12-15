@@ -14,7 +14,7 @@ const browser=await chromium.launch({channel:'msedge',headless:true})
 const diagnostics=[]
 async function fixture({mobile=false,manage=true,cadastros=manage,active=true,source=[]}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
-  const state={records:structuredClone(source),logs:[],writes:[],sends:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
+  const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
   await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user,jwt})
   await context.routeWebSocket('**/*',socket=>{if(new URL(socket.url()).origin===origin.replace('http:','ws:'))socket.connectToServer();else socket.close()})
   await context.route('**/*',async route=>{
@@ -37,6 +37,16 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,so
           return json(state.drops??[])
         }
         if(table==='mais_envios_closing_mail')return json(state.logs)
+        if(table==='mais_envios_mail_recipients')return json(state.recipients)
+        if(table==='save_mais_envios_mail_recipient'){
+          const body=request.postDataJSON()
+          assert.ok(manage)
+          assert.equal(body.p_closing_id,state.records[0].id)
+          assert.equal(body.p_smart_key,'smart b')
+          assert.equal(body.p_expected,'')
+          state.recipients.push({smart_key:body.p_smart_key,recipient:body.p_recipient})
+          return json(body.p_recipient)
+        }
         assert.equal(table,'mais_envios_closings','No other business tables may be read or changed')
         if(request.method()==='POST'){
           assert.ok(manage)
@@ -59,6 +69,7 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,so
         assert.ok(active&&manage);assert.equal(request.headers().authorization,`Bearer ${jwt}`)
         const payload=request.postDataJSON(),closing=state.records.find(row=>row.id===payload.closingId)
         assert.ok(closing);assert.equal(payload.smart,'Smart A')
+        assert.equal(payload.expectedRecipient,'a@example.invalid')
         state.sends.push(payload)
         state.logs.push({smart_key:'smart a',status:'aceito'})
         return json({status:'aceito',duplicate:false})
@@ -148,6 +159,7 @@ try{
   const zip=await download(page,page.getByRole('button',{name:'PDFs (ZIP)',exact:true}));assert.equal(zip.subarray(0,2).toString(),'PK')
   const eml=await download(page,page.getByRole('button',{name:'Rascunho Smart A',exact:true}));assert.ok(eml.toString().includes('X-Unsent: 1'));assert.ok(eml.toString().includes('To: a@example.invalid'));assert.ok(eml.toString().includes('application/pdf'));assert.equal(state.sends.length,0)
   state.loseInsert=true;page.once('dialog',dialog=>dialog.accept())
+  await page.getByLabel('E-mail Smart B',{exact:true}).fill('')
   await page.getByRole('button',{name:'Confirmar fechamento',exact:true}).click()
   await page.getByRole('status').filter({hasText:'Fechamento confirmado.'}).waitFor()
   assert.equal(state.records.length,1);assert.equal(state.writes.length,1)
@@ -181,7 +193,16 @@ try{
   assert.equal(state.sends.length,0)
   await page.getByText('Contatos e e-mail do fechamento',{exact:true}).click()
   assert.equal(await page.getByLabel('E-mail Smart A',{exact:true}).inputValue(),'a@example.invalid')
-  assert.equal(await page.getByLabel('E-mail Smart A',{exact:true}).isDisabled(),true)
+  const smartB=page.locator('fieldset').filter({has:page.getByLabel('E-mail Smart B',{exact:true})})
+  await smartB.getByText('Sugestao do cadastro. Confira antes de salvar.').waitFor()
+  assert.equal(await smartB.getByLabel('E-mail Smart B',{exact:true}).inputValue(),'b@example.invalid')
+  assert.equal(await page.getByRole('button',{name:'Enviar e-mail Smart B',exact:true}).isDisabled(),true)
+  await smartB.getByRole('button',{name:'Salvar e-mail'}).click()
+  await page.getByRole('status').filter({hasText:'Destinatario salvo.'}).waitFor()
+  assert.equal(state.sends.length,0)
+  await page.reload();await page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
+  const correctedDraft=await download(page,page.getByRole('button',{name:'Rascunho Smart B',exact:true}))
+  assert.match(correctedDraft.toString(),/To: b@example.invalid/)
   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Enviar e-mail Smart A',exact:true}).click()
   await page.getByRole('status').filter({hasText:'E-mail aceito pelo provedor'}).waitFor()
   assert.equal(state.sends.length,1);assert.equal(await page.getByRole('button',{name:'Enviar e-mail Smart A',exact:true}).isDisabled(),true)
