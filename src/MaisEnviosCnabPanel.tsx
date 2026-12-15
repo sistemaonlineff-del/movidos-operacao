@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { downloadCnabPayments } from './cnabInter'
-import { beneficiaryIssue, cnabTargets, pixTypes, prepareSmartCnab, smartCnabPayments, type Beneficiary, type CnabRow, type DropPix, type SmartRegistration } from './maisEnviosCnab'
+import { beneficiaryIssue, cnabTargets, fallbackDropCnabDocuments, pixTypes, prepareSmartCnab, smartCnabPayments, type Beneficiary, type CnabRow, type DropPix, type SmartRegistration } from './maisEnviosCnab'
 import type { MaisEnviosClosing } from './maisEnviosClosing'
 import { maisEnviosMoney } from './maisEnviosReport'
 
@@ -11,13 +11,13 @@ async function loadRows(closing: MaisEnviosClosing) {
   const db = supabase
   const registrations: SmartRegistration[] = []
   for (let offset = 0; ; offset += 100) {
-    const { data, error } = await db.from('mais_envios_registrations').select('id,smart,cnpj').order('id').range(offset, offset + 99)
+    const { data, error } = await db.from('mais_envios_registrations').select('id,smart,cnpj,pix_key,pix_key_type,pix_holder_name,pix_holder_document').order('id').range(offset, offset + 99)
     if (error) throw error
     registrations.push(...data)
     if (data.length < 100) break
   }
   const targets = cnabTargets(closing, registrations)
-  const docs = [...new Set(targets.map(target => target.cnpj).filter(Boolean))]
+  const docs = fallbackDropCnabDocuments(targets)
   const drops: DropPix[] = []
   for (let start = 0; start < docs.length; start += 5) {
     // Match the complete CNPJ, including legacy formatted values, without reading unrelated Pix data.
@@ -77,7 +77,7 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
     {rows && !rows.length && <p>Nenhuma Smart a pagar neste fechamento.</p>}
     {!!rows?.length && <>
       <p role="status"><strong>{rows.length} Smart(s) · {maisEnviosMoney(total)} · {pending} pendência(s)</strong></p>
-      {pending > 0 && <p>Para corrigir o cadastro de origem, confira o vínculo em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e o Pix em <Link to="/cadastros">Cadastros Drop off</Link>. Depois, atualize a prévia. Também dá para completar aqui com os dados confirmados do titular, sem alterar os cadastros.</p>}
+      {pending > 0 && <p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Se não houver um cadastro correspondente, confira o nome da Smart ou complete os dados do titular só nesta prévia.</p>}
       <div className="mef-contact-grid">{rows.map((row, index) => {
         const issue = beneficiaryIssue(row.beneficiary)
         const { key, type, holder, document } = row.beneficiary

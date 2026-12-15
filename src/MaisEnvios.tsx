@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import PostalCodeLookup from './PostalCodeLookup'
+import { pixTypes, type SmartPix } from './maisEnviosCnab'
 import { MAIS_ENVIOS_FIELDS, MAIS_ENVIOS_STAGES, emptyMaisEnvios, maisEnviosError,
   maisEnviosPayload, maisEnviosSearch, type MaisEnviosField, type MaisEnviosRow, type MaisEnviosValues } from './maisEnviosData'
 import './mais-envios.css'
@@ -52,7 +53,7 @@ function MaisEnviosList({ canCreate, canEdit }: { canCreate: boolean; canEdit: b
     void (async () => {
       try {
         if (!supabase) throw new Error('Nao foi possivel conectar ao sistema.')
-        let query = supabase.from(TABLE).select('*', { count: 'exact' })
+        let query = supabase.from(TABLE).select('id,smart,cnpj,responsavel,telefone,email,cidade,uf,etapa', { count: 'exact' })
         const expression = maisEnviosSearch(filters.search)
         if (expression) query = query.or(expression)
         if (filters.etapa) query = query.eq('etapa', Number(filters.etapa))
@@ -157,7 +158,7 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
     })()
     return () => { current = false }
   }, [record, historyReload])
-  const update = (field: MaisEnviosField, value: string) => setValues(current => ({ ...current, [field]: value }))
+  const update = (field: MaisEnviosField | keyof SmartPix, value: string) => setValues(current => ({ ...current, [field]: value }))
   async function save(event: FormEvent) {
     event.preventDefault()
     if (busy.current || !canWrite || loading || uncertain || (editId && !record)) return
@@ -215,6 +216,18 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
           {(['endereco', 'numero', 'complemento', 'bairro', 'cidade', 'uf'] as const).map(field =>
             <label key={field}>{labels[field]}<input name={field} value={values[field]} maxLength={field === 'uf' ? 2 : 300}
               onChange={event => update(field, event.target.value)} /></label>)}
+        </div>
+      </fieldset>
+      <fieldset disabled={loading || saving || !canWrite || uncertain || Boolean(editId && !record)}>
+        <legend>Pix para pagamentos</legend>
+        <p>Opcional. Para usar no CNAB, preencha os quatro campos com os dados confirmados do titular. O CPF/CNPJ do titular pode ser diferente do CNPJ da Smart. Para telefone, informe +55 e o DDD.</p>
+        <div className="me-fields">
+          <label>Tipo da chave Pix<select aria-label="Tipo da chave Pix" name="pix_key_type" value={values.pix_key_type} onChange={event => update('pix_key_type', event.target.value)}>
+            <option value="">Selecionar</option>{Object.keys(pixTypes).map(type => <option key={type}>{type}</option>)}
+          </select></label>
+          <label>Chave Pix<input name="pix_key" value={values.pix_key} maxLength={99} autoComplete="off" onChange={event => update('pix_key', event.target.value)} /></label>
+          <label>Titular do Pix<input name="pix_holder_name" value={values.pix_holder_name} maxLength={150} autoComplete="off" onChange={event => update('pix_holder_name', event.target.value)} /></label>
+          <label>CPF/CNPJ do titular do Pix<input name="pix_holder_document" value={values.pix_holder_document} maxLength={22} inputMode="numeric" autoComplete="off" onChange={event => update('pix_holder_document', event.target.value)} /></label>
         </div>
       </fieldset>
       <div className="me-actions">

@@ -1,3 +1,5 @@
+import { smartPixPayload, type SmartPix } from './maisEnviosCnab'
+
 export const MAIS_ENVIOS_STAGES = [
   'Dados enviados para gerar contrato',
   'Contrato gerado aguardando assinatura',
@@ -13,14 +15,15 @@ export const MAIS_ENVIOS_FIELDS = [
 ] as const
 
 export type MaisEnviosField = typeof MAIS_ENVIOS_FIELDS[number]
-export type MaisEnviosValues = Record<MaisEnviosField, string> & { etapa: number }
+export type MaisEnviosValues = Record<MaisEnviosField, string> & SmartPix & { etapa: number }
 export type MaisEnviosRow = MaisEnviosValues & {
   id: string; created_at: string; updated_at: string; created_by: string | null
 }
 
 export function emptyMaisEnvios(): MaisEnviosValues {
   return { etapa: 1, cnpj: '', smart: '', responsavel: '', telefone: '', email: '',
-    endereco: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', cep: '', tamanho_camiseta: '' }
+    endereco: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', cep: '', tamanho_camiseta: '',
+    pix_key: '', pix_key_type: '', pix_holder_name: '', pix_holder_document: '' }
 }
 
 export function maisEnviosPayload(values: MaisEnviosValues): MaisEnviosValues {
@@ -37,7 +40,7 @@ export function maisEnviosPayload(values: MaisEnviosValues): MaisEnviosValues {
   if (payload.cep && !/^\d{8}$/.test(payload.cep)) throw new Error('Informe um CEP com 8 digitos.')
   if (payload.uf && !/^[A-Z]{2}$/.test(payload.uf)) throw new Error('Informe a UF com duas letras.')
   if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) throw new Error('Informe um email valido.')
-  return payload
+  return { ...payload, ...smartPixPayload(values) }
 }
 
 export function maisEnviosSearch(search: string): string {
