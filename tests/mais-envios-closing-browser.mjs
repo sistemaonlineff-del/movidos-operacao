@@ -173,7 +173,7 @@ try{
   state.drops=[{cnpj:'11.222.333/0001-81',cpf:null,pix_key:'pix@example.invalid',pix_holder_name:'Titular A',pix_key_type:null,is_active:true}]
   const cnab=page.getByRole('region',{name:'CNAB Banco Inter'})
   await cnab.getByRole('button',{name:'Preparar CNAB'}).click()
-  await cnab.getByText('Pendente: Informar CPF/CNPJ válido do titular do Pix',{exact:true}).waitFor()
+  await cnab.getByText('Pendente: Informe o CPF ou CNPJ do titular da chave Pix',{exact:true}).waitFor()
   assert.equal(await cnab.locator('fieldset').count(),1)
   assert.equal(await cnab.getByLabel('Chave Pix',{exact:true}).inputValue(),'pix@example.invalid')
   assert.equal(await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).inputValue(),'')

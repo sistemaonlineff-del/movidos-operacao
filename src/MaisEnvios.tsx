@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import PostalCodeLookup from './PostalCodeLookup'
-import { pixTypes, type SmartPix } from './maisEnviosCnab'
+import { pixTypes, smartPixIssue, type SmartPix } from './maisEnviosCnab'
 import { MAIS_ENVIOS_FIELDS, MAIS_ENVIOS_STAGES, emptyMaisEnvios, maisEnviosError,
   maisEnviosPayload, maisEnviosSearch, type MaisEnviosField, type MaisEnviosRow, type MaisEnviosValues } from './maisEnviosData'
 import './mais-envios.css'
@@ -113,6 +113,9 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [uncertain, setUncertain] = useState(false)
+  const [validatePix, setValidatePix] = useState(false)
+  const pixIssue = validatePix ? smartPixIssue(values) : undefined
+  const pixFeedback = (field: keyof SmartPix) => pixIssue?.field === field ? { 'aria-invalid': true, 'aria-describedby': 'me-pix-error' } : {}
   const [history, setHistory] = useState<StageEvent[]>([])
   const [historyError, setHistoryError] = useState('')
   const [reload, setReload] = useState(0)
@@ -134,7 +137,7 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
         if (failure) throw failure
         if (!current) return
         if (!data && editId) throw new Error('Cadastro nao encontrado ou sem acesso.')
-        if (data) { setRecord(data as MaisEnviosRow); setValues(maisEnviosPayload(data as MaisEnviosRow)) }
+        if (data) { setRecord(data as MaisEnviosRow); setValues(maisEnviosPayload(data as MaisEnviosRow)); setValidatePix(false) }
         setUncertain(false)
         if (!editId && data) navigate(`${BASE}/novo?edit=${encodeURIComponent(data.id)}`, { replace: true })
       } catch (failure) { if (current) setError(maisEnviosError(failure)) }
@@ -159,11 +162,18 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
     return () => { current = false }
   }, [record, historyReload])
   const update = (field: MaisEnviosField | keyof SmartPix, value: string) => setValues(current => ({ ...current, [field]: value }))
-  async function save(event: FormEvent) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy.current || !canWrite || loading || uncertain || (editId && !record)) return
     setError('')
     setNotice('')
+    const issue = smartPixIssue(values)
+    if (issue) {
+      setValidatePix(true)
+      const field = event.currentTarget.elements.namedItem(issue.field)
+      if (field instanceof HTMLElement) field.focus()
+      return
+    }
     let payload: MaisEnviosValues
     try { payload = maisEnviosPayload(values) }
     catch (failure) { setError(maisEnviosError(failure)); return }
@@ -179,6 +189,7 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
       if (!data) throw new Error('O cadastro mudou ou a permissao foi alterada. Recarregue antes de salvar novamente.')
       setRecord(data as MaisEnviosRow)
       setValues(maisEnviosPayload(data as MaisEnviosRow))
+      setValidatePix(false)
       setNotice('Cadastro salvo.')
       if (!editId) navigate(`${BASE}/novo?edit=${encodeURIComponent(data.id)}`, { replace: true })
     } catch (failure) {
@@ -220,14 +231,15 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
       </fieldset>
       <fieldset disabled={loading || saving || !canWrite || uncertain || Boolean(editId && !record)}>
         <legend>Pix para pagamentos</legend>
-        <p>Opcional. Para usar no CNAB, preencha os quatro campos com os dados confirmados do titular. O CPF/CNPJ do titular pode ser diferente do CNPJ da Smart. Para telefone, informe +55 e o DDD.</p>
+        <p>Opcional. Para usar no CNAB, preencha os quatro campos com os dados do titular da chave. Se for telefone, basta informar o DDD e o número: o sistema inclui o +55.</p>
+        {pixIssue && <p id="me-pix-error" className="me-error" role="alert">{pixIssue.message}.</p>}
         <div className="me-fields">
-          <label>Tipo da chave Pix<select aria-label="Tipo da chave Pix" name="pix_key_type" value={values.pix_key_type} onChange={event => update('pix_key_type', event.target.value)}>
+          <label>Tipo da chave Pix<select aria-label="Tipo da chave Pix" name="pix_key_type" {...pixFeedback('pix_key_type')} value={values.pix_key_type} onChange={event => update('pix_key_type', event.target.value)}>
             <option value="">Selecionar</option>{Object.keys(pixTypes).map(type => <option key={type}>{type}</option>)}
           </select></label>
-          <label>Chave Pix<input name="pix_key" value={values.pix_key} maxLength={99} autoComplete="off" onChange={event => update('pix_key', event.target.value)} /></label>
-          <label>Titular do Pix<input name="pix_holder_name" value={values.pix_holder_name} maxLength={150} autoComplete="off" onChange={event => update('pix_holder_name', event.target.value)} /></label>
-          <label>CPF/CNPJ do titular do Pix<input name="pix_holder_document" value={values.pix_holder_document} maxLength={22} inputMode="numeric" autoComplete="off" onChange={event => update('pix_holder_document', event.target.value)} /></label>
+          <label>Chave Pix<input name="pix_key" {...pixFeedback('pix_key')} value={values.pix_key} maxLength={99} inputMode={values.pix_key_type === 'Telefone' ? 'tel' : values.pix_key_type === 'E-mail' ? 'email' : undefined} autoComplete="off" onChange={event => update('pix_key', event.target.value)} /></label>
+          <label>Titular do Pix<input name="pix_holder_name" {...pixFeedback('pix_holder_name')} value={values.pix_holder_name} maxLength={150} autoComplete="off" onChange={event => update('pix_holder_name', event.target.value)} /></label>
+          <label>CPF/CNPJ do titular do Pix<input name="pix_holder_document" {...pixFeedback('pix_holder_document')} value={values.pix_holder_document} maxLength={22} inputMode="numeric" autoComplete="off" onChange={event => update('pix_holder_document', event.target.value)} /></label>
         </div>
       </fieldset>
       <div className="me-actions">
