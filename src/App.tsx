@@ -45,6 +45,7 @@ const DropMap = lazy(() => import("./DropMap"));
 const LastMileCadastro = lazy(() => import("./LastMileCadastro"));
 const MaisEnvios = lazy(() => import("./MaisEnvios"));
 const MaisEnviosFinanceiro = lazy(() => import("./MaisEnviosFinanceiro"));
+const LastMileClosing = lazy(() => import("./LastMileClosing"));
 const SlaIndicators = lazy(() => import("./SlaIndicators"));
 const JtDispatch = lazy(() => import("./JtDispatch"));
 const JtMonitoring = lazy(() => import("./JtMonitoring"));
@@ -1115,6 +1116,7 @@ function App() {
         <Route path="/cadastros/mais-envios/novo" element={<MaisEnvios view="form" />} />
         <Route path="/financas/*" element={<FinancasGate />} />
         <Route path="/financeiro/mais-envios/*" element={<Guard permission="financeiro_view"><MaisEnviosFinanceiro /></Guard>} />
+        <Route path="/last-mile-varzea/fechamento-quinzenal" element={<Guard permission="financeiro_view"><Guard permission="cadastros_view"><LastMileClosing /></Guard></Guard>} />
         <Route path="/financeiro/notas-fiscais" element={<Guard permission="financeiro_view"><FinancialInvoices /></Guard>} />
         <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
         <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators key={userId} userId={userId} /></Guard>} />
@@ -1259,6 +1261,7 @@ function SecureLayoutInner({
     "/financeiro/jt/pagamento-detalhes": "J&T - Pagamento Detalhes",
     "/financeiro/jt/extravios": "J&T - Extravios",
     "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
+    "/last-mile-varzea/fechamento-quinzenal": "Last Mile Várzea - Fechamento quinzenal",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
     "/financeiro/pagamento-total": "Pagamento Total",
@@ -1346,6 +1349,7 @@ function SecureLayoutInner({
               </button>
               {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
                 {can("cadastros_view") && <button type="button" className={loc.pathname === "/cadastros/last-mile" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Motoristas</button>}
+                {can("financeiro_view") && can("cadastros_view") && <button type="button" className={loc.pathname === "/last-mile-varzea/fechamento-quinzenal" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/fechamento-quinzenal")}>Fechamento quinzenal</button>}
                 {can("last_mile_tickets_access") && <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>}
                 {can("financeiro_view") && <>
                   <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
