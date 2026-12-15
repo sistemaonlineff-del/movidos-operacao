@@ -1,13 +1,14 @@
 import { DataRow, date, number, paymentDetailFields, round } from './financialData'
+import { closingCarrier, type FinancialScope } from './financialScope'
 
-export async function createPaymentDetailsWorkbook(rows: DataRow[]) {
+export async function createPaymentDetailsWorkbook(rows: DataRow[], scope: FinancialScope = 'imile') {
   const XLSX = await import('xlsx')
   const workbook = XLSX.utils.book_new()
   const total = paymentDetailFields.map(([field, , type], index) => index === 0
     ? `Total filtrado · ${rows.length} registro(s)`
     : type === 'number' && field !== 'unit' ? round(rows.reduce((sum, row) => sum + number(row[field]), 0)) : '')
   const sheet = XLSX.utils.aoa_to_sheet([
-    paymentDetailFields.map(([, title]) => title), total,
+    paymentDetailFields.map(([, title]) => title.replace('iMile', closingCarrier(scope))), total,
     ...rows.map(row => paymentDetailFields.map(([field, , type]) => type === 'number'
       ? number(row[field]) : type === 'date' ? date(row[field]) : String(row[field] || '—'))),
   ])
@@ -24,9 +25,9 @@ export async function createPaymentDetailsWorkbook(rows: DataRow[]) {
   return workbook
 }
 
-export async function downloadPaymentDetailsExcel(rows: DataRow[]) {
+export async function downloadPaymentDetailsExcel(rows: DataRow[], scope: FinancialScope = 'imile') {
   const XLSX = await import('xlsx')
-  XLSX.writeFile(await createPaymentDetailsWorkbook(rows), 'pagamento-detalhes.xlsx')
+  XLSX.writeFile(await createPaymentDetailsWorkbook(rows, scope), scope === 'jt' ? 'pagamento-detalhes-jt.xlsx' : 'pagamento-detalhes.xlsx')
 }
 
 export async function downloadExcel(filename: string, sheetName: string, rows: Record<string, unknown>[]) {

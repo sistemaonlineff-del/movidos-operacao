@@ -1,14 +1,15 @@
 // @ts-nocheck
 import { ChangeEvent, useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useAccess } from './access'
 import DashboardNotes from './DashboardNotes'
 import * as XLSX from 'xlsx'
 import { allocateClosingPackages, buildDetails, buildTotals, closingOperators, closingWindow, financialPartner, notes } from './financialData'
-import { readFinancialRows } from './financialStore'
+import { readFinancialRows as readScopedRows } from './financialStore'
+import { closingCarrier, closingPartner, financialTable, type FinancialScope } from './financialScope'
 import { supabase } from './lib/supabase'
 import { normalizePartner } from './dropOptions'
-import { closingIdentity, downloadClosingTemplate, readClosingSummary } from './closingSpreadsheet'
+import { closingIdentity, downloadClosingTemplate as downloadScopedTemplate, readClosingSummary } from './closingSpreadsheet'
 
 type Row = Record<string, unknown>
 type View = { id:string; title:string; source_file_name:string; source_rows:number; import_status:string; created_at:string; notes?:string|null }
@@ -43,7 +44,11 @@ const hasInvalidRows=(closing:Row[],losses:Row[])=>closing.some(row=>!required(r
 const money=(value:unknown)=>number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const reimbursementFromNotes=(notes:string|null|undefined)=>{try{const parsed=JSON.parse(notes??'{}');return number(parsed.reimbursement ?? parsed.summary?.reimbursement)}catch{return 0}}
 
-export default function Financeiro(){
+export default function Financeiro({scope='imile'}:{scope?:FinancialScope}){
+  const table=(name:string)=>financialTable(name,scope)
+  const readFinancialRows=(name:string)=>readScopedRows(name,scope)
+  const carrier=closingCarrier(scope)
+  const downloadClosingTemplate=(period:string)=>downloadScopedTemplate(period,scope)
   const {can,isAdmin}=useAccess()
   const location=useLocation()
   const canManage=can('financeiro_manage')
@@ -85,7 +90,7 @@ export default function Financeiro(){
     const byId=new Map(periods.map(period=>[period.id,period]))
     let from=0, rows:Row[]=[]
     while(true){
-      const {data,error}=await supabase.from('financial_drop_items').select('financial_period_id,drop_name_snapshot,unit_value,created_at').eq('is_active',true).gt('unit_value',0).order('created_at',{ascending:false}).range(from,from+999)
+      const {data,error}=await supabase.from(table('financial_drop_items')).select('financial_period_id,drop_name_snapshot,unit_value,created_at').eq('is_active',true).gt('unit_value',0).order('created_at',{ascending:false}).range(from,from+999)
       if(error)throw error
       rows=rows.concat((data??[]) as Row[])
       if((data??[]).length<1000)break
@@ -97,8 +102,8 @@ export default function Financeiro(){
   }
   const refresh=async()=>{
     if(!supabase)return
-    const {data,error}=await supabase.from('financial_views').select('*').eq('is_active',true).order('created_at',{ascending:false})
-    if(error){setMessage('Execute a migração financeira no Supabase antes de usar este módulo.');return}
+    const {data,error}=await supabase.from(table('financial_views')).select('*').eq('is_active',true).order('created_at',{ascending:false})
+    if(error){setMessage(scope==='jt'?'Não foi possível consultar o fechamento J&T. Confira o acesso e aplique o SQL 20261215010000_jt_financial_closing.sql.':'Execute a migração financeira no Supabase antes de usar este módulo.');return}
     setViews(data??[])
     await loadGeneral()
   }
@@ -137,7 +142,7 @@ export default function Financeiro(){
     if(!view||!viewAction)return
     actionRunning.current=true;setBusy(true)
     try{
-      const {error}=await supabase.rpc('change_financial_view',{view_id:view.id,expected_title:view.title,action:viewAction,reason:actionReason,new_title:viewAction==='rename'?newTitle.trim():null})
+      const {error}=await supabase.rpc(scope==='jt'?'jt_change_financial_view':'change_financial_view',{view_id:view.id,expected_title:view.title,action:viewAction,reason:actionReason,new_title:viewAction==='rename'?newTitle.trim():null})
       if(error)throw error
       setViewAction(null);setSelected('');setDetails([]);setViewPeriods([]);setViewLosses([]);setViewTotals([])
       await refresh();setMessage(viewAction==='rename'?'Período corrigido sem reimportar valores.':'View excluída dos totais. Histórico preservado.')
@@ -147,7 +152,7 @@ export default function Financeiro(){
     if(!supabase||!canManage||busy)return
     const view=views.find(view=>view.id===selected);if(!view)return
     setBusy(true)
-    let query=supabase.from('financial_views').update({notes:JSON.stringify({...notes(view.notes),annotation:viewNote})}).eq('id',view.id).eq('is_active',true)
+    let query=supabase.from(table('financial_views')).update({notes:JSON.stringify({...notes(view.notes),annotation:viewNote})}).eq('id',view.id).eq('is_active',true)
     query=view.notes==null?query.is('notes',null):query.eq('notes',view.notes)
     const result=await query.select('id')
     setBusy(false)
@@ -178,6 +183,7 @@ export default function Financeiro(){
       }
       const closingForPeriod=close.map(row=>({...row,Periodo:period,Parceiro:normalizePartner(text(row.Parceiro)),CNPJReferencia:referenceCnpj(row.CNPJReferencia)}) as Row)
       const lossesForPeriod=loss.map(row=>({...row,Periodo:period,Parceiro:normalizePartner(text(row.Parceiro)),CNPJReferencia:referenceCnpj(row.CNPJReferencia)}) as Row)
+      if(scope==='jt'&&[...closingForPeriod,...lossesForPeriod].some(row=>row.Parceiro!==closingPartner(scope)))throw new Error('Este fechamento é exclusivo da J&T. Use J&T EXPRESS LTDA na coluna Parceiro de todas as abas.')
       const invalid=closingForPeriod.filter(row=>!required(row,['Periodo','Parceiro','Drop','CNPJReferencia'])||!validReferenceCnpj(row.CNPJReferencia)||!text(row.QuantidadePacote)||number(row.QuantidadePacote)<0).length+lossesForPeriod.filter(row=>!required(row,['Periodo','Parceiro','Drop','CNPJReferencia'])||!validReferenceCnpj(row.CNPJReferencia)||(text(row.DataRecebimento)&&!excelDate(row.DataRecebimento))).length
       const references=[...new Map([...closingForPeriod,...lossesForPeriod].map(row=>[closingIdentity(row.Parceiro,row.CNPJReferencia),{partner:text(row.Parceiro),referenceCnpj:referenceCnpj(row.CNPJReferencia)}])).values()]
       const summary=readClosingSummary(workbook,references,period)
@@ -189,7 +195,7 @@ export default function Financeiro(){
   }
   const chooseHistory=async(event:ChangeEvent<HTMLInputElement>)=>{
     const file=event.target.files?.[0]
-    if(!file||!supabase||!isAdmin||busy)return
+    if(!file||!supabase||!isAdmin||busy||scope==='jt')return
     if(!confirm('Esta ação desativa TODAS as Views financeiras, fechamentos e extravios atuais e substitui a base ativa pelos dados deste arquivo. Não use para um novo fechamento ou para corrigir somente uma quinzena. Deseja continuar?')){event.target.value='';return}
     setBusy(true);setMessage('Lendo e substituindo a base histórica...')
     try{
@@ -238,7 +244,7 @@ export default function Financeiro(){
         ['financial_drop_items','financial_period_id,drop_name_snapshot,quantity_packages,unit_value,reimbursement,is_active,created_at,registration_snapshot'],
         ['loss_events','financial_period_id,drop_id,partner,period_label,drop_name_snapshot,waybill,label_code,bag_code,status,seller,received_at,amount,observation'],
       ]){
-        const {error}=await supabase.from(table).select(columns).limit(0)
+        const {error}=await supabase.from(financialTable(table,scope)).select(columns).limit(0)
         if(error){
           const migration=['42703','PGRST204'].includes(error.code)?text(error.message).includes('registration_snapshot')?' Execute no Supabase a migração 20261014120000_financial_registration_snapshots.sql e tente novamente.':text(error.message).includes('logistics_partner')?' Execute no Supabase a migração 20260917130000_prepare_financial_logistics_columns.sql e tente novamente.':'':''
           throw {message:`${text(error.message)||'Estrutura indisponível.'}${migration}`,code:error.code}
@@ -252,6 +258,10 @@ export default function Financeiro(){
       const identify=row=>`${dropKey(row.Drop)}|${closingIdentity(row.Parceiro,row.CNPJReferencia)}`
       const resolutionMode=confirmed?.useCurrentActive??useCurrentActive
       const operators=new Map([...sourceClosing,...sourceLosses].map(row=>[identify(row),closingOperators(row.Drop,row.Parceiro,registrations,window.start,window.end,agreedByDrop.get(identify(row))??0,{useCurrentActive:resolutionMode})]))
+      if(scope==='jt')for(const entries of operators.values())for(const entry of entries){
+        const registration=registrations.find(row=>row.id===entry.registration_snapshot.dropId)
+        if(registration?.weekly_package_value==null||!Number.isFinite(Number(registration.weekly_package_value))||Number(registration.weekly_package_value)<0)throw new Error(`Preencha um valor por pacote semanal válido no cadastro de ${entry.registration_snapshot.responsible}.`)
+      }
       const conflictWarnings=[...operators].flatMap(([identity,entries])=>entries.filter(entry=>entry.registration_snapshot.registrationResolution).map(entry=>({identity,...entry.registration_snapshot,unitValue:entry.unit_value})))
       const plan=sourceClosing.map(row=>({row,operators:operators.get(identify(row))}))
       const lossPlan=sourceLosses.map(row=>({row,operators:operators.get(identify(row))}))
@@ -274,23 +284,23 @@ export default function Financeiro(){
       })
       setPendingImport(null)
       stage='criar a View'
-      const {data:view,error:viewError}=await supabase.from('financial_views').insert({title:sourceTitle,source_file_name:sourceFileName||`${sourceTitle}.xlsx`,source_rows:sourceClosing.length+sourceLosses.length,import_status:'rascunho',notes:JSON.stringify({operationPeriod:window,registrationResolution:{mode:resolutionMode?'use-current-active':'strict',conflicts:conflictWarnings.map(entry=>({identity:entry.identity,selectedRegistrationId:entry.dropId,...entry.registrationResolution})),confirmed:Boolean(conflictWarnings.length&&confirmed?.conflictsAccepted)}})}).select().single()
+      const {data:view,error:viewError}=await supabase.from(table('financial_views')).insert({title:sourceTitle,source_file_name:sourceFileName||`${sourceTitle}.xlsx`,source_rows:sourceClosing.length+sourceLosses.length,import_status:'rascunho',notes:JSON.stringify({operationPeriod:window,registrationResolution:{mode:resolutionMode?'use-current-active':'strict',conflicts:conflictWarnings.map(entry=>({identity:entry.identity,selectedRegistrationId:entry.dropId,...entry.registrationResolution})),confirmed:Boolean(conflictWarnings.length&&confirmed?.conflictsAccepted)}})}).select().single()
       if(viewError)throw viewError
       createdViewId=view.id
       stage='gravar os períodos'
       const groups=[...new Map([...sourceClosing,...sourceLosses].map(row=>[`${text(row.Periodo)}|${closingIdentity(row.Parceiro,row.CNPJReferencia)}`,{label:text(row.Periodo),partner:text(row.Parceiro),logistics_partner:text(row.Parceiro),reference_cnpj:referenceCnpj(row.CNPJReferencia),...(summary.get(closingIdentity(row.Parceiro,row.CNPJReferencia))??{})}])).values()]
-      const {data:periods,error:periodError}=await supabase.from('financial_periods').insert(groups.map(group=>({...group,financial_view_id:view.id,status:'aberto'}))).select()
+      const {data:periods,error:periodError}=await supabase.from(table('financial_periods')).insert(groups.map(group=>({...group,financial_view_id:view.id,status:'aberto'}))).select()
       if(periodError)throw periodError
       const periodIndex=new Map((periods??[]).map(period=>[`${period.label}|${closingIdentity(period.partner,period.reference_cnpj)}`,period.id]))
       const chunks=<T,>(rows:T[])=>Array.from({length:Math.ceil(rows.length/400)},(_,index)=>rows.slice(index*400,index*400+400))
       stage='gravar os itens do fechamento'
       const capturedItems=sourceClosing.flatMap((row,index)=>allocated[index].map(allocation=>({financial_period_id:periodIndex.get(`${text(row.Periodo)}|${closingIdentity(row.Parceiro,row.CNPJReferencia)}`),drop_name_snapshot:text(row.Drop),...allocation,reimbursement:0})))
-      for(const part of chunks(capturedItems)){const {error}=await supabase.from('financial_drop_items').insert(part);if(error)throw error}
+      for(const part of chunks(capturedItems)){const {error}=await supabase.from(table('financial_drop_items')).insert(part);if(error)throw error}
       stage='gravar os extravios'
       const capturedLosses=sourceLosses.map((row,index)=>({financial_period_id:periodIndex.get(`${text(row.Periodo)}|${closingIdentity(row.Parceiro,row.CNPJReferencia)}`),drop_id:lossOwners[index],partner:text(row.Parceiro),period_label:text(row.Periodo),drop_name_snapshot:text(row.Drop),waybill:text(row.Waybill),label_code:text(row.CodigoEtiqueta),bag_code:text(row.Saca),status:text(row.Status),seller:text(row.Seller),received_at:excelDate(row.DataRecebimento),amount:number(row.ValorExtravio),observation:text(row.Obs)}))
-      for(const part of chunks(capturedLosses)){const {error}=await supabase.from('loss_events').insert(part);if(error)throw error}
+      for(const part of chunks(capturedLosses)){const {error}=await supabase.from(table('loss_events')).insert(part);if(error)throw error}
       stage='concluir a View'
-      const {error:completeError}=await supabase.from('financial_views').update({import_status:'importado'}).eq('id',view.id)
+      const {error:completeError}=await supabase.from(table('financial_views')).update({import_status:'importado'}).eq('id',view.id)
       if(completeError)throw completeError
       setClosing([]);setLosses([]);setSourceFile('');setUploadPeriod('');setSelected(view.id)
       setMessage(`View de ${sourceTitle} importada com sucesso e consolidado geral atualizado.`)
@@ -301,7 +311,7 @@ export default function Financeiro(){
     if(!supabase||!canManage)return
     const amount=prompt('Valor do extravio (R$):',String(loss.amount??0));if(amount===null)return
     const observation=prompt('Observação / motivo da alteração:',loss.observation??'');if(observation===null)return
-    const {error}=await supabase.from('loss_events').update({amount:number(amount),observation}).eq('id',loss.id)
+    const {error}=await supabase.from(table('loss_events')).update({amount:number(amount),observation}).eq('id',loss.id)
     setMessage(error?error.message:'Extravio atualizado nesta View.')
     if(!error){await loadGeneral();setSelected('');setTimeout(()=>setSelected(views.find(view=>view.id===selected)?.id??''),0)}
   }
@@ -312,7 +322,7 @@ export default function Financeiro(){
     actionRunning.current=true;setBusy(true)
     const amount=number(reimbursement)
     try{
-      let query=supabase.from('financial_views').update({notes:JSON.stringify({...notes(view.notes),reimbursement:amount})}).eq('id',selected).eq('is_active',true)
+      let query=supabase.from(table('financial_views')).update({notes:JSON.stringify({...notes(view.notes),reimbursement:amount})}).eq('id',selected).eq('is_active',true)
       query=view.notes==null?query.is('notes',null):query.eq('notes',view.notes)
       const result=await query.select('id')
       if(result.error||result.data?.length!==1)throw new Error(result.error?.message??'A View mudou. Atualize antes de salvar o reembolso.')
@@ -320,11 +330,17 @@ export default function Financeiro(){
     }catch(error){setMessage(error.message)}finally{actionRunning.current=false;setBusy(false)}
   }
   const reportFor=async(item:any)=>{
-    try { await (await import('./financialReport')).downloadClosingPdf([item.closingRow],viewLosses,viewPeriods) }
+    try { await (await import('./financialReport')).downloadClosingPdf([item.closingRow],viewLosses,viewPeriods,scope) }
     catch(error) { setMessage(error?.message??'Não foi possível gerar o relatório.') }
   }
   return <section className="finance-page">
-    <DashboardNotes financialOnly />
+    {scope==='jt'&&<nav className="financial-actions" aria-label="Fechamento J&T">
+      <Link to="/financeiro/jt/pagamento-total">Pagamento Total</Link>
+      <Link to="/financeiro/jt/pagamento-detalhes">Pagamento Detalhes</Link>
+      <Link to="/financeiro/jt/extravios">Extravios</Link>
+    </nav>}
+    {scope==='imile'&&<DashboardNotes financialOnly />}
+    {scope==='jt'&&<section className="card"><h2>Fechamento J&T</h2><p>Dados separados da iMile. Use o nome do cadastro Last Mile na coluna Drop. Todos os pacotes usam o valor por pacote semanal do cadastro, inclusive domingos e feriados, conforme a regra aprovada para este fechamento.</p></section>}
     {selected&&canManage&&<section className="form-section"><div className="financial-actions"><button disabled={busy} onClick={()=>{setViewAction('rename');setNewTitle(views.find(view=>view.id===selected)?.title??'');setActionReason('')}}>Corrigir período</button><button disabled={busy} onClick={()=>{setViewAction('deactivate');setActionReason('')}}>Excluir view</button></div>{viewAction&&<form onSubmit={changeView}><h3>{viewAction==='rename'?'Corrigir período':'Excluir view dos totais'}</h3>{viewAction==='rename'&&<label>Novo período<input required minLength={3} maxLength={160} value={newTitle} onChange={event=>setNewTitle(event.target.value)}/></label>}<label>Motivo<input required minLength={5} value={actionReason} onChange={event=>setActionReason(event.target.value)}/></label><div className="financial-actions"><button type="button" disabled={busy} onClick={()=>setViewAction(null)}>Cancelar</button><button className="primary" disabled={busy}>{busy?'Salvando…':'Confirmar alteração'}</button></div></form>}</section>}
     {selected&&<section className="form-section"><label>Anotações desta view<textarea aria-label="Anotações desta view" value={viewNote} readOnly={!canManage} onChange={event=>setViewNote(event.target.value)}/></label>{canManage&&<button disabled={busy} onClick={()=>void saveViewNote()}>Salvar anotação da view</button>}</section>}
     <section className="card finance-upload"><div><p className="eyebrow">FECHAMENTOS</p><h2>Novo fechamento quinzenal</h2></div><label className="finance-period">Período do fechamento<input value={uploadPeriod} onChange={event=>setUploadPeriod(event.target.value)} placeholder="Ex.: 33. 1Q DE AGOSTO" disabled={busy||Boolean(pendingImport)}/></label><div className="closing-period-dates"><label>Início da quinzena<input aria-label="Início da quinzena" type="date" value={closingStart} disabled={busy||Boolean(pendingImport)} onChange={event=>setClosingStart(event.target.value)}/></label><label>Fim da quinzena<input aria-label="Fim da quinzena" type="date" value={closingEnd} disabled={busy||Boolean(pendingImport)} onChange={event=>setClosingEnd(event.target.value)}/></label></div><label className="closing-conflict-mode"><input type="checkbox" checked={useCurrentActive} disabled={busy||Boolean(pendingImport)||!canManage} onChange={event=>setUseCurrentActive(event.target.checked)}/>Usar cadastro ATIVO nos conflitos cadastrais</label><button type="button" className="secondary" onClick={()=>downloadClosingTemplate(uploadPeriod.trim())}>Baixar modelo</button><label className={`upload-button ${!uploadPeriod.trim()||busy||pendingImport?'disabled':''}`}>Anexar planilha<input type="file" accept=".xlsx" onChange={choose} disabled={!uploadPeriod.trim()||busy||Boolean(pendingImport)||!canManage}/></label></section>
@@ -338,9 +354,9 @@ export default function Financeiro(){
       {pendingImport.lossPlan.length>0&&<fieldset disabled={busy}><legend>Responsáveis pelos extravios</legend>{pendingImport.lossPlan.map((entry,index)=><label key={index}>{entry.row.Drop} · {entry.row.Waybill||`Ocorrência ${index+1}`} · {money(entry.row.ValorExtravio)}<select aria-label={`Responsável pelo extravio ${index+1}`} required value={pendingImport.lossOwners[index]} onChange={event=>setPendingImport(current=>({...current,lossOwners:current.lossOwners.map((value,position)=>position===index?event.target.value:value)}))}><option value="">Selecionar responsável</option>{entry.operators.map(operator=><option key={operator.registration_snapshot.dropId} value={operator.registration_snapshot.dropId}>{operator.registration_snapshot.responsible} · {operator.registration_snapshot.operationStartedAt||'Sem início'} a {operator.registration_snapshot.operationEndedAt||'Em operação'}</option>)}</select></label>)}</fieldset>}
       <div className="financial-actions"><button type="button" disabled={busy} onClick={()=>{setPendingImport(null);setClosing([]);setLosses([]);setSourceFile('');setMessage('Importação cancelada. Nenhum registro foi criado.')}}>Cancelar divisão</button><button className="primary" disabled={busy||!canManage}>{busy?'Importando…':'Confirmar divisão e importar'}</button></div>
     </form>}
-    {isAdmin&&<details className="finance-history"><summary>Administração da base histórica</summary><section><h2>Substituir base financeira</h2><p>Esta operação desativa toda a base atual e invalida seus links de NF. Não use para importar uma nova quinzena ou corrigir um período.</p><label className={`history-upload ${busy?'disabled':''}`}>Importar base completa<input type="file" accept=".xlsx" onChange={chooseHistory} disabled={busy}/></label></section></details>}
+    {isAdmin&&scope==='imile'&&<details className="finance-history"><summary>Administração da base histórica</summary><section><h2>Substituir base financeira</h2><p>Esta operação desativa toda a base atual e invalida seus links de NF. Não use para importar uma nova quinzena ou corrigir um período.</p><label className={`history-upload ${busy?'disabled':''}`}>Importar base completa<input type="file" accept=".xlsx" onChange={chooseHistory} disabled={busy}/></label></section></details>}
     <section className="finance-summary"><article className="metric"><span>Views salvas</span><strong>{views.length}</strong></article><article className="metric"><span>Itens na base geral</span><strong>{general.items}</strong></article><article className="metric"><span>Pacotes na base geral</span><strong>{general.packages.toLocaleString('pt-BR')}</strong></article><article className="metric red"><span>Extravios na base geral</span><strong>{general.losses} · R$ {general.lossAmount.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}</strong></article></section>
-    <section className="card"><div className="finance-head"><div><p className="eyebrow">VIEWS SALVAS</p><h2>{location.hash==='#reembolso'?'Reembolso iMile':'Consultar fechamento'}</h2></div><button className="secondary" onClick={()=>void refresh()}>Atualizar</button></div><select aria-label="View do fechamento" className="view-select" value={selected} onChange={event=>setSelected(event.target.value)}><option value="">Selecione uma View</option>{views.map(view=><option key={view.id} value={view.id}>{view.title} · {new Date(view.created_at).toLocaleString('pt-BR')}</option>)}</select></section>
-    {selected&&<>{(()=>{const totalImile=viewTotals.reduce((sum,item)=>sum+number(item.net),0),totalDrops=details.reduce((sum,item)=>sum+number(item.receivable_amount),0),reimbursementValue=number(reimbursement),talitaJorge=totalImile-totalDrops;return <><section className="card finance-preview"><label>Reembolso iMile deste período (apenas registro)<input type="number" step="0.01" value={reimbursement} onChange={event=>setReimbursement(event.target.value)}/></label><button className="secondary" onClick={()=>void saveReimbursement()}>Salvar reembolso</button><strong>Pagamento Talita e Jorge: {money(talitaJorge)}</strong></section><section className="finance-summary"><article className="metric"><span>Linhas em Fechamento</span><strong>{details.length}</strong></article><article className="metric red"><span>Linhas em Extravios</span><strong>{viewLosses.length}</strong></article><article className="metric"><span>Total líquido iMile</span><strong>{money(totalImile)}</strong></article><article className="metric"><span>Pagamento aos Drops</span><strong>{money(totalDrops)}</strong></article></section></>})()}<section className="card"><h2>Fechamento</h2><div className="table-wrap"><table><thead><tr><th>Período</th><th>Parceiro</th><th>Drop</th><th>Quantidade de pacotes</th><th>Total padrão</th><th>Valor acordado</th><th>Valor pago AGU bruto</th><th>Extravio</th><th>Total a receber do AGU</th><th>Relatório</th></tr></thead><tbody>{details.map(item=><tr key={item.id}><td>{item.period?.label}</td><td>{item.period?.partner}</td><td>{item.drop_name_snapshot}</td><td>{item.quantity_packages}</td><td>{money(item.standard_total)}</td><td>{money(item.agreed_value)}</td><td>{money(item.gross_amount)}</td><td>{money(item.loss_amount)}</td><td>{money(item.receivable_amount)}</td><td><button className="table-action" onClick={()=>reportFor(item)}>Gerar PDF</button></td></tr>)}</tbody></table></div></section><section className="card"><h2>Extravios</h2><div className="table-wrap"><table><thead><tr><th>Período</th><th>Parceiro</th><th>Drop</th><th>Waybill</th><th>Status</th><th>Valor</th><th>Observação</th><th>Ação</th></tr></thead><tbody>{viewLosses.map(item=><tr key={item.id}><td>{item.period_label}</td><td>{item.partner}</td><td>{item.drop_name_snapshot}</td><td>{item.waybill}</td><td>{item.status}</td><td>{money(item.amount)}</td><td>{item.observation}</td><td><button className="table-action" onClick={()=>void editLoss(item)}>Editar</button></td></tr>)}</tbody></table></div></section></>}
+    <section className="card"><div className="finance-head"><div><p className="eyebrow">VIEWS SALVAS</p><h2>{location.hash==='#reembolso'?`Reembolso ${carrier}`:'Consultar fechamento'}</h2></div><button className="secondary" onClick={()=>void refresh()}>Atualizar</button></div><select aria-label="View do fechamento" className="view-select" value={selected} onChange={event=>setSelected(event.target.value)}><option value="">Selecione uma View</option>{views.map(view=><option key={view.id} value={view.id}>{view.title} · {new Date(view.created_at).toLocaleString('pt-BR')}</option>)}</select></section>
+    {selected&&<>{(()=>{const totalImile=viewTotals.reduce((sum,item)=>sum+number(item.net),0),totalDrops=details.reduce((sum,item)=>sum+number(item.receivable_amount),0),reimbursementValue=number(reimbursement),talitaJorge=totalImile-totalDrops;return <><section className="card finance-preview"><label>Reembolso {carrier} deste período (apenas registro)<input type="number" step="0.01" value={reimbursement} onChange={event=>setReimbursement(event.target.value)}/></label><button className="secondary" onClick={()=>void saveReimbursement()}>Salvar reembolso</button><strong>Pagamento Talita e Jorge: {money(talitaJorge)}</strong></section><section className="finance-summary"><article className="metric"><span>Linhas em Fechamento</span><strong>{details.length}</strong></article><article className="metric red"><span>Linhas em Extravios</span><strong>{viewLosses.length}</strong></article><article className="metric"><span>Total líquido {carrier}</span><strong>{money(totalImile)}</strong></article><article className="metric"><span>Pagamento aos Drops</span><strong>{money(totalDrops)}</strong></article></section></>})()}<section className="card"><h2>Fechamento</h2><div className="table-wrap"><table><thead><tr><th>Período</th><th>Parceiro</th><th>Drop</th><th>Quantidade de pacotes</th><th>Total padrão</th><th>Valor acordado</th><th>Valor pago AGU bruto</th><th>Extravio</th><th>Total a receber do AGU</th><th>Relatório</th></tr></thead><tbody>{details.map(item=><tr key={item.id}><td>{item.period?.label}</td><td>{item.period?.partner}</td><td>{item.drop_name_snapshot}</td><td>{item.quantity_packages}</td><td>{money(item.standard_total)}</td><td>{money(item.agreed_value)}</td><td>{money(item.gross_amount)}</td><td>{money(item.loss_amount)}</td><td>{money(item.receivable_amount)}</td><td><button className="table-action" onClick={()=>reportFor(item)}>Gerar PDF</button></td></tr>)}</tbody></table></div></section><section className="card"><h2>Extravios</h2><div className="table-wrap"><table><thead><tr><th>Período</th><th>Parceiro</th><th>Drop</th><th>Waybill</th><th>Status</th><th>Valor</th><th>Observação</th><th>Ação</th></tr></thead><tbody>{viewLosses.map(item=><tr key={item.id}><td>{item.period_label}</td><td>{item.partner}</td><td>{item.drop_name_snapshot}</td><td>{item.waybill}</td><td>{item.status}</td><td>{money(item.amount)}</td><td>{item.observation}</td><td><button className="table-action" onClick={()=>void editLoss(item)}>Editar</button></td></tr>)}</tbody></table></div></section></>}
   </section>
 }

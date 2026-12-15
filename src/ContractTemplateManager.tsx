@@ -46,6 +46,7 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
     if (!file || !supabase || busy || loading || loadError) return
     if (!file.name.toLowerCase().endsWith('.docx')) return setMessage('Envie um arquivo .docx.')
     if(file.size>5*1024*1024)return setMessage('O modelo deve ter no máximo 5 MB.')
+    if (!window.confirm(`Usar este arquivo como modelo geral de ${label} para os próximos documentos de todos os cadastros? Os documentos já gerados não serão alterados.`)) return
     setBusy(true); setMessage('Enviando modelo atualizado...')
     try {
       const safeName = file.name.replace(/[^a-z0-9._-]/gi, '_')
@@ -60,8 +61,9 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
     finally { setBusy(false) }
   }
   const restore = async () => {
+    if (!window.confirm(`Voltar ao modelo original de ${label} do sistema para os próximos documentos? O modelo personalizado deixará de ser usado.`)) return
     setBusy(true)
-    try { await setActive(''); setMessage('Modelo padrão restaurado para os próximos contratos.') }
+    try { await setActive(''); setMessage(`Modelo original de ${label} restaurado para os próximos documentos.`) }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Não foi possível restaurar o modelo.') }
     finally { setBusy(false) }
   }
@@ -88,14 +90,19 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
   }
 
   return <section className="form-section document-actions template-editor" aria-label={`Modelo de ${label}`}>
-    <h3>Modelo do {label} - administração</h3>
+    <h3>Modelo geral de {label}</h3>
+    <p>Baixe o Word, edite e envie de volta. O modelo vale para os próximos documentos de todos os cadastros, até você trocá-lo novamente. Documentos já gerados e anexos não mudam.</p>
     <p>{loading ? 'Consultando modelo...' : loadError ? 'Modelo indisponível.' : path ? 'Modelo personalizado ativo.' : 'Modelo padrão ativo.'}</p>
     <div>
-      <button type="button" className="secondary" disabled={busy || loading || loadError} onClick={() => void download()}>Baixar modelo atual (Word)</button>
-      <button type="button" className="secondary" disabled={busy || loading || loadError} onClick={() => input.current?.click()}>Enviar modelo atualizado</button>
+      <button type="button" className="secondary" disabled={busy || loading || loadError} onClick={() => void download()}>1. Baixar modelo para editar (Word)</button>
+      <button type="button" className="secondary" disabled={busy || loading || loadError} onClick={() => input.current?.click()}>2. Enviar e usar como modelo geral</button>
       <input ref={input} aria-label={`Alterar modelo do ${label}`} type="file" accept=".docx" onChange={upload} disabled={busy || loading || loadError} hidden />
-      {path && !loading && !loadError && <a className="secondary" href={original} download>Baixar modelo original (Word)</a>}
-      {path && !loadError && <button type="button" className="secondary" disabled={busy || loading} onClick={() => void restore()}>Restaurar modelo padrão{kind==='termination'?' do distrato':''}</button>}
+      {path && !loading && !loadError && <details>
+        <summary>Voltar ao modelo original do sistema</summary>
+        <p>Esta opção não recupera a edição anterior. Para usá-la depois, guarde o Word atual antes de trocar o modelo.</p>
+        <a className="secondary" href={original} download>Baixar original para conferir (Word)</a>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void restore()}>Usar novamente o modelo original de {label}</button>
+      </details>}
       {loadError && <button type="button" className="secondary" disabled={loading} onClick={() => void load()}>Tentar novamente</button>}
     </div>
     {message && <p role="status" className="form-message">{message}</p>}

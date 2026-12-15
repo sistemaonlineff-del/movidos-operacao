@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DataRow } from "./financialData";
 import { key, text } from "./financialData";
 import { supabase } from "./lib/supabase";
+import { financialTable, type FinancialScope } from "./financialScope";
 
 const legacySubject = "FECHAMENTO 2Q DE JUNHO - IMILE";
 const legacyBody = `BOA TARDE!
@@ -25,6 +26,7 @@ export default function ClosingEmails({
   loading,
   loadFailed,
   canSend,
+  scope = "imile",
 }: {
   rows: DataRow[];
   period: string;
@@ -32,9 +34,13 @@ export default function ClosingEmails({
   loading: boolean;
   loadFailed: boolean;
   canSend: boolean;
+  scope?: FinancialScope;
 }) {
-  const [subject, setSubject] = useState(legacySubject);
-  const [body, setBody] = useState(legacyBody);
+  const templateKey = scope === "jt" ? "jt_financial_closing" : "financial_closing";
+  const defaultSubject = scope === "jt" ? "FECHAMENTO - J&T" : legacySubject;
+  const defaultBody = scope === "jt" ? "Olá!\n\nSegue em anexo o fechamento J&T do período selecionado.\n\nEm caso de dúvidas, entre em contato com a equipe Movidos." : legacyBody;
+  const [subject, setSubject] = useState(defaultSubject);
+  const [body, setBody] = useState(defaultBody);
   const [results, setResults] = useState<Result[]>([]);
   const [saving, setSaving] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -48,12 +54,12 @@ export default function ClosingEmails({
     supabase
       .from("email_templates")
       .select("subject,body")
-      .eq("key", "financial_closing")
+      .eq("key", templateKey)
       .maybeSingle()
       .then(({ data }) => {
         if (data) {
-          setSubject(data.subject || legacySubject);
-          setBody(data.body || legacyBody);
+          setSubject(data.subject || defaultSubject);
+          setBody(data.body || defaultBody);
         }
       });
   }, []);
@@ -64,7 +70,7 @@ export default function ClosingEmails({
     }
     let current = true;
     supabase
-      .from("email_logs")
+      .from(financialTable("email_logs", scope))
       .select("drop_name_snapshot,status,error_message")
       .eq("period_label", period)
       .eq("partner", partner)
@@ -117,7 +123,7 @@ export default function ClosingEmails({
     const { error } = await supabase
       .from("email_templates")
       .upsert({
-        key: "financial_closing",
+        key: templateKey,
         subject,
         body,
         updated_by: auth.user?.id ?? null,
@@ -130,10 +136,10 @@ export default function ClosingEmails({
     const session = await supabase?.auth.getSession();
     const token = session?.data.session?.access_token;
     if (!token) throw new Error("Entre novamente no sistema.");
-    const response = await fetch("/api/financial/send-closing", {
+    const response = await fetch(`/api/financial/send-closing${scope === "jt" ? "?scope=jt" : ""}`, {
       method: payload ? "POST" : "GET",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: payload ? JSON.stringify(payload) : undefined,
+      body: payload ? JSON.stringify(scope === "jt" ? { ...payload, scope } : payload) : undefined,
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.headers.get("content-type")?.includes("application/json")) {

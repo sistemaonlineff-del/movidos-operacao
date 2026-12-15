@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { supabase } from "./lib/supabase";
 import {
   buildDetails,
@@ -26,6 +27,7 @@ import ClosingEmails from "./ClosingEmails";
 import { PARTNERS } from "./dropOptions";
 import { useAccess } from "./access";
 import DashboardNotes from "./DashboardNotes";
+import { closingCarrier, closingPartner, financialTable, type FinancialScope } from "./financialScope";
 
 type Kind = "total" | "details" | "losses" | "cnab";
 const options = (values: unknown[]) =>
@@ -48,7 +50,7 @@ const lossColumnValue = (row: DataRow, field: string, period?: DataRow) => {
 };
 const sum = (rows: DataRow[], field: string) =>
   round(rows.reduce((total, row) => total + number(row[field]), 0));
-const totalColumns = [
+const baseTotalColumns = [
   ["gross", "Valor bruto a receber"],
   ["w2d", "Subtotal extravio W2D"],
   ["d2d", "Subtotal extravio D2D"],
@@ -69,15 +71,18 @@ const cnabFields = [
   ["document", "CPF/CNPJ", "text"],
 ];
 
-export default function FinanceiroVisuais({ kind }: { kind: Kind }) {
+export default function FinanceiroVisuais({ kind, scope = "imile" }: { kind: Kind; scope?: FinancialScope }) {
   return kind === "cnab" ? (
     <CnabUpload />
   ) : (
-    <FinanceiroVisualPage kind={kind} />
+    <FinanceiroVisualPage key={scope} kind={kind} scope={scope} />
   );
 }
 
-function FinanceiroVisualPage({ kind }: { kind: Kind }) {
+function FinanceiroVisualPage({ kind, scope }: { kind: Kind; scope: FinancialScope }) {
+  const table = (name: string) => financialTable(name, scope);
+  const carrier = closingCarrier(scope);
+  const detailColumns = detailFields.map(([field, label, type]) => [field, label.replace("iMile", carrier), type]);
   const { can, profile } = useAccess();
   const canEditTotal = profile?.is_active === true && can("financeiro_manage");
   const detailSaving = useRef(false);
@@ -95,7 +100,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
     [message, setMessage] = useState("");
   const [periodFilter, setPeriodFilter] = useState(""),
     [referenceFilter, setReferenceFilter] = useState(""),
-    [partnerFilter, setPartnerFilter] = useState(""),
+    [partnerFilter, setPartnerFilter] = useState(scope === "jt" ? closingPartner(scope) : ""),
     [dropFilter, setDropFilter] = useState(""),
     [statusFilter, setStatusFilter] = useState(""),
     [observationFilter, setObservationFilter] = useState("");
@@ -128,7 +133,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
           "financial_drop_items",
           "loss_events",
           "drops",
-        ].map(allRows),
+        ].map(name => allRows(name, scope)),
       );
       setPeriods(p);
       setViews(v);
@@ -253,7 +258,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
     ...details.map((row) => row.period),
     ...losses.map((row) => row.period_label),
   ]).sort((first, second) => periodOrder(second) - periodOrder(first) || second.localeCompare(first, "pt-BR", { numeric: true }));
-  const partnerOptions = PARTNERS;
+  const partnerOptions = scope === "jt" ? [closingPartner(scope)] : PARTNERS;
   const dropOptions = options([
     ...details.map((row) => row.drop),
     ...losses.map((row) => row.drop_name_snapshot),
@@ -265,8 +270,8 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
     setGenerating(true);
     setError("");
     try {
-      if (excel) await (await import("./excelDownload")).downloadPaymentDetailsExcel(rows);
-      else await (await import("./financialReport")).downloadClosingPdf(rows, losses, periods);
+      if (excel) await (await import("./excelDownload")).downloadPaymentDetailsExcel(rows, scope);
+      else await (await import("./financialReport")).downloadClosingPdf(rows, losses, periods, scope);
       setMessage("Relatório de fechamento gerado.");
     } catch (caught) {
       setError(
@@ -319,7 +324,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
         const previous = notes(record.notes);
         payload = { notes: JSON.stringify({ ...previous, originalNotes: previous.originalNotes ?? (Object.keys(previous).length ? undefined : record.notes), summary: { ...previous.summary, invoice: round(net), paymentDate } }) };
       } else payload = { net_amount: round(net), payment_date: paymentDate };
-      let query = supabase.from(table).update(payload).eq("id", record.id).eq("is_active", true);
+      let query = supabase.from(financialTable(table, scope)).update(payload).eq("id", record.id).eq("is_active", true);
       for (const field of table === "financial_views" ? ["notes"] : ["net_amount", "payment_date"]) {
         query = record[field] == null ? query.is(field, null) : query.eq(field, record[field]);
       }
@@ -381,7 +386,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       );
       if (!period) {
         const result = await supabase
-          .from("financial_periods")
+          .from(table("financial_periods"))
           .insert({
             label: text(editing.period),
             partner: text(editing.partner),
@@ -443,14 +448,14 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       const result =
         editing.source === "history"
           ? await supabase
-              .from("financial_payment_history")
+              .from(table("financial_payment_history"))
               .update(payload)
               .eq("id", editing.id)
               .eq("is_active", true)
               .select("id")
               .single()
           : await supabase
-              .from("financial_payment_history")
+              .from(table("financial_payment_history"))
               .insert({ ...payload, ...(editing.source === "new" ? { id: editing.id } : {}) })
               .select("id")
               .single();
@@ -488,10 +493,10 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       const payload = lossEventPayload(editingLoss, original, periods, drops);
       let query;
       if (original) {
-        query = supabase.from("loss_events").update(payload).eq("id", original.id).eq("is_active", true);
+        query = supabase.from(table("loss_events")).update(payload).eq("id", original.id).eq("is_active", true);
         if (original.updated_at) query = query.eq("updated_at", original.updated_at);
       } else {
-        query = supabase.from("loss_events").insert({ ...payload, id: lossInsertId.current });
+        query = supabase.from(table("loss_events")).insert({ ...payload, id: lossInsertId.current });
       }
       const result = await query.select("id").single();
       if (result.error?.code === "23505") throw new Error("Este envio já pode ter sido salvo. Feche e atualize os dados antes de tentar adicionar novamente.");
@@ -525,7 +530,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       const plan = lossBatchPayloads(bulkLosses, bulkChanges, periods, drops);
       attempted = true; setBulkAttempted(true);
       for (const { original, payload } of plan) {
-        const result = await supabase.from("loss_events").update(payload).eq("id", original.id).eq("is_active", true).eq("updated_at", original.updated_at).select("id").single();
+        const result = await supabase.from(table("loss_events")).update(payload).eq("id", original.id).eq("is_active", true).eq("updated_at", original.updated_at).select("id").single();
         if (result.error?.code === "PGRST116" || (!result.error && result.data?.id !== original.id)) throw new Error("Um extravio foi alterado ou não está mais disponível.");
         if (result.error) throw result.error;
         completed++; setBulkProgress(completed);
@@ -577,9 +582,15 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
           : "Extravios";
   return (
     <section className="finance-visual-page">
+      {scope === "jt" && <nav className="financial-actions" aria-label="Fechamento J&T">
+        <Link to="/financeiro/jt/fechamento">Baixar modelo / importar planilha</Link>
+        <Link to="/financeiro/jt/pagamento-total">Pagamento Total</Link>
+        <Link to="/financeiro/jt/pagamento-detalhes">Pagamento Detalhes</Link>
+        <Link to="/financeiro/jt/extravios">Extravios</Link>
+      </nav>}
       <section className="card visual-heading">
         <div>
-          <p className="eyebrow">FINANCEIRO</p>
+          <p className="eyebrow">{scope === "jt" ? "FINANCEIRO J&T" : "FINANCEIRO"}</p>
           <h2>{title}</h2>
           <p>
             {kind === "total"
@@ -621,7 +632,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
           </button>
         </div>
       </section>
-      <DashboardNotes financialOnly />
+      {scope === "imile" && <DashboardNotes financialOnly />}
       <section className="card visual-filters">
         {kind !== "losses" && <Filter label="CNPJ de referência" value={referenceFilter} set={setReferenceFilter} values={referenceCnpjs} all="Todas as empresas" />}
         <Filter
@@ -714,9 +725,10 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       {loading ? (
         <section className="card empty">Carregando dados da base…</section>
       ) : error && !periods.length ? null : kind === "total" ? (
-        <PaymentTotal rows={totals} onEdit={canEditTotal ? editTotal : undefined} />
+        <PaymentTotal scope={scope} rows={totals} onEdit={canEditTotal ? editTotal : undefined} />
       ) : kind === "details" ? (
         <PaymentDetails
+          scope={scope}
           rows={paymentDetails}
           onEdit={canEditTotal ? (row) => {
             setEditError("");
@@ -750,6 +762,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
       )}
       {kind === "details" && (
         <ClosingEmails
+          scope={scope}
           rows={paymentDetails}
           period={periodFilter}
           partner={partnerFilter}
@@ -778,7 +791,7 @@ function FinanceiroVisualPage({ kind }: { kind: Kind }) {
           submitDisabled={!canEditTotal}
         >
           <div className="form-grid">
-            {[...detailFields, ["email", "E-mail do fechamento", "email"], ["document", "CPF/CNPJ do favorecido", "text"], ["pixHolderName", "Titular do PIX", "text"]].map(
+            {[...detailColumns, ["email", "E-mail do fechamento", "email"], ["document", "CPF/CNPJ do favorecido", "text"], ["pixHolderName", "Titular do PIX", "text"]].map(
               ([field, label, type]) => (
                 <label key={field}>
                   {label}
@@ -1013,7 +1026,8 @@ function Editor({
     </dialog>
   );
 }
-function PaymentTotal({ rows, onEdit }: { rows: DataRow[]; onEdit?: (row: DataRow) => void }) {
+function PaymentTotal({ rows, onEdit, scope }: { rows: DataRow[]; onEdit?: (row: DataRow) => void; scope: FinancialScope }) {
+  const totalColumns = baseTotalColumns.map(([field, label]) => [field, label.replace("iMile", closingCarrier(scope))]);
   return (
     <section className="card">
       {rows.some((row) => row.missingNet) && <p role="status" className="financial-hint">Total líquido pendente em um ou mais períodos.</p>}
@@ -1082,11 +1096,13 @@ function PaymentTotal({ rows, onEdit }: { rows: DataRow[]; onEdit?: (row: DataRo
 const receivableClass = (amount: number) => amount < 0 ? "loss-value" : "positive-value";
 
 function PaymentDetails({
+  scope,
   rows,
   onEdit,
   onReport,
   generating,
 }: {
+  scope: FinancialScope;
   rows: DataRow[];
   onEdit?: (row: DataRow) => void;
   onReport: (row: DataRow) => void;
@@ -1106,7 +1122,7 @@ function PaymentDetails({
           <thead>
             <tr>
               {detailFields.map(([field, title]) => (
-                <th key={field}>{title}</th>
+                <th key={field}>{title.replace("iMile", closingCarrier(scope))}</th>
               ))}
               <th>Ações</th>
             </tr>

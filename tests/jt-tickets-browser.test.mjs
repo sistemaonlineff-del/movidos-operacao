@@ -53,7 +53,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
       },
     }]
     const templates = new Map(), history = [], blocked = []
-    let failSave = false, missingTemplates = false, driverRequests = 0
+    let failSave = false, missingTemplates = false, driverRequests = 0, emptyDrivers = false
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url())
       if (url.origin === new URL(origin).origin) return route.continue()
@@ -65,6 +65,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
           assert.equal(url.searchParams.get('registration_type'), 'eq.last_mile')
           assert.equal(url.searchParams.get('is_active'), 'eq.true')
           assert.equal(url.searchParams.get('select'), 'id,name,phone,alternate_phone')
+          if (emptyDrivers) return json([])
           return json([
             { id: 'driver-a', name: 'Ana Teste', phone: '(11) 98888-4321' },
             { id: 'driver-b', name: 'Ana Teste', phone: null, alternate_phone: '(11) 98888-5555' },
@@ -141,6 +142,14 @@ test('manual tickets and shared templates work without OCR or live requests', as
     assert.equal(await driver.locator('option[value="driver-c"]:disabled').count(), 1)
     assert.equal(await page.getByRole('textbox', { name: 'Motorista', exact: true }).inputValue(), 'Ana Teste')
     await page.getByText(/Telefone do motorista: 5511988885555/).waitFor()
+    emptyDrivers = true
+    await button('Atualizar motoristas do cadastro').click()
+    await page.getByRole('status').filter({ hasText:'Nenhum cadastro Last Mile disponível' }).waitFor()
+    assert.equal(await field('Remessa').inputValue(), remessa)
+    assert.equal(await page.getByRole('textbox', { name:'Motorista', exact:true }).inputValue(), 'Ana Teste')
+    emptyDrivers = false
+    await button('Atualizar motoristas do cadastro').click()
+    await driver.selectOption('driver-b')
     await field('Reclamação do cliente').fill('Não recebi\nConferir a entrega')
     await field('Tratativa/observações').fill('Conferir com motorista')
     await field('Nome de quem atende (opcional)').fill('Marina')
@@ -198,6 +207,7 @@ test('manual tickets and shared templates work without OCR or live requests', as
     await page.goto(`${origin}?operator`)
     await button(`Analisar ${remessa}`).click()
     assert.equal(await field('Motorista do cadastro').count(), 0)
+    await page.getByRole('status').filter({ hasText:'peça a liberação de Ver cadastros' }).waitFor()
     await page.getByText(/Telefone do motorista: 5511988885555/).click()
     assert.equal(await field('Número do motorista (DDD + número)').inputValue(), '5511988885555')
     assert.equal(await field('Tratativa/observações').inputValue(), 'Conferir com motorista')
