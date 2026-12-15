@@ -286,7 +286,7 @@ Novo SQL incremental: [20261109150000_drop_registration_three_to_five_photos.sql
 
 Em **Cadastros > Mais Envios**, a seção opcional **Pix para pagamentos** guarda chave, tipo, titular e CPF/CNPJ do titular. Depois de aplicar a [migração do Pix da Smart](supabase/migrations/20261215213000_mais_envios_smart_pix.sql), o CNAB prioriza esses dados quando a Smart tem um cadastro vinculado. Se não houver Pix próprio, mantém a busca pelo CNPJ no Drop off. O cadastro não muda o fechamento confirmado nem o fluxo de e-mail.
 
-Para chaves do tipo **Telefone**, informe o DDD e o número, com ou sem `+55`. O sistema guarda a chave com `+55`. O CPF/CNPJ deve ser o do titular confirmado no banco, não necessariamente o CNPJ da Smart.
+O cadastro Pix começa só pela chave. O tipo aparece como seleção apenas quando o formato não permite identificá-lo, como em 11 dígitos sem pontuação. Chaves CPF e CNPJ usam o próprio número como documento do titular; nos demais tipos, informe o CPF/CNPJ confirmado no banco, não necessariamente o da Smart. Para telefone, pode digitar no formato `(DDD) número`; o sistema guarda a chave com `+55`.
 
 Para corrigir destinatarios de um fechamento confirmado, aplique antes do deploy a migracao [20261215210000_mais_envios_mail_recipients.sql](supabase/migrations/20261215210000_mais_envios_mail_recipients.sql). Em **Pagamento total > Contatos e e-mail do fechamento**, quem gerencia o financeiro pode conferir as sugestoes dos cadastros e clicar em **Salvar e-mail** por Smart. Depois, pode baixar o rascunho ou confirmar o envio pelo Movidos. Salvar nao envia e-mail nem altera o fechamento original. Depois de uma tentativa de envio pelo Movidos, o destinatario e bloqueado para aquela Smart naquele fechamento.
 
