@@ -6,6 +6,30 @@ import { PGlite } from '@electric-sql/pglite'
 
 const compiled=buildSync({entryPoints:['src/maisEnviosClosing.ts'],bundle:true,platform:'node',format:'esm',write:false})
 const domain=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`)
+const cnabBuild=buildSync({entryPoints:['src/maisEnviosCnab.ts'],bundle:true,platform:'node',format:'esm',write:false})
+const cnab=await import(`data:text/javascript;base64,${Buffer.from(cnabBuild.outputFiles[0].text).toString('base64')}`)
+
+test('Smart CNAB refuses incomplete, conflicting or inactive payees and keeps only agreed account data',()=>{
+  const docs=['11222333000181','11444777000161','04252011000110']
+  const targets=docs.map((cnpj,index)=>({smart:`Smart ${index}`,cents:414,cnpj,ambiguous:false}))
+  const drop={pix_key:'529.982.247-25',pix_key_type:'CPF',cpf:'52998224725',pix_holder_name:'Titular fictício',is_active:true}
+  const rows=cnab.prepareSmartCnab(targets,[
+    {...drop,cnpj:docs[0]},
+    {...drop,cnpj:docs[0],pix_key:'52998224725'},
+    {...drop,cnpj:docs[1]},
+    {...drop,cnpj:docs[1],pix_holder_name:'Outro titular'},
+    {...drop,cnpj:docs[2],is_active:false},
+  ])
+  assert.equal(cnab.beneficiaryIssue(rows[0].beneficiary),'')
+  assert.match(rows[1].source,/divergentes/)
+  assert.match(rows[2].source,/desativado/)
+  assert.throws(()=>cnab.smartCnabPayments(rows,'2026-12-17'),/lote completo/)
+  assert.throws(()=>cnab.smartCnabPayments(rows.slice(0,1),'2026-02-31'),/data/)
+  assert.deepEqual(cnab.smartCnabPayments(rows.slice(0,1),'2026-12-17').map(({value,pixType,pix})=>[value,pixType,pix]),[[4.14,'03','52998224725']])
+  const [email]=cnab.prepareSmartCnab(targets,[{...drop,cnpj:docs[0],pix_key:'pix@example.invalid',pix_key_type:null}])
+  assert.equal(email.beneficiary.document,'')
+  assert.match(cnab.beneficiaryIssue(email.beneficiary),/CPF\/CNPJ/)
+})
 
 test('Mais Envios code rules match VBA M_Inserir_Fechamento instead of the audio transcription',()=>{
   for(const code of ['AB123456789BR','ab123456789br','0123456789','01234567890'])assert.equal(domain.maisEnviosCodeValidity(code),'valid',code)

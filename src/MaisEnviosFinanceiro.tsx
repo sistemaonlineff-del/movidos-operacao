@@ -4,6 +4,7 @@ import { Download, FileDown, Mail, Plus, RefreshCw, Save, Send, Upload } from 'l
 import PizZip from 'pizzip'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
+import MaisEnviosCnabPanel from './MaisEnviosCnabPanel'
 import { downloadOutlookDraft, safeFileName } from './emailDraft'
 import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosPostingValidity, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
   type MaisEnviosClosing, type MaisEnviosClosingContact, type MaisEnviosClosingRow } from './maisEnviosClosing'
@@ -195,6 +196,7 @@ export default function MaisEnviosFinanceiro() {
     {draft && <section className="mef-import"><label>Periodo<input aria-label="Periodo Mais Envios" maxLength={100} value={draft.period} disabled={busy || draft.rows.length > 0} onChange={event => { const period = event.target.value; setDraft({ ...draft, period, subject: `Fechamento Mais Envios - ${period}`, body: defaultBody(period) }) }}/></label><label>Smart das postagens<input aria-label="Smart das postagens" list="mef-smarts" maxLength={200} value={postingSmart} disabled={busy} onChange={event => setPostingSmart(event.target.value)}/></label><label className={`mef-upload ${busy || !draft.period.trim() ? 'mef-disabled' : ''}`}><Upload size={18}/> Importar CSVs<input aria-label="Importar CSVs Mais Envios" type="file" accept=".csv,text/csv" multiple disabled={busy || !draft.period.trim()} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; void importFiles(files) }}/></label><button type="button" className="primary compact" disabled={busy || pending > 0 || !draft.rows.length} onClick={() => void confirm()}><Save size={18}/> Confirmar fechamento</button></section>}
     <datalist id="mef-smarts">{smartNames.map(name => <option key={name} value={name}/>)}</datalist>
     {draft && <p className="mef-empty">Se o CSV de postagem tiver a coluna Smart preenchida, pode importar varios arquivos juntos. Use Smart das postagens so para linhas sem Smart.</p>}
+    {current && saved && !details && !loading && !loadFailed && manage && access.can('cadastros_view') && <MaisEnviosCnabPanel key={current.id} closing={current}/>}
     {current && <>
       {!details ? <div className="mef-table-scroll"><table><thead><tr>{['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Documentos'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{summaries.map(row => {
         const log = mailLogs.find(item => item.smart_key === maisEnviosSmartKey(row.smart))
