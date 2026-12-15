@@ -12,7 +12,7 @@ const market='Id;Cliente;Telefone;E-mail;Atendente;Codigo de Rastreio;Marketplac
 const posting='Etiqueta;Status;Remetente;Destinatario;Data Criacao;Data Postagem;Peso;Servico;Valor\nP1;Entregue;Origem;Destino;2026-10-01;2026-10-02;1;Servico;100,00\np1;Entregue;Origem;Destino;2026-10-01;2026-10-02;1;Servico;100,00\nP2;Etiqueta expirada;Origem;Destino;2026-10-01;2026-10-02;1;Servico;50,00\nP3;Em transito;Origem;Destino;2026-10-01;2026-10-02;1;Servico;10,00'
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const diagnostics=[]
-async function fixture({mobile=false,manage=true,active=true,source=[]}={}){
+async function fixture({mobile=false,manage=true,cadastros=manage,active=true,source=[]}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   const state={records:structuredClone(source),logs:[],writes:[],sends:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
   await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user,jwt})
@@ -26,9 +26,16 @@ async function fixture({mobile=false,manage=true,active=true,source=[]}={}){
         assert.ok(url.pathname.startsWith('/rest/v1/'))
         const table=url.pathname.split('/').at(-1)
         if(table==='user_profiles')return json({...user,role:'operador',is_active:active})
-        if(table==='user_module_permissions')return json({user_id:user.id,financeiro_view:true,financeiro_manage:manage,cadastros_view:manage})
+        if(table==='user_module_permissions')return json({user_id:user.id,financeiro_view:true,financeiro_manage:manage,cadastros_view:cadastros})
         assert.ok(active,'Inactive user fetched finance data')
         if(table==='mais_envios_registrations')return json(state.registrations)
+        if(table==='drops'){
+          assert.ok(manage&&cadastros)
+          assert.equal(request.method(),'GET')
+          assert.equal(url.searchParams.get('registration_type'),'eq.drop_off')
+          assert.match(url.searchParams.get('or'),/cnpj\.match\.\^/)
+          return json(state.drops??[])
+        }
         if(table==='mais_envios_closing_mail')return json(state.logs)
         assert.equal(table,'mais_envios_closings','No other business tables may be read or changed')
         if(request.method()==='POST'){
@@ -103,6 +110,7 @@ try{
   await page.getByRole('status').filter({hasText:'8 linhas importadas. 1 etiquetas'}).waitFor()
   assert.equal(await page.getByLabel('Smart das postagens',{exact:true}).inputValue(),'')
   assert.equal(await page.getByRole('button',{name:'Confirmar fechamento',exact:true}).isDisabled(),true)
+  assert.equal(await page.getByRole('button',{name:'Preparar CNAB',exact:true}).count(),0)
   assert.equal(state.writes.length,0)
   await page.getByRole('navigation',{name:'Financeiro Mais Envios',exact:true}).getByRole('link',{name:'Pagamento detalhes',exact:true}).click()
   const manual=page.locator('tbody tr').filter({has:page.locator('input[value="12345"]')})
@@ -149,6 +157,28 @@ try{
   state.registrations[0].email='alterado@example.invalid'
   await page.screenshot({path:`${output}/screenshots/summary-desktop.png`,fullPage:true})
   await page.reload();await page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
+  state.registrations[0].cnpj='11222333000181'
+  state.drops=[{cnpj:'11.222.333/0001-81',cpf:null,pix_key:'pix@example.invalid',pix_holder_name:'Titular A',pix_key_type:null,is_active:true}]
+  const cnab=page.getByRole('region',{name:'CNAB Banco Inter'})
+  await cnab.getByRole('button',{name:'Preparar CNAB'}).click()
+  await cnab.getByText('Pendente: Informar CPF/CNPJ válido do titular do Pix',{exact:true}).waitFor()
+  assert.equal(await cnab.locator('fieldset').count(),1)
+  assert.equal(await cnab.getByLabel('Chave Pix',{exact:true}).inputValue(),'pix@example.invalid')
+  assert.equal(await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).inputValue(),'')
+  const cnabButton=cnab.getByRole('button',{name:'Baixar CNAB Banco Inter'})
+  assert.equal(await cnabButton.isDisabled(),true)
+  await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).fill('52998224725')
+  if (!await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).isVisible()) await cnab.getByText('Dados do beneficiário',{exact:true}).click()
+  await cnab.getByLabel('Data de pagamento',{exact:true}).fill('2026-12-17')
+  assert.equal(await cnabButton.isDisabled(),true)
+  await cnab.getByRole('checkbox').check()
+  const remittance=(await download(page,cnabButton)).toString().trimEnd().split('\r\n')
+  assert.equal(remittance.length,6)
+  assert.equal(remittance[2].slice(93,101),'17122026')
+  assert.equal(remittance[3].slice(14,32),'02 100052998224725')
+  assert.equal(remittance[2].slice(119,134),'000000000000092')
+  assert.equal(state.writes.length,1)
+  assert.equal(state.sends.length,0)
   await page.getByText('Contatos e e-mail do fechamento',{exact:true}).click()
   assert.equal(await page.getByLabel('E-mail Smart A',{exact:true}).inputValue(),'a@example.invalid')
   assert.equal(await page.getByLabel('E-mail Smart A',{exact:true}).isDisabled(),true)
@@ -169,6 +199,7 @@ try{
     await viewer.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await viewer.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
     await viewer.page.getByRole('button',{name:'PDF Smart A',exact:true}).waitFor()
     assert.equal(await viewer.page.getByRole('button',{name:'Novo fechamento',exact:true}).count(),0)
+    assert.equal(await viewer.page.getByRole('button',{name:'Preparar CNAB',exact:true}).count(),0)
     assert.equal(await viewer.page.getByRole('button',{name:'Enviar e-mail Smart A',exact:true}).count(),0)
     const geometry=await viewer.page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}))
     assert.ok(geometry.scroll<=geometry.width+1,JSON.stringify(geometry))
@@ -179,6 +210,11 @@ try{
       assert.equal(await viewer.page.locator('.nav-closing-companies > .nav-company').first().evaluate(element=>getComputedStyle(element).display),'flex')
       await viewer.page.locator('.app > aside').screenshot({path:`${output}/screenshots/closing-menu-800.png`})
     }
+    const financeOnly=await fixture({cadastros:false,source:[stored]})
+    await financeOnly.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+    await financeOnly.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
+    assert.equal(await financeOnly.page.getByRole('button',{name:'Preparar CNAB',exact:true}).count(),0)
+    assert.deepEqual(financeOnly.state.errors,[]);await financeOnly.context.close()
     assert.deepEqual(viewer.state.errors,[]);assert.equal(viewer.state.writes.length,0);await viewer.context.close()
   }
   const inactive=await fixture({active:false})

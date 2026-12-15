@@ -1,10 +1,13 @@
 import type { DataRow } from './financialData'
 
+export type CnabPixType = '01' | '02' | '03' | '04'
+
 export type CnabPayment = {
   drop: string
   responsible: string
   value: number
   pix: string
+  pixType?: CnabPixType
   pixHolderName: string
   paymentDate: string
   document: string
@@ -118,7 +121,7 @@ export function createCnabInter(payments: CnabPayment[], generatedAt = new Date(
       [94, 8, dateField(payment.paymentDate || generatedAt)], [102, 3, 'BRL'], [105, 15, '000000000000000'], [120, 15, valueField(payment.value, 15)],
     ]))
     sequence += 1
-    const type = pixKeyType(payment.pix)
+    const type = payment.pixType ?? pixKeyType(payment.pix)
     const suppliedDocument = String(payment.document ?? '').trim()
     const emailDocument = suppliedDocument.includes('@')
     if (emailDocument && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(suppliedDocument) || type !== '02' || suppliedDocument.toLowerCase() !== payment.pix.trim().toLowerCase())) {
