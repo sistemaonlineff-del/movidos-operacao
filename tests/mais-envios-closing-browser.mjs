@@ -80,7 +80,7 @@ try{
   const company=await sidebar.getByRole('button',{name:'iMile',exact:true}).boundingBox(),entry=await sidebar.getByRole('group',{name:'Fechamento iMile',exact:true}).getByRole('button',{name:'Pagamento Total',exact:true}).boundingBox()
   assert.ok(entry.x>company.x+10,'Company links must be visibly indented')
   await sidebar.getByRole('button',{name:'J&T Express',exact:true}).click()
-  assert.equal(await sidebar.getByRole('group',{name:'Fechamento J&T Express',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).isDisabled(),true)
+  assert.equal(await sidebar.getByRole('group',{name:'Fechamento J&T Express',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).isEnabled(),true)
   await sidebar.getByRole('button',{name:'Mais Envios',exact:true}).click()
   await sidebar.getByRole('group',{name:'Fechamento Mais Envios',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).click()
   await sidebar.getByRole('group',{name:'Fechamento Mais Envios',exact:true}).getByRole('button',{name:'Pagamento detalhes',exact:true}).click()
@@ -93,9 +93,15 @@ try{
   await page.screenshot({path:`${output}/screenshots/closing-menu-desktop.png`,fullPage:true})
   await page.getByRole('button',{name:'Novo fechamento',exact:true}).click()
   await page.getByLabel('Periodo Mais Envios',{exact:true}).fill('Outubro/2026')
-  await page.getByLabel('Smart das postagens',{exact:true}).fill('Smart B')
-  await page.getByLabel('Importar CSVs Mais Envios',{exact:true}).setInputFiles([{name:'marketplace.csv',mimeType:'text/csv',buffer:Buffer.from(market)},{name:'postagens.csv',mimeType:'text/csv',buffer:Buffer.from(posting)}])
-  await page.getByRole('status').filter({hasText:'7 linhas importadas. 1 etiquetas'}).waitFor()
+  const [postingHeader,...postingRows]=posting.split('\n')
+  const csvFile=(name,text)=>({name,mimeType:'text/csv',buffer:Buffer.from(text)})
+  await page.getByLabel('Importar CSVs Mais Envios',{exact:true}).setInputFiles([
+    csvFile('postagens-a.csv',`${postingHeader};Smart\nPA;Entregue;;;;;1;Servico;0,10;Smárt A`),
+    csvFile('postagens-b.csv',[`${postingHeader};smart`,...postingRows.map(row=>`${row};Smart B`)].join('\n')),
+    csvFile('marketplace.csv',market),
+  ])
+  await page.getByRole('status').filter({hasText:'8 linhas importadas. 1 etiquetas'}).waitFor()
+  assert.equal(await page.getByLabel('Smart das postagens',{exact:true}).inputValue(),'')
   assert.equal(await page.getByRole('button',{name:'Confirmar fechamento',exact:true}).isDisabled(),true)
   assert.equal(state.writes.length,0)
   await page.getByRole('navigation',{name:'Financeiro Mais Envios',exact:true}).getByRole('link',{name:'Pagamento detalhes',exact:true}).click()
@@ -113,6 +119,7 @@ try{
   assert.deepEqual(workbook.SheetNames,['Marketplace','Postagens','Resumo Final'])
   assert.equal(workbook.Sheets.Marketplace.B2.v,'001');assert.equal(workbook.Sheets.Marketplace.B2.t,'s')
   await page.getByRole('navigation',{name:'Financeiro Mais Envios',exact:true}).getByRole('link',{name:'Pagamento total',exact:true}).click()
+  await page.getByRole('row').filter({hasText:'Smart A'}).getByText('R$\u00a00,10',{exact:true}).waitFor()
   await page.getByRole('row').filter({hasText:'Smart B'}).getByText('R$\u00a085,00',{exact:true}).first().waitFor()
   const pdf=await download(page,page.getByRole('button',{name:'PDF Smart A',exact:true}))
   assert.ok(pdf.subarray(0,5).equals(Buffer.from('%PDF-')))
