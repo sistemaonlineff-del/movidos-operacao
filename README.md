@@ -26,6 +26,18 @@ Teste adicional no navegador com o PDF fornecido e ViaCEP real: as 10 paradas fo
 
 Compatibilidade de importacao: o leitor PDF e seu worker usam juntos o build `legacy` oficial do PDF.js, que inclui suporte a funcoes JavaScript recentes ausentes em navegadores mais antigos. O teste de navegador remove `Promise.try` e os metodos novos de Map/WeakMap tanto da pagina quanto do worker; valida a importacao automatica e a geracao do link. Nao exige SQL novo nem preenchimento manual. Essa simulacao nao substitui a verificacao no iPhone fisico nem garante suporte a todas as versoes antigas de iOS; APIs minimas do PDF.js, como `Promise.withResolvers`, continuam necessarias.
 
+## Fechamento J&T (14/12/2026)
+
+**Fechamento > J&T Express > Pagamento total / Pagamento detalhes** agora tem telas proprias. Em **Baixar modelo / importar planilha**, baixe o Excel, preencha e envie com as mesmas abas e colunas da iMile: Fechamento, Extravios e Pagamento Total. Use `J&T EXPRESS LTDA` em Parceiro e o nome cadastrado em Last Mile na coluna Drop.
+
+Regra confirmada pelo responsavel: todos os pacotes usam **Valor por pacote semanal** do cadastro Last Mile, inclusive domingos/feriados. Nao usa o valor de domingo/feriado nem o valor mensal do cadastro DROP. Mantem os calculos iMile, a validacao da quinzena, a conferencia dos responsaveis e os snapshots de dados/tarifa; nomes ambiguos e tarifas ausentes nao devem ser resolvidos por palpite.
+
+Views, periodos, pagamentos, extravios, auditoria e logs de e-mail J&T ficam nas tabelas `jt_*`, com chaves estrangeiras proprias, sem copiar ou alterar a base iMile. PDF, Excel, edicao de totais/detalhes, anotacoes da view e envio confirmado de e-mail usam esse escopo; o modelo de e-mail tem a chave independente `jt_financial_closing`. A substituicao da base historica iMile nao aparece na J&T. Notas fiscais/contestacoes e Financeiro privado continuam nos seus fluxos anteriores; nao foram integrados a esse novo fechamento.
+
+**Publicacao:** aplicar [20261215010000_jt_financial_closing.sql](supabase/migrations/20261215010000_jt_financial_closing.sql) antes do deploy. Requer as migracoes financeiras anteriores. Nao reaplicar o schema nem reimportar periodos iMile. Leitura e escrita exigem, respectivamente, permissoes financeiras de consulta e gerenciamento, ou administrador ativo. O SQL mantem a conta administrativa designada da Talita, sem promover outros usuarios nem reativar contas desativadas. Incluir essa conta nas verificacoes de acesso de novas funcionalidades deste projeto.
+
+Tickets: a selecao de **Motorista do cadastro** fica na analise do ticket e continua consultando somente cadastros Last Mile nao desativados, com permissao de leitura de cadastros. A lista vazia explica onde cadastrar; **Atualizar motoristas do cadastro** recarrega sem descartar o ticket. Isso nao importa automaticamente os nomes da planilha Feishu.
+
 ## Importacao do fechamento iMile
 
 A data de **Pagamento Total** serve de padrao para os DROPs daquele fechamento, parceiro e empresa. Os PDFs novos (baixados ou gerados para envio) usam a data atual. Uma data informada explicitamente em **Pagamento Detalhes** prevalece para aquele pagamento; limpe o campo se quiser voltar a usar a data do total. Datas antigas do historico sem essa marcacao sao usadas quando nao existe data no total.
@@ -393,11 +405,11 @@ O viewport do dispositivo fica restrito à rota do leitor de etiquetas, sem bloq
 
 Para editar o modelo de contrato ou distrato, com acesso de administrador:
 
-1. Na seção **Modelo do contrato - administração** ou **Modelo do distrato - administração**, clicar em **Baixar modelo atual (Word)**. Sem personalização ativa, o download é do modelo original. Havendo personalização, **Baixar modelo original (Word)** permite partir do padrão de fábrica sem desativar o modelo atual.
+1. Na seção **Modelo geral de contrato** ou **Modelo geral de distrato**, clicar em **1. Baixar modelo para editar (Word)**. Sem personalização ativa, o download é do modelo original.
 2. Editar o arquivo no Word e salvar como `.docx`, preservando os campos automáticos entre chaves.
-3. Clicar em **Enviar modelo atualizado** e selecionar o arquivo. Aguardar a confirmação de ativação.
+3. Clicar em **2. Enviar e usar como modelo geral**, selecionar o arquivo e confirmar que a alteração vale para todos os cadastros. Aguardar a confirmação de ativação.
 
-O modelo atualizado passa a valer para os próximos documentos de todos os cadastros, não somente o cadastro aberto. Contrato e distrato têm modelos independentes. **Restaurar modelo padrão** retorna ao original daquele tipo. Documentos já emitidos/anexados não são reescritos. A edição do texto acontece no Word, não dentro do app; as limitações de conversão para PDF descritas abaixo continuam e o documento gerado deve ser conferido. Falhas na consulta do modelo bloqueiam ações até nova consulta, sem apresentar um original como se fosse o ativo.
+O modelo atualizado passa a valer para os próximos documentos de todos os cadastros, não somente o cadastro aberto. Contrato e distrato têm modelos independentes. Não há modelo temporário separado nem retorno automático. Para reutilizar a edição anterior, guarde o Word antes de trocar e envie-o novamente depois. **Voltar ao modelo original do sistema** reúne o download original e a restauração, que exige confirmação; ela não recupera a edição anterior. Documentos já emitidos/anexados não são reescritos. A edição do texto acontece no Word, não dentro do app; as limitações de conversão para PDF descritas abaixo continuam e o documento gerado deve ser conferido. Falhas na consulta do modelo bloqueiam ações até nova consulta, sem apresentar um original como se fosse o ativo.
 
 Esta alteração não exige nova migração SQL nem modifica permissões. Validação local com rede simulada: anotações salvas/reabertas, download do DOCX original e ativo, envio e restauração independentes, recuperação de falhas, acesso administrativo e leitor/câmera em telas de 390, 844, 932 e 1024 pixels com toque. Não substitui a conferência no Safari do aparelho real. Nenhum modelo ou dado de produção foi alterado.
 
@@ -529,7 +541,7 @@ Parceiro não selecionado é gravado como `NULL`, conforme a restrição existen
 
 No formulário comum de cadastro (também usado ao reabrir Last Mile), **Salvar e permanecer** mantém os campos e o ID salvo na URL; novos salvamentos atualizam o mesmo registro. **Salvar e sair** retorna à lista correspondente; na criação esse botão continua chamado **Salvar cadastro**. A mudança para **EXCLUÍDO** exige motivo e grava a desativação lógica, sem excluir o histórico. Os status usam a lista canônica de `dropOptions`, compatível com a restrição SQL, inclusive os acentos de EXCLUÍDO e APROVAÇÃO. Falhas de gravação ficam visíveis e preservam os dados digitados e o motivo. Esta correção de salvamento não exige SQL novo nem altera permissões.
 
-O cadastro Last Mile inclui as mesmas seções de fotos, contratos e distratos do cadastro comum. Os anexos são liberados após salvar, vinculados ao ID salvo e continuam disponíveis ao reabrir o cadastro pela lista. Salvar novamente atualiza o mesmo registro. Administradores ativos também podem baixar o modelo padrão, editar o DOCX externamente, enviar uma versão temporária e restaurar o padrão; o modelo é compartilhado com os demais cadastros, não exclusivo do Last Mile.
+O cadastro Last Mile inclui as mesmas seções de fotos, contratos e distratos do cadastro comum. Os anexos são liberados após salvar, vinculados ao ID salvo e continuam disponíveis ao reabrir o cadastro pela lista. Salvar novamente atualiza o mesmo registro. Administradores ativos também podem baixar o modelo geral, editar o DOCX externamente, enviar a nova versão e restaurar o original; o modelo é compartilhado com os demais cadastros, não exclusivo do Last Mile, e permanece ativo até nova alteração.
 
 Aplicar `supabase/migrations/20260916040000_protect_contract_templates.sql` no Supabase antes de liberar a administração de modelos. A API já restringe as alterações a administradores ativos; a migração adiciona políticas restritivas para criação, atualização e exclusão de objetos da pasta `contract-templates/`, inclusive tentativas diretas fora da tela, sem restringir anexos em `drops/`. Não exclui nem regrava arquivos existentes. O deploy não executa esta migração automaticamente.
 

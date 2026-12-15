@@ -16,6 +16,7 @@ export default function JtTickets() {
   const canReadDrivers = can('cadastros_view')
   const [drivers, setDrivers] = useState<TicketDriver[] | null>(null)
   const [driverError, setDriverError] = useState('')
+  const [driverRefresh, setDriverRefresh] = useState(0)
   const [drafts, setDrafts] = useState<TicketDraft[]>([])
   const [saved, setSaved] = useState<TicketDraft[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -63,7 +64,7 @@ export default function JtTickets() {
     void loadTicketDrivers().then(rows => { if (alive) setDrivers(rows) })
       .catch(caught => { if (alive) setDriverError(errorText(caught)) })
     return () => { alive = false }
-  }, [canReadDrivers, analysisOpen])
+  }, [canReadDrivers, analysisOpen, driverRefresh])
   const dirty = active ? isDirty(active) : false
   const duplicate = active?.values.remessa
     ? drafts.some(item => item.id !== active.id && item.values.remessa === active.values.remessa)
@@ -228,6 +229,9 @@ export default function JtTickets() {
         </select></label>}
       </div>
       {canReadDrivers && driverError && <p role="alert">{driverError}</p>}
+      {canReadDrivers && drivers?.length === 0 && <p role="status">Nenhum cadastro Last Mile disponível. Cadastre o motorista em Last Mile Várzea → Motoristas e atualize a lista aqui.</p>}
+      {canReadDrivers && <button type="button" disabled={busy || (!drivers && !driverError)} onClick={() => setDriverRefresh(value => value + 1)}>Atualizar motoristas do cadastro</button>}
+      {!canReadDrivers && <p role="status">Para selecionar um motorista cadastrado, peça a liberação de Ver cadastros. O preenchimento manual continua disponível.</p>}
       <details>
         <summary>Telefone do motorista: {active.driverPhone || 'não informado'} · editar manualmente</summary>
         <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>

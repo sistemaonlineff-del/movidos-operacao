@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 await mkdir('tmp/mail-tests', { recursive: true })
 await build({ entryPoints: ['server/closing-mail.ts'], outfile: 'tmp/mail-tests/mail.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 await build({ entryPoints: ['api/financial/send-closing.ts'], outfile: 'tmp/mail-tests/handler.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
-await build({ entryPoints: ['api/financial/send-closing.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/financialReport.ts', 'src/dropOptions.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
+await build({ entryPoints: ['api/financial/send-closing.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/financialReport.ts', 'src/financialScope.ts', 'src/dropOptions.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
 const { configuredMailer, mailFailureMessage, verifyMailConnection } = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/mail.cjs`).href)
 
 test('mail failures explain safe error categories without exposing provider responses or secrets', () => {
@@ -117,7 +117,7 @@ test('SMTP diagnostic authenticates without sendMail, closes transport and sanit
   }
 })
 
-test('API checks permissions, uses saved recipient without reading current registration and never retries uncertain sends', async () => {
+for (const scope of ['imile', 'jt']) test(`API ${scope} isolates saved recipients, PDF and logs and never retries uncertain sends`, async () => {
   const originalEnv = { ...process.env }
   const originalFetch = globalThis.fetch
   const module = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/handler.cjs`).href)
@@ -126,7 +126,7 @@ test('API checks permissions, uses saved recipient without reading current regis
   const dropId = '22222222-2222-4222-8222-222222222222'
   const periodId = '33333333-3333-4333-8333-333333333333'
   const detailId = '44444444-4444-4444-8444-444444444444'
-  const partner = 'IMILE DELIVERY BRAZIL LTDA'
+  const partner = scope === 'jt' ? 'J&T EXPRESS LTDA' : 'IMILE DELIVERY BRAZIL LTDA'
   let active = true, manage = false, providerFails = false, finishFails = false, testMode = false
   let role = 'operador'
   let sends = 0, reservations = 0, log = null
@@ -137,7 +137,7 @@ test('API checks permissions, uses saved recipient without reading current regis
   const invoke = async (body = payload, method = 'POST') => {
     let result
     const response = { setHeader() {}, status(status) { this.statusCode = status; return this }, json(value) { result = { status: this.statusCode, body: value }; return this } }
-    await handler({ method, headers: { authorization: 'Bearer test-token' }, body }, response)
+    await handler({ method, headers: { authorization: 'Bearer test-token' }, query: { scope }, body: { ...body, scope } }, response)
     return result
   }
   try {
@@ -161,6 +161,8 @@ test('API checks permissions, uses saved recipient without reading current regis
           assert.doesNotMatch(pdf, detailDateOverride ? /10\/12\/2026/ : /12\/12\/2026/)
           assert.doesNotMatch(pdf, /08\/12\/2026|DESATUALIZADO|OUTRO-WAYBILL/)
           assert.match(pdf, /WAYBILL-SALVO/)
+          assert.match(pdf, scope === 'jt' ? /Fechamento por DROP - J&T/ : /Fechamento por DROP - iMile/)
+          if (scope === 'jt') assert.doesNotMatch(pdf, /iMile|IMILE/)
         }
         if (providerFails) throw new Error('Simulated lost response')
         return new Response(null, { status: 202 })
@@ -170,6 +172,10 @@ test('API checks permissions, uses saved recipient without reading current regis
       if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role, is_active: active }])
       if (testMode) assert.ok(!['/drops', '/financial_periods', '/financial_drop_items', '/financial_payment_history'].some(path => url.pathname.endsWith(path)))
       if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ financeiro_manage: manage }])
+      const financialTables = ['financial_periods','financial_views','financial_drop_items','financial_payment_history','loss_events','email_logs']
+      const requestedTable = url.pathname.split('/').at(-1)
+      assert.ok(financialTables.map(name => scope === 'jt' ? `jt_${name}` : name).includes(requestedTable), `Unexpected table for ${scope}: ${requestedTable}`)
+      if (scope === 'jt') url.pathname = url.pathname.replace('/jt_', '/')
       assert.ok(!url.pathname.endsWith('/drops'), 'Sending old closing must not read current registration')
       if (url.pathname.endsWith('/financial_periods')) return Response.json([{ id: periodId, label: 'SETEMBRO', partner, payment_date: '2026-12-08', financial_view_id: 'view' }])
       if (url.pathname.endsWith('/financial_views')) return Response.json([{ id: 'view', notes: JSON.stringify({ summary: { paymentDate: '2026-12-10' } }) }])

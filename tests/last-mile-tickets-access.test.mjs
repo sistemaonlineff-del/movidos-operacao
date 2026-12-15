@@ -78,6 +78,7 @@ test('Last Mile tickets have independent navigation and permissions in the real 
             const jt = nav.getByRole('button', { name: 'J&T Express', exact: true })
             if (await jt.getAttribute('aria-expanded') !== 'true') await jt.click()
             assert.equal(await nav.getByRole('group', { name: 'Fechamento J&T Express' }).getByRole('button', { name: 'Tickets', exact: true }).count(), 0)
+            for (const label of ['Pagamento total','Pagamento detalhes']) assert.equal(await nav.getByRole('group', { name:'Fechamento J&T Express' }).getByRole('button', { name:label, exact:true }).isEnabled(), true)
           }
         } else if (scenario.active) {
           await page.getByRole('heading', { name: 'Sem permissão', exact: true }).waitFor()

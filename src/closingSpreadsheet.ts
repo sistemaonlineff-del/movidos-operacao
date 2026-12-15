@@ -1,14 +1,15 @@
 import * as XLSX from 'xlsx'
-import { normalizePartner, PARTNERS } from './dropOptions'
+import { normalizePartner } from './dropOptions'
 import { number, text } from './financialData'
 import { parsePaymentDate } from './cnabSpreadsheet'
+import { closingPartner, type FinancialScope } from './financialScope'
 
-export function createClosingTemplate(period = '') {
+export function createClosingTemplate(period = '', scope: FinancialScope = 'imile') {
   const workbook = XLSX.utils.book_new()
   const sheets = [
-    ['Fechamento', [['Periodo', 'Parceiro', 'Drop', 'QuantidadePacote', 'CNPJReferencia'], [period, PARTNERS[0], '', '', 'MOVIDOS']]],
+    ['Fechamento', [['Periodo', 'Parceiro', 'Drop', 'QuantidadePacote', 'CNPJReferencia'], [period, closingPartner(scope), '', '', 'MOVIDOS']]],
     ['Extravios', [['Periodo', 'Parceiro', 'Drop', 'Waybill', 'CodigoEtiqueta', 'Saca', 'Status', 'Seller', 'DataRecebimento', 'ValorExtravio', 'Obs', 'CNPJReferencia']]],
-    ['Pagamento Total', [['Periodo', 'Parceiro', 'TotalLiquidoAReceber', 'DataPagamento', 'CNPJReferencia'], [period, PARTNERS[0], '', '', 'MOVIDOS']]],
+    ['Pagamento Total', [['Periodo', 'Parceiro', 'TotalLiquidoAReceber', 'DataPagamento', 'CNPJReferencia'], [period, closingPartner(scope), '', '', 'MOVIDOS']]],
   ] as const
   for (const [name, rows] of sheets) {
     const sheet = XLSX.utils.aoa_to_sheet(rows.map(row => [...row]))
@@ -18,8 +19,8 @@ export function createClosingTemplate(period = '') {
   return workbook
 }
 
-export function downloadClosingTemplate(period = '') {
-  XLSX.writeFile(createClosingTemplate(period), 'modelo-fechamento-financeiro.xlsx')
+export function downloadClosingTemplate(period = '', scope: FinancialScope = 'imile') {
+  XLSX.writeFile(createClosingTemplate(period, scope), scope === 'jt' ? 'modelo-fechamento-jt.xlsx' : 'modelo-fechamento-financeiro.xlsx')
 }
 
 export function readHistoricalPayments(workbook: XLSX.WorkBook) {

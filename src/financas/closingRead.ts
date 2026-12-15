@@ -6,7 +6,7 @@ import { closingSources } from './closing';
 export async function loadClosingSources(allowed: boolean) {
   if (!allowed) throw new Error('Permissao de consulta ao Financeiro necessaria.');
   if (!supabase) throw new Error('Supabase indisponivel.');
-  const [views, periods, items, losses, history, drops] = await Promise.all(['financial_views', 'financial_periods', 'financial_drop_items', 'loss_events', 'financial_payment_history', 'drops'].map(readFinancialRows));
+  const [views, periods, items, losses, history, drops] = await Promise.all(['financial_views', 'financial_periods', 'financial_drop_items', 'loss_events', 'financial_payment_history', 'drops'].map(table => readFinancialRows(table)));
   const enriched = views.map(view => {
     const metadata = notes(typeof view.notes === 'string' ? view.notes : JSON.stringify(view.notes ?? {}));
     if (metadata.summary?.talitaJorge !== null && metadata.summary?.talitaJorge !== undefined && metadata.summary?.talitaJorge !== '') return view;

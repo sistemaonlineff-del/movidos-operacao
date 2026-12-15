@@ -1,3 +1,9 @@
+## Fechamento J&T separado (14/12/2026)
+
+Aplicar, apos backup e antes do deploy, [migrations/20261215010000_jt_financial_closing.sql](migrations/20261215010000_jt_financial_closing.sql). Requer as tabelas e migracoes financeiras existentes, incluindo snapshots, logs de envio direto e controle de Views. Cria tabelas J&T vazias com as mesmas colunas financeiras, relacionamentos proprios, RLS, indices e exclusao apenas logica. Nao copia dados, nao altera valores iMile e pode ser reaplicada sem apagar o J&T salvo.
+
+Mantem administrador o perfil ativo designado da Talita, sem promover outras contas ou reativar perfis. Os demais usuarios continuam sujeitos a `financeiro_view`/`financeiro_manage`. Aplicar o SQL nao importa motoristas nem planilhas. Nao reaplicar `schema.sql` nem reimportar o periodo 40.
+
 ## Endereco separado para Maps (13/11/2026)
 
 Aplicar pessoalmente, apos backup e antes da API/frontend correspondentes, [migrations/20261113220000_delivery_maps_address.sql](migrations/20261113220000_delivery_maps_address.sql). Requer `delivery_volumes` e as migracoes anteriores do leitor, incluindo o numero da foto. Adiciona somente `maps_address text` nullable e recarrega o schema PostgREST. Nao altera enderecos completos, confirmacao, dados anteriores, RLS, grants ou atribuicoes. Nao reaplicar schema ou `06_delivery_routes.sql`.

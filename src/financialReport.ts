@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf'
 import { type DataRow, date, decimal, key, lossesFor, number, text } from './financialData.js'
+import { closingCarrier, type FinancialScope } from './financialScope.js'
 
 type Column = { label: string; width: number; numeric?: boolean }
 const blue: [number, number, number] = [149, 179, 215]
@@ -11,10 +12,12 @@ const lossColumns: Column[] = [
   ['PERÍODO', 24], ['Scan Station\nDrop', 16], ['Waybill No.\nCódigo pacote', 28], ['Núm. Etiqueta Envio\nCódigo da etiqueta', 30], ['Barcode\nSaca', 23], ['Status\nStatus', 39], ['Seller Name\nSeller', 27], ['Receive Time\nHorário de recebimento', 29], ['Valor\nValor', 20],
 ].map(([label, width], index) => ({ label: String(label), width: Number(width), numeric: index === 8 }))
 
-export function createClosingPdf(rows: DataRow[], losses: DataRow[], periods: DataRow[]) {
+export function createClosingPdf(rows: DataRow[], losses: DataRow[], periods: DataRow[], scope: FinancialScope = 'imile') {
+  const carrier = closingCarrier(scope)
+  const columns = closingColumns.map(column => ({ ...column, label: column.label.replace('IMILE', carrier.toUpperCase()) }))
   if (!rows.length) throw new Error('Selecione pelo menos um fechamento para gerar o PDF.')
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
-  doc.setProperties({ title: 'Fechamento por DROP - iMile', subject: 'Fechamento financeiro e extravios por DROP', creator: 'Sistema Movidos' })
+  doc.setProperties({ title: `Fechamento por DROP - ${carrier}`, subject: 'Fechamento financeiro e extravios por DROP', creator: 'Sistema Movidos' })
   const groups = new Map<string, DataRow[]>()
   rows.forEach(row => { const identity = JSON.stringify([row.periodId ?? row.period, key(row.partner), key(row.drop), row.dropId, row.referenceCnpj, row.responsible]); groups.set(identity, [...(groups.get(identity) ?? []), row]) })
   let y = 8
@@ -48,15 +51,15 @@ export function createClosingPdf(rows: DataRow[], losses: DataRow[], periods: Da
   let groupIndex = 0
   for (const group of groups.values()) {
     if (groupIndex++) nextPage()
-    title('Fechamento por DROP - iMile', 277, blue)
+    title(`Fechamento por DROP - ${carrier}`, 277, blue)
     cells([`Responsavel: ${text(group[0].responsible) || 'Nao informado'}`], [{ label: 'Responsavel', width: 277 }], [220, 230, 241])
-    cells(closingColumns.map(column => column.label), closingColumns, blue, true)
+    cells(columns.map(column => column.label), columns, blue, true)
     for (const row of group) {
       const values = [row.period, row.drop, row.partner, row.packageType || '', number(row.packages).toLocaleString('pt-BR'), ...['unit', 'subtotal', 'w2d', 'd2d', 'loss', 'reimbursement', 'receivable'].map(field => decimal(row[field])), date(row.paymentDate), row.pix || '']
       const negativeColumn = number(row.receivable) < 0 ? 11 : -1
       if (!cells(values, closingColumns, [220, 230, 241], false, negativeColumn)) {
-        nextPage(); title('Fechamento por DROP - iMile (continuação)', 277, blue)
-        cells(closingColumns.map(column => column.label), closingColumns, blue, true)
+        nextPage(); title(`Fechamento por DROP - ${carrier} (continuação)`, 277, blue)
+        cells(columns.map(column => column.label), columns, blue, true)
         cells(values, closingColumns, [220, 230, 241], false, negativeColumn)
       }
     }
@@ -81,8 +84,8 @@ export function createClosingPdf(rows: DataRow[], losses: DataRow[], periods: Da
   for (let page = 1; page <= count; page++) { doc.setPage(page); doc.setTextColor(100); doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.text(`${page} / ${count}`, 285, 204, { align: 'right' }) }
   return doc
 }
-export async function downloadClosingPdf(rows: DataRow[], losses: DataRow[], periods: DataRow[]) {
-  const doc = createClosingPdf(rows, losses, periods)
+export async function downloadClosingPdf(rows: DataRow[], losses: DataRow[], periods: DataRow[], scope: FinancialScope = 'imile') {
+  const doc = createClosingPdf(rows, losses, periods, scope)
   const name = rows.length === 1 ? `${rows[0].drop}_${rows[0].period}` : 'Fechamento_por_DROP'
   await doc.save(`${name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')}.pdf`, { returnPromise: true })
 }

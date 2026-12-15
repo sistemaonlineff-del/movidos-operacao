@@ -1120,13 +1120,17 @@ function App() {
         <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators key={userId} userId={userId} /></Guard>} />
         <Route path="/financeiro/jt/expedicao" element={<Guard permission="financeiro_view"><JtDispatch key={userId} userId={userId} /></Guard>} />
         <Route path="/financeiro/jt/monitoramento" element={<Guard permission="financeiro_view"><JtMonitoring /></Guard>} />
+        <Route path="/financeiro/jt/fechamento" element={<Guard permission="financeiro_view"><Financeiro key="jt" scope="jt" /></Guard>} />
+        <Route path="/financeiro/jt/pagamento-total" element={<Guard permission="financeiro_view"><FinanceiroVisuais kind="total" scope="jt" /></Guard>} />
+        <Route path="/financeiro/jt/pagamento-detalhes" element={<Guard permission="financeiro_view"><FinanceiroVisuais kind="details" scope="jt" /></Guard>} />
+        <Route path="/financeiro/jt/extravios" element={<Guard permission="financeiro_view"><FinanceiroVisuais kind="losses" scope="jt" /></Guard>} />
         <Route path="/financeiro/jt/tickets" element={<Navigate to="/last-mile-varzea/tickets" replace />} />
         <Route path="/last-mile-varzea/tickets" element={<Guard permission="last_mile_tickets_access"><JtTickets /></Guard>} />
         <Route
           path="/financeiro"
           element={
             <Guard permission="financeiro_view">
-              <Financeiro />
+              <Financeiro key="imile" />
             </Guard>
           }
         />
@@ -1250,6 +1254,10 @@ function SecureLayoutInner({
     "/financeiro/jt/indicadores": "Indicadores J&T",
     "/financeiro/jt/expedicao": "Fim de expedição J&T",
     "/financeiro/jt/monitoramento": "Monitoramento J&T",
+    "/financeiro/jt/fechamento": "J&T - Importar fechamento",
+    "/financeiro/jt/pagamento-total": "J&T - Pagamento Total",
+    "/financeiro/jt/pagamento-detalhes": "J&T - Pagamento Detalhes",
+    "/financeiro/jt/extravios": "J&T - Extravios",
     "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",
@@ -1410,8 +1418,8 @@ function SecureLayoutInner({
                   </div>}
                   <button type="button" className="nav-company" aria-label="J&T Express" aria-expanded={financeCompany === "jt"} aria-controls="closing-jt" onClick={() => setFinanceCompany(value => value === "jt" ? null : "jt")}>J&amp;T Express<ChevronRight size={16} aria-hidden="true" className={financeCompany === "jt" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
-                    <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento total</button>
-                    <button type="button" disabled title="Aguardando modelo e regras do financeiro J&T Express">Pagamento detalhes</button>
+                    <button type="button" className={loc.pathname === "/financeiro/jt/pagamento-total" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/pagamento-total")}>Pagamento total</button>
+                    <button type="button" className={loc.pathname === "/financeiro/jt/pagamento-detalhes" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/pagamento-detalhes")}>Pagamento detalhes</button>
                   </div>}
                   <button type="button" className="nav-company" aria-label="Mais Envios" aria-expanded={financeCompany === "mais-envios"} aria-controls="closing-mais-envios" onClick={() => setFinanceCompany(value => value === "mais-envios" ? null : "mais-envios")}>Mais Envios<ChevronRight size={16} aria-hidden="true" className={financeCompany === "mais-envios" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "mais-envios" && <div className="nav-company-links" id="closing-mais-envios" role="group" aria-label="Fechamento Mais Envios">

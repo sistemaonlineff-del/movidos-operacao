@@ -265,7 +265,127 @@ const page = await context.newPage()
 page.on('pageerror', error => failures.push(error.message))
 page.setDefaultTimeout(15000)
 try {
-  if (process.env.CLOSING_EMAILS_ONLY === '1') {
+  if (process.env.JT_CLOSING_ONLY === '1') {
+    const jtPartner = 'J&T EXPRESS LTDA'
+    const imileBefore = structuredClone(Object.fromEntries(Object.entries(tables).filter(([name]) => /^(financial_|loss_events|email_logs)/.test(name))))
+    tables.drops.push({ id: 'jt-driver', name: 'MOTORISTA JT', responsible: '', partner: jtPartner, registration_type: 'last_mile', weekly_package_value: 2.5, monthly_value: 99, sunday_holiday_package_value: 8, status: 'ATIVO', is_active: true, email: 'driver@example.invalid', operation_started_at: null, operation_ended_at: null })
+    const period = '41. 1Q DE DEZEMBRO'
+    const workbook = createClosingTemplate(period, 'jt')
+    workbook.Sheets.Fechamento = XLSX.utils.aoa_to_sheet([
+      ['Periodo','Parceiro','Drop','QuantidadePacote','CNPJReferencia'],
+      [period,jtPartner,'MOTORISTA JT',100,'MOVIDOS'],
+    ])
+    workbook.Sheets.Extravios = XLSX.utils.aoa_to_sheet([
+      ['Periodo','Parceiro','Drop','Waybill','CodigoEtiqueta','Saca','Status','Seller','DataRecebimento','ValorExtravio','Obs','CNPJReferencia'],
+      [period,jtPartner,'MOTORISTA JT','JT-1','','','PUDO Missing','','',10,'','MOVIDOS'],
+      [period,jtPartner,'MOTORISTA JT','JT-2','','','D2D Missing','','',20,'','MOVIDOS'],
+    ])
+    workbook.Sheets['Pagamento Total'] = XLSX.utils.aoa_to_sheet([
+      ['Periodo','Parceiro','TotalLiquidoAReceber','DataPagamento','CNPJReferencia'],
+      [period,jtPartner,500,'20/12/2026','MOVIDOS'],
+    ])
+    await page.goto('http://127.0.0.1:5173/financeiro/jt/pagamento-total')
+    await page.getByRole('link', { name: 'Baixar modelo / importar planilha' }).click()
+    await page.getByRole('heading', { name: 'Fechamento J&T', exact: true }).waitFor()
+    assert.equal(await page.getByText('Administração da base histórica', { exact: true }).count(), 0)
+    const templateDownload = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Baixar modelo', exact: true }).click()
+    const download = await templateDownload
+    assert.equal(download.suggestedFilename(), 'modelo-fechamento-jt.xlsx')
+    const downloadedModel = XLSX.read(await readFile(await download.path()), { type: 'buffer' })
+    assert.equal(downloadedModel.Sheets.Fechamento.B2.v, jtPartner)
+    await page.getByLabel('Período do fechamento', { exact: true }).fill(period)
+    await page.getByLabel('Início da quinzena', { exact: true }).fill('2026-12-01')
+    await page.getByLabel('Fim da quinzena', { exact: true }).fill('2026-12-15')
+    const upload = () => page.locator('.finance-upload input[type="file"]').setInputFiles({ name:'jt.xlsx', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer:XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}) })
+    workbook.Sheets.Fechamento.B2.v = partner
+    await upload()
+    await page.getByRole('status').filter({ hasText: 'Este fechamento é exclusivo da J&T' }).waitFor()
+    assert.equal(writes.length, 0)
+    workbook.Sheets.Fechamento.B2.v = jtPartner
+    await upload()
+    await page.getByRole('status').filter({ hasText: 'importada com sucesso' }).waitFor()
+    assert.equal(tables.jt_financial_drop_items[0].unit_value, 2.5)
+    assert.equal(tables.jt_financial_drop_items[0].registration_snapshot.responsible, 'MOTORISTA JT')
+    assert.equal(tables.jt_loss_events.length, 2)
+    await page.getByRole('link', { name: 'Pagamento Total', exact: true }).click()
+    await page.getByRole('heading', { name: 'Pagamento Total', exact: true }).waitFor()
+    await page.getByRole('cell', { name: period, exact: true }).waitFor()
+    const totalRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: period, exact: true }) })
+    assert.match(await totalRow.textContent(), /530,00.*10,00.*20,00.*30,00.*500,00.*220,00.*280,00/)
+    await totalRow.getByRole('button', { name:'Editar', exact:true }).click()
+    const totalDialog = page.getByRole('dialog')
+    await totalDialog.getByLabel('Total líquido a receber').fill('600')
+    await totalDialog.getByLabel('Data do pagamento').fill('2026-12-21')
+    await totalDialog.getByRole('button', { name: 'Salvar alterações', exact: true }).click()
+    await totalDialog.waitFor({ state:'hidden' })
+    assert.equal(tables.jt_financial_periods[0].net_amount, 600)
+    await page.getByRole('link', { name: 'Pagamento Detalhes', exact: true }).click()
+    await page.getByRole('heading', { name: 'Pagamento Detalhes', exact: true }).waitFor()
+    const detailRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name:'MOTORISTA JT', exact:true }).first() }).last()
+    await detailRow.waitFor()
+    assert.match(await detailRow.textContent(), /220,00/)
+    const pdfEvent = page.waitForEvent('download')
+    await detailRow.getByRole('button', { name: /PDF/ }).click()
+    const pdf = await readFile(await (await pdfEvent).path())
+    assert.match(pdf.toString('latin1'), /Fechamento por DROP - J&T/)
+    assert.match(pdf.toString('latin1'), /21\/12\/2026/)
+    assert.doesNotMatch(pdf.toString('latin1'), /IMILE|iMile/)
+    const excelEvent = page.waitForEvent('download')
+    await page.getByRole('button', { name:'Baixar Excel do fechamento' }).click()
+    const excel = XLSX.read(await readFile(await (await excelEvent).path()), { type:'buffer' })
+    assert.equal(excel.Sheets['Pagamento Detalhes'].L1.v, 'Reembolso J&T')
+    await detailRow.getByRole('button', { name:'Editar', exact:true }).click()
+    const detailDialog = page.getByRole('dialog')
+    await detailDialog.getByLabel('Total pacote', { exact:true }).fill('120')
+    await detailDialog.getByRole('button', { name:'Salvar alterações', exact:true }).click()
+    await detailDialog.waitFor({ state:'hidden' })
+    assert.equal(tables.jt_financial_payment_history[0].total_receivable, 270)
+    assert.equal(tables.jt_financial_payment_history[0].amount, 2.5)
+    await page.goto('http://127.0.0.1:5173/financeiro/pagamento-detalhes')
+    await page.getByRole('cell', { name:'DROP TESTE', exact:true }).waitFor()
+    assert.equal(await page.getByRole('cell', { name:'MOTORISTA JT', exact:true }).count(), 0)
+    await page.goto('http://127.0.0.1:5173/financeiro/jt/pagamento-detalhes')
+    await page.getByRole('cell', { name:'MOTORISTA JT', exact:true }).first().waitFor()
+    assert.match(await page.locator('.payment-details-table').textContent(), /270,00/)
+    assert.equal(await page.getByRole('cell', { name:'DROP TESTE', exact:true }).count(), 0)
+    assert.deepEqual(Object.fromEntries(Object.entries(tables).filter(([name]) => /^(financial_|loss_events|email_logs)/.test(name))), imileBefore)
+    assert.ok(writes.every(write => write.table.startsWith('jt_')))
+    console.log('PASS: J&T template, import, weekly tariff, losses, totals, date edit, PDF/Excel and persistence; iMile unchanged')
+  } else if (process.env.TEMPLATES_ONLY === '1') {
+    await page.goto('http://127.0.0.1:5173/cadastros/last-mile/novo')
+    const editor = page.getByRole('region', { name:'Modelo de contrato', exact:true })
+    await editor.getByRole('button', { name:'1. Baixar modelo para editar (Word)', exact:true }).waitFor()
+    const file = { name:'modelo.docx', mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer:await readFile('public/templates/modelo-contrato-prestacao-servico.docx') }
+    page.once('dialog', dialog => dialog.dismiss())
+    await page.getByLabel('Alterar modelo do contrato', { exact:true }).setInputFiles(file)
+    assert.equal(serviceTemplatePath, '')
+    page.once('dialog', dialog => { assert.match(dialog.message(), /todos os cadastros/); return dialog.accept() })
+    await page.getByLabel('Alterar modelo do contrato', { exact:true }).setInputFiles(file)
+    await editor.getByText('Modelo de contrato ativado para os próximos documentos.', { exact:true }).waitFor()
+    assert.match(serviceTemplatePath, /^contract-templates\/service\//)
+    await page.reload()
+    await editor.getByText('Modelo personalizado ativo.', { exact:true }).waitFor()
+    assert.equal(await editor.getByRole('button', { name:'Usar novamente o modelo original de contrato', exact:true }).isVisible(), false)
+    const downloadEvent = page.waitForEvent('download')
+    await editor.getByRole('button', { name:'1. Baixar modelo para editar (Word)', exact:true }).click()
+    assert.deepEqual(await readFile(await (await downloadEvent).path()), file.buffer)
+    for (const viewport of [{ width:1440,height:900 }, { width:390,height:844 }]) {
+      await page.setViewportSize(viewport)
+      assert.equal(await editor.getByRole('button', { name:'2. Enviar e usar como modelo geral', exact:true }).isVisible(), true)
+      assert.ok(await editor.evaluate(element => element.scrollWidth <= element.clientWidth + 1))
+    }
+    await editor.getByText('Voltar ao modelo original do sistema', { exact:true }).click()
+    page.once('dialog', dialog => dialog.dismiss())
+    await editor.getByRole('button', { name:'Usar novamente o modelo original de contrato', exact:true }).click()
+    assert.notEqual(serviceTemplatePath, '')
+    page.once('dialog', dialog => dialog.accept())
+    await editor.getByRole('button', { name:'Usar novamente o modelo original de contrato', exact:true }).click()
+    await editor.getByRole('status').filter({ hasText:'Modelo original de contrato restaurado' }).waitFor()
+    assert.equal(serviceTemplatePath, '')
+    assert.equal(writes.length, 0, 'Template changes must not alter registration or saved documents')
+    console.log('PASS: contract model labels, confirmation/cancellation, persistence, download, restore and mobile layout')
+  } else if (process.env.CLOSING_EMAILS_ONLY === '1') {
     tables.financial_periods.push(
       { id: 'p9', label: '9. 1Q DE ABRIL', partner, is_active: true },
       { id: 'p40', label: '40. 2Q DE NOVEMBRO', partner, is_active: true },
@@ -556,7 +676,7 @@ try {
     assert.equal(await page.locator('script[type="module"][src*="/src/main.tsx"], script[type="module"][src*="/assets/index-"]').count(), 1)
     console.log('PASS: contract and termination download valid PDFs with blank operation dates and no database writes')
   }
-  if (process.env.CLOSING_EMAILS_ONLY !== '1' && process.env.CAMERA_ONLY !== '1' && process.env.CONTRACT_ONLY !== '1' && process.env.FINANCIAL_CONFLICT_ONLY !== '1' && process.env.FINANCIAL_UPLOAD_ONLY !== '1') {
+  if (process.env.TEMPLATES_ONLY !== '1' && process.env.JT_CLOSING_ONLY !== '1' && process.env.CLOSING_EMAILS_ONLY !== '1' && process.env.CAMERA_ONLY !== '1' && process.env.CONTRACT_ONLY !== '1' && process.env.FINANCIAL_CONFLICT_ONLY !== '1' && process.env.FINANCIAL_UPLOAD_ONLY !== '1') {
   await page.goto('http://127.0.0.1:5173/financeiro/notas-fiscais')
   await page.getByRole('cell',{name:'DROP TESTE',exact:true}).waitFor()
   await page.getByRole('cell',{name:'Pendente',exact:true}).waitFor()
@@ -1029,11 +1149,13 @@ try {
   }
   const serviceEditor = page.getByRole('region', { name: 'Modelo de contrato', exact: true })
   const defaultModelDownload = page.waitForEvent('download')
-  await serviceEditor.getByRole('button', { name: 'Baixar modelo atual (Word)', exact: true }).click()
+  await serviceEditor.getByRole('button', { name: '1. Baixar modelo para editar (Word)', exact: true }).click()
   assert.deepEqual(await readFile(await (await defaultModelDownload).path()), await readFile('public/templates/modelo-contrato-prestacao-servico.docx'))
+  page.once('dialog', dialog => dialog.accept())
   await page.getByLabel('Alterar modelo do contrato', { exact: true }).setInputFiles({ name: 'modelo.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: await readFile('public/templates/modelo-contrato-prestacao-servico.docx') })
   await page.getByText('Modelo de contrato ativado para os próximos documentos.', { exact: true }).waitFor()
   assert.match(serviceTemplatePath, /^contract-templates\/service\//)
+  page.once('dialog', dialog => dialog.accept())
   await page.getByLabel('Alterar modelo do distrato',{exact:true}).setInputFiles({name:'distrato.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:await readFile('public/templates/modelo-distrato-sociedade.docx')})
   await page.getByText('Modelo de distrato ativado para os próximos documentos.',{exact:true}).waitFor()
   assert.match(terminationTemplatePath,/^contract-templates\/termination\//)
@@ -1042,13 +1164,14 @@ try {
     const templateEditor = page.getByRole('region', { name: `Modelo de ${kind}`, exact: true })
     await templateEditor.getByText('Modelo personalizado ativo.', { exact: true }).waitFor()
     const activeDownload = page.waitForEvent('download')
-    await templateEditor.getByRole('button', { name: 'Baixar modelo atual (Word)', exact: true }).click()
+    await templateEditor.getByRole('button', { name: '1. Baixar modelo para editar (Word)', exact: true }).click()
     const downloaded = await activeDownload
     assert.equal(downloaded.suggestedFilename(), `modelo-${kind}-atual.docx`)
     assert.deepEqual(await readFile(await downloaded.path()), await readFile(kind === 'contrato' ? 'public/templates/modelo-contrato-prestacao-servico.docx' : 'public/templates/modelo-distrato-sociedade.docx'))
     const pathsBeforeDownload = [serviceTemplatePath, terminationTemplatePath]
     const originalDownload = page.waitForEvent('download')
-    await templateEditor.getByRole('link', { name: 'Baixar modelo original (Word)', exact: true }).click()
+    await templateEditor.getByText('Voltar ao modelo original do sistema', { exact:true }).click()
+    await templateEditor.getByRole('link', { name: 'Baixar original para conferir (Word)', exact: true }).click()
     assert.deepEqual(await readFile(await (await originalDownload).path()), await readFile(kind === 'contrato' ? 'public/templates/modelo-contrato-prestacao-servico.docx' : 'public/templates/modelo-distrato-sociedade.docx'))
     assert.deepEqual([serviceTemplatePath, terminationTemplatePath], pathsBeforeDownload)
   }
@@ -1057,8 +1180,8 @@ try {
   for (const kind of ['contrato', 'distrato']) {
     const templateEditor = page.getByRole('region', { name: `Modelo de ${kind}`, exact: true })
     await templateEditor.getByText('Modelo indisponível.', { exact: true }).waitFor()
-    assert.equal(await templateEditor.getByRole('button', { name: 'Baixar modelo atual (Word)', exact: true }).isDisabled(), true)
-    assert.equal(await templateEditor.getByRole('button', { name: 'Enviar modelo atualizado', exact: true }).isDisabled(), true)
+    assert.equal(await templateEditor.getByRole('button', { name: '1. Baixar modelo para editar (Word)', exact: true }).isDisabled(), true)
+    assert.equal(await templateEditor.getByRole('button', { name: '2. Enviar e usar como modelo geral', exact: true }).isDisabled(), true)
   }
   rejectTemplateLoad = false
   for (const kind of ['contrato', 'distrato']) {
@@ -1067,11 +1190,11 @@ try {
     await templateEditor.getByText('Modelo personalizado ativo.', { exact: true }).waitFor()
   }
   rejectTemplateDownload = true
-  await serviceEditor.getByRole('button', { name: 'Baixar modelo atual (Word)', exact: true }).click()
+  await serviceEditor.getByRole('button', { name: '1. Baixar modelo para editar (Word)', exact: true }).click()
   await serviceEditor.getByRole('status').filter({ hasText: 'Não foi possível baixar o modelo ativo.' }).waitFor()
   rejectTemplateDownload = false
   const recoveredDownload = page.waitForEvent('download')
-  await serviceEditor.getByRole('button', { name: 'Baixar modelo atual (Word)', exact: true }).click()
+  await serviceEditor.getByRole('button', { name: '1. Baixar modelo para editar (Word)', exact: true }).click()
   assert.equal((await recoveredDownload).suggestedFilename(), 'modelo-contrato-atual.docx')
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport)
@@ -1085,11 +1208,15 @@ try {
     }))))
     await serviceEditor.screenshot({ path: `tmp/browser-tests/template-editor-${viewport.width}.png` })
   }
-  await page.getByRole('button', { name: 'Restaurar modelo padrão', exact: true }).click()
-  await page.getByText('Modelo padrão restaurado para os próximos contratos.', { exact: true }).waitFor()
+  await serviceEditor.getByText('Voltar ao modelo original do sistema', { exact:true }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Usar novamente o modelo original de contrato', exact: true }).click()
+  await page.getByText('Modelo original de contrato restaurado para os próximos documentos.', { exact: true }).waitFor()
   assert.equal(serviceTemplatePath, '')
   assert.match(terminationTemplatePath,/^contract-templates\/termination\//)
-  await page.getByRole('button',{name:'Restaurar modelo padrão do distrato',exact:true}).click()
+  await page.getByRole('region', { name:'Modelo de distrato', exact:true }).getByText('Voltar ao modelo original do sistema', { exact:true }).click()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button',{name:'Usar novamente o modelo original de distrato',exact:true}).click()
   await page.waitForFunction(()=>document.querySelector('[aria-label="Modelo de distrato"]')?.textContent.includes('Modelo padrão ativo.'))
   assert.equal(terminationTemplatePath,'')
   await page.goto(`http://127.0.0.1:5173/cadastros/novo?edit=${lastMile.id}`)
@@ -2047,7 +2174,7 @@ try {
   console.log('PASS: real mobile viewport and touch keep reader navigation compact in portrait/landscape/tablet, including expanded submenu; camera opens')
   console.log('PASS: dashboard, registrations and financial retain previous desktop-style mobile layout on direct access, after reader navigation, history back/forward and reload')
   }
-  for (const nativeSize of process.env.CLOSING_EMAILS_ONLY === '1' || process.env.CONTRACT_ONLY === '1' || process.env.FINANCIAL_CONFLICT_ONLY === '1' || process.env.FINANCIAL_UPLOAD_ONLY === '1' ? [] : [{width:360,height:640},{width:640,height:360}]) {
+  for (const nativeSize of process.env.TEMPLATES_ONLY === '1' || process.env.JT_CLOSING_ONLY === '1' || process.env.CLOSING_EMAILS_ONLY === '1' || process.env.CONTRACT_ONLY === '1' || process.env.FINANCIAL_CONFLICT_ONLY === '1' || process.env.FINANCIAL_UPLOAD_ONLY === '1' ? [] : [{width:360,height:640},{width:640,height:360}]) {
     const portraitContext=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,storageState:await context.storageState()})
     await portraitContext.route('**/*',mockRequests)
     await portraitContext.addInitScript(({user,jwt})=>{
