@@ -392,6 +392,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
           >
             + Novo cadastro
           </button>
+          {kind === "last_mile" && can("cadastros_create") && <button type="button" className="secondary" onClick={() => navigate("/last-mile-varzea/importar-motoristas")}>Importar motoristas</button>}
           {kind === "drop_off" && <DropRegistrationLinkActions />}
           {kind === "drop_off" && can("cadastros_edit") && <button className="secondary" disabled={busy || !selected.length} onClick={() => setBulkRows(rows.filter(row => selected.includes(row.id)))}>
             Alterar datas em massa ({selected.length})

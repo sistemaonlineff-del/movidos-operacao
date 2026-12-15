@@ -278,6 +278,8 @@ Novo SQL incremental: [20261109150000_drop_registration_three_to_five_photos.sql
 
 ## Last Mile Várzea — Fechamento quinzenal
 
+**Cadastro em lote:** em **Last Mile Várzea → Motoristas → Importar motoristas**, baixe o modelo `.xlsx`, preencha a aba `Motoristas` (até 500) e confira a prévia antes de confirmar. Nome e CPF são obrigatórios; e-mail e telefones são opcionais. O lote cria apenas novos cadastros como `INTERESSADO` e ignora CPFs que já existem no Last Mile, inclusive desativados. Para ver os novos na lista, filtre por `INTERESSADO` ou limpe o filtro de status. Aplique a migração `20261215194500_last_mile_driver_import.sql` antes de liberar o importador.
+
 **Last Mile Várzea — Fechamento quinzenal:** em **Last Mile Várzea → Fechamento quinzenal**, selecione o `.xlsx` com a aba `BASE DE DADOS`. A prévia conta pedidos JMS por código de entregador e data da entrega; duplicidades e datas inválidas devem ser corrigidas no arquivo antes do cálculo. A tarifa é R$ 2,40 de segunda a sábado, inclusive feriados, e R$ 2,90 aos domingos. Bônus, ônus, avarias e PNR não entram. Confira o cadastro sugerido pelo nome ou selecione o cadastro correto para baixar o rascunho `.eml` com PDF anexo. O Excel é processado no navegador; nenhum fechamento é gravado e nenhum e-mail é enviado pelo sistema. Requer acesso a fechar/consultar o financeiro e visualizar cadastros. Teste: `node --test tests/last-mile-closing.test.mjs`.
 
 ## Financeiro Mais Envios (09/11/2026)
