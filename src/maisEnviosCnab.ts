@@ -4,7 +4,8 @@ import { maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from 
 export const pixTypes = { CPF: '03', CNPJ: '03', 'E-mail': '02', Telefone: '01', 'Chave aleatória': '04' } as const satisfies Record<string, CnabPixType>
 type PixType = keyof typeof pixTypes
 export type Beneficiary = { key: string; type: PixType | ''; holder: string; document: string }
-export type SmartRegistration = { id: string; smart: string; cnpj: string | null }
+export type SmartPix = { pix_key: string; pix_key_type: string; pix_holder_name: string; pix_holder_document: string }
+export type SmartRegistration = { id: string; smart: string; cnpj: string | null } & Partial<SmartPix>
 export type DropPix = { cnpj: string | null; cpf: string | null; pix_key: string | null; pix_holder_name: string | null; pix_key_type: string | null; is_active: boolean | null }
 export type CnabRow = { smart: string; cents: number; beneficiary: Beneficiary; source: string }
 
@@ -34,8 +35,9 @@ export function cnabTargets(closing: MaisEnviosClosing, registrations: SmartRegi
     .map(row => {
       const storedId = closing.contacts.find(contact => maisEnviosSmartKey(contact.smart) === maisEnviosSmartKey(row.smart))?.registrationId
       const matches = registrations.filter(reg => storedId ? reg.id === storedId : smartName(reg.smart) === smartName(row.smart))
-      const cnpj = matches.length === 1 ? docNumber(matches[0].cnpj) : ''
-      return { smart: row.smart, cents: row.resultCents, cnpj: cnpj.length === 14 ? cnpj : '', ambiguous: matches.length > 1 }
+      const registration = matches.length === 1 ? matches[0] : undefined
+      const cnpj = docNumber(registration?.cnpj ?? null)
+      return { smart: row.smart, cents: row.resultCents, cnpj: cnpj.length === 14 ? cnpj : '', ambiguous: matches.length > 1, registration }
     })
 }
 
@@ -44,6 +46,21 @@ function canonicalKey(key: string, type: Beneficiary['type']) {
   if (type === 'CPF' || type === 'CNPJ') return docNumber(value)
   if (type === 'Telefone') return value.replace(/[\s().-]/g, '')
   return value.toLowerCase()
+}
+
+function readSmartPix(row?: Partial<SmartPix>): Beneficiary | undefined {
+  const { pix_key: key = '', pix_key_type: rawType = '', pix_holder_name: holder = '', pix_holder_document: document = '' } = row ?? {}
+  if (!key.trim() && !rawType.trim() && !holder.trim() && !document.trim()) return undefined
+  const type = Object.keys(pixTypes).find((option): option is PixType => option === rawType.trim()) ?? ''
+  return { key: key.trim(), type, holder: holder.trim(), document: document.trim() }
+}
+
+export function smartPixPayload(row: SmartPix): SmartPix {
+  const pix = readSmartPix(row)
+  if (!pix) return { pix_key: '', pix_key_type: '', pix_holder_name: '', pix_holder_document: '' }
+  const issue = beneficiaryIssue(pix)
+  if (issue) throw new Error(`Pix da Smart: ${issue}.`)
+  return { pix_key: canonicalKey(pix.key, pix.type), pix_key_type: pix.type, pix_holder_name: pix.holder, pix_holder_document: docNumber(pix.document) }
 }
 
 function suggestion(drop: DropPix): Beneficiary {
@@ -58,9 +75,15 @@ function suggestion(drop: DropPix): Beneficiary {
     document: (resolvedType === 'CPF' && knownCpf || resolvedType === 'CNPJ' && knownCnpj) && validDocument(numeric) ? numeric : '' }
 }
 
+export function fallbackDropCnabDocuments(targets: ReturnType<typeof cnabTargets>) {
+  return [...new Set(targets.filter(target => target.cnpj && !readSmartPix(target.registration)).map(target => target.cnpj))]
+}
+
 export function prepareSmartCnab(targets: ReturnType<typeof cnabTargets>, drops: DropPix[]): CnabRow[] {
-  return targets.map(({ smart, cents, cnpj, ambiguous }) => {
+  return targets.map(({ smart, cents, cnpj, ambiguous, registration }) => {
     const row = { smart, cents, beneficiary: blank() }
+    const pix = readSmartPix(registration)
+    if (pix) return { ...row, beneficiary: pix, source: 'Pix do cadastro Mais Envios' }
     if (!cnpj) return { ...row, source: ambiguous ? 'Mais de um cadastro Smart encontrado' : 'Smart sem cadastro vinculado com CNPJ' }
     const matches = drops.filter(drop => docNumber(drop.cnpj) === cnpj)
     const active = matches.filter(drop => drop.is_active === true)
@@ -78,6 +101,7 @@ export function beneficiaryIssue({ key, type, holder, document }: Beneficiary) {
   if (!key.trim()) return 'Cadastrar chave Pix'
   if (!type) return 'Confirmar tipo da chave Pix'
   if (!holder.trim()) return 'Informar titular do Pix'
+  if (holder.trim().length > 150) return 'Titular do Pix deve ter até 150 caracteres'
   const id = docNumber(document)
   if (!validDocument(id)) return 'Informar CPF/CNPJ válido do titular do Pix'
   const pix = canonicalKey(key, type)
