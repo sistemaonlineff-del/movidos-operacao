@@ -46,6 +46,21 @@ test('posting labels deduplicate case-insensitively and only exact recognized st
   assert.equal(rows[0].values[1],'Entregue')
   assert.equal(domain.importMaisEnviosCsv(posting+'XX001;Entregue;A;B;2026-10-01;2026-10-02;1;Servico;1,00','Novembro',rows,'Smart B').skipped,1)
 })
+test('postage reads Smart per row, falls back only for blanks, and rejects duplicate Smart headers',()=>{
+  const header=posting.trimEnd()+'; sMaRt \n'
+  const csv=header+'X;Entregue;;;;;1;Servico;31,60;LICENÇA SMART A\nY;Entregue;;;;;1;Servico;46,48;Smart B\nZ;Etiqueta expirada;;;;;1;Servico;26,90;'
+  const {rows}=domain.importMaisEnviosCsv(csv,'Novembro',[],'Smart manual')
+  assert.deepEqual(rows.map(row=>row.smart),['LICENÇA SMART A','Smart B','Smart manual'])
+  assert.equal(domain.importMaisEnviosCsv(csv,'Novembro',[]).rows[2].smart,'')
+  assert.throws(()=>domain.importMaisEnviosCsv(header.trimEnd()+';Smart\n','Novembro',[]),/mais de uma coluna Smart/)
+  const marketRows=domain.importMaisEnviosCsv(market+'1;;;;LICENCA SMART A;0123456789;Loja;01/11/2026','Novembro',[]).rows
+  const mixed=domain.validateMaisEnviosRows(domain.matchMaisEnviosPostingSmarts([...rows,...marketRows]))
+  assert.deepEqual(domain.maisEnviosSummaries(mixed,'Novembro').map(r=>[r.smart,r.packages,r.postingCents]),[
+    ['LICENCA SMART A',1,3160],['Smart B',0,4648],['Smart manual',0,0]])
+  assert.throws(()=>domain.matchMaisEnviosPostingSmarts([
+    ...marketRows,{...marketRows[0],smart:'LICÊNCA SMART A'},rows[0]
+  ]),/ambigua/)
+})
 test('summary uses each row period, includes posting-only Smarts, computes exact cents and settlement direction',()=>{
   const packages=domain.importMaisEnviosCsv(market+'001;;;;Smart A;0123456789;Loja;01/10/2026','Outubro',[]).rows
   const paid=domain.importMaisEnviosCsv(posting+'X;Entregue;A;B;2026-10-01;2026-10-02;1;Servico;100,00','Outubro',[],'Smart B').rows

@@ -77,6 +77,9 @@ export function importMaisEnviosCsv(text: string, period: string, history: MaisE
   const header = parsed.data.slice(0, 5).findIndex(row => (headerKey(row[0] ?? '') === 'id' && headerKey(row[5] ?? '') === 'codigo de rastreio') || (headerKey(row[0] ?? '') === 'etiqueta' && headerKey(row[1] ?? '') === 'status'))
   if (header < 0) throw new Error('CSV nao reconhecido: esperado Marketplace ou Postagem, com cabecalho nas primeiras cinco linhas.')
   const kind = headerKey(parsed.data[header][0]) === 'id' ? 'marketplace' : 'posting'
+  const smartColumns = kind === 'posting' ? parsed.data[header].flatMap((value, index) => headerKey(value) === 'smart' ? [index] : []) : []
+  if (smartColumns.length > 1) throw new Error('CSV de postagem com mais de uma coluna Smart. Mantenha apenas uma.')
+  const smartColumn = smartColumns[0]
   const labels = new Set(history.filter(row => row.kind === 'posting').map(row => row.code.toUpperCase()))
   const records = parsed.data.slice(header + 1)
   const lastPosting = new Map<string, number>()
@@ -92,11 +95,30 @@ export function importMaisEnviosCsv(text: string, period: string, history: MaisE
     if (values.length < (kind === 'marketplace' ? 8 : 9)) throw new Error('Linha incompleta no CSV. Confira as colunas antes de importar.')
     if (kind === 'posting') labels.add(code.toUpperCase())
     rows.push({ id: crypto.randomUUID(), kind, period: period.trim(), values: values.slice(0, kind === 'marketplace' ? 8 : 9), originalCode: code, code,
-      smart: kind === 'marketplace' ? values[4] : postingSmart.trim(), createdAt: values[kind === 'marketplace' ? 7 : 4],
+      smart: kind === 'marketplace' ? values[4] : (smartColumn === undefined ? '' : values[smartColumn]) || postingSmart.trim(), createdAt: values[kind === 'marketplace' ? 7 : 4],
       valueCents: kind === 'posting' ? maisEnviosCents(values[8]) : 0, validity: 'pending', manual: null })
     if (rows.length > 20000) throw new Error('Limite de 20.000 linhas por fechamento.')
   }
   return { rows, skipped, kind }
+}
+
+export function matchMaisEnviosPostingSmarts(rows: MaisEnviosClosingRow[]): MaisEnviosClosingRow[] {
+  const names = new Map<string, Map<string, string>>()
+  const matchKey = (name: string) => headerKey(name).replace(/\s+/g, ' ')
+  for (const { kind, smart } of rows) {
+    if (kind !== 'marketplace' || !smart.trim()) continue
+    const key = matchKey(smart)
+    const candidates = names.get(key) ?? new Map<string, string>()
+    candidates.set(maisEnviosSmartKey(smart), smart)
+    names.set(key, candidates)
+  }
+  return rows.map(row => {
+    if (row.kind !== 'posting' || !row.smart.trim()) return row
+    const candidates = names.get(matchKey(row.smart))
+    if (!candidates || candidates.has(maisEnviosSmartKey(row.smart))) return row
+    if (candidates.size > 1) throw new Error(`Smart de postagem ambigua: ${row.smart}. Use o nome exato do Marketplace.`)
+    return { ...row, smart: [...candidates.values()][0] }
+  })
 }
 
 export function maisEnviosSummaries(rows: MaisEnviosClosingRow[], period: string) {
