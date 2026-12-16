@@ -1249,21 +1249,17 @@ function SecureLayoutInner({
   const nav = useNavigate();
   const loc = useLocation();
   const { can, canScreen, isAdmin, loading, permissions, canReadLabels, canManageDeliveryRoutes, canAccessFinancas } = useAccess();
-  const [open, setOpen] = useState(loc.pathname.startsWith("/cadastros"));
-  const lastMileActive = loc.pathname === "/cadastros/last-mile" || loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
-  const [lastMileOpen, setLastMileOpen] = useState(true);
+  const lastMileActive = loc.pathname === "/cadastros/last-mile" || loc.pathname.startsWith("/cadastros/last-mile/") || loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
+  const routeGroup = lastMileActive ? "last-mile" : loc.pathname.startsWith("/cadastros") ? "cadastros" : loc.pathname.startsWith("/financeiro") ? "financeiro" : null;
+  const [openGroup, setOpenGroup] = useState<"cadastros" | "last-mile" | "financeiro" | null>(routeGroup);
+  const open = openGroup === "cadastros", lastMileOpen = openGroup === "last-mile", financeOpen = openGroup === "financeiro";
+  const routeCompany = routeGroup !== "financeiro" || ["/financeiro/notas-fiscais", "/financeiro/contestacoes"].includes(loc.pathname) ? null
+    : loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : loc.pathname.startsWith("/financeiro/jt/") ? "jt" : "imile";
+  const [financeCompany, setFinanceCompany] = useState<string | null>(routeCompany);
   useEffect(() => {
-    if (lastMileActive) setLastMileOpen(true);
-  }, [lastMileActive, loc.pathname]);
-  const [financeOpen, setFinanceOpen] = useState(
-    loc.pathname.startsWith("/financeiro"),
-  );
-  const [financeCompany, setFinanceCompany] = useState<string | null>(loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : loc.pathname.startsWith("/financeiro/jt/") ? "jt" : "imile");
-  useEffect(() => {
-    if (!loc.pathname.startsWith("/financeiro")) return;
-    setFinanceOpen(true);
-    if (loc.pathname !== "/financeiro/notas-fiscais") setFinanceCompany(loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : loc.pathname.startsWith("/financeiro/jt/") ? "jt" : "imile");
-  }, [loc.pathname]);
+    setOpenGroup(routeGroup);
+    setFinanceCompany(routeCompany);
+  }, [loc.pathname, routeGroup, routeCompany]);
   const labels: Record<string, string> = {
     "/": "Visão Geral - Detalhada",
     "/cadastros": "Cadastros",
@@ -1329,11 +1325,11 @@ function SecureLayoutInner({
             <>
               <button
                 className={
-                  loc.pathname.startsWith("/cadastros")
+                  loc.pathname.startsWith("/cadastros") && !lastMileActive
                     ? "active nav-parent"
                     : "nav-parent"
                 }
-                onClick={() => setOpen(!open)}
+                onClick={() => setOpenGroup(value => value === "cadastros" ? null : "cadastros")}
                 aria-expanded={open}
               >
                 Cadastros <ChevronRight size={17} aria-hidden="true" className={open ? "nav-chevron-open" : ""} />
@@ -1360,7 +1356,7 @@ function SecureLayoutInner({
           )}
           {(can("last_mile_tickets_access") || can("financeiro_view") || can("cadastros_view")) && (
             <>
-              <button type="button" className={lastMileActive ? "active nav-parent" : "nav-parent"} aria-expanded={lastMileOpen} onClick={() => setLastMileOpen(value => !value)}>
+              <button type="button" className={lastMileActive ? "active nav-parent" : "nav-parent"} aria-expanded={lastMileOpen} onClick={() => setOpenGroup(value => value === "last-mile" ? null : "last-mile")}>
                 Last Mile Várzea <ChevronRight size={17} aria-hidden="true" className={lastMileOpen ? "nav-chevron-open" : ""} />
               </button>
               {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
@@ -1383,7 +1379,7 @@ function SecureLayoutInner({
                     ? "active nav-parent"
                     : "nav-parent"
                 }
-                onClick={() => setFinanceOpen(!financeOpen)}
+                onClick={() => setOpenGroup(value => value === "financeiro" ? null : "financeiro")}
                 aria-label="Fechamento"
                 aria-expanded={financeOpen}
                 aria-controls="closing-navigation"

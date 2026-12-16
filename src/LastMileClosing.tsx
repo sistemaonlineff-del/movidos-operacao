@@ -121,7 +121,8 @@ export default function LastMileClosing() {
 
   return <section className="mais-envios-finance">
     <header className="mef-heading"><div><p className="eyebrow">LAST MILE VÁRZEA</p><h1>Fechamento quinzenal</h1></div></header>
-    <p>Importe o Excel do fechamento. O cálculo usa a aba BASE DE DADOS: R$ 2,40 de segunda a sábado, inclusive feriados, e R$ 2,90 aos domingos. As outras abas não entram no cálculo.</p>
+    <p>Tarifas: R$ 2,40 de segunda a sábado, inclusive feriados · R$ 2,90 aos domingos.</p>
+    <details className="ui-help"><summary>Ajuda com a planilha</summary><p>Importe o Excel do fechamento. O cálculo usa somente a aba BASE DE DADOS; as outras abas não entram no cálculo.</p></details>
     <div className="mef-import">
       <label>Planilha de fechamento<input type="file" accept=".xlsx" onChange={event => void importFile(event)} disabled={busy} /></label>
     </div>
@@ -138,7 +139,8 @@ export default function LastMileClosing() {
         <tfoot><tr><th scope="row">Total geral</th>{result.days.map(day => <td className="mef-number" key={day}>{result.drivers.reduce((sum, driver) => sum + (driver.days[day] ?? 0), 0)}</td>)}<td className="mef-number">{result.packageCount}</td><td className="mef-number">{closingMoney(total)}</td></tr></tfoot>
       </table></div>
       <h2>PDF e e-mail por motorista</h2>
-      <p>Confira o cadastro, o assunto e a mensagem. O rascunho abre no Outlook; Enviar e-mail dispara pelo sistema após sua confirmação. O sistema registra cada tentativa para evitar reenvios duplicados.</p>
+      <p>Confira o cadastro e a mensagem antes de enviar.</p>
+      <details className="ui-help"><summary>Ajuda com PDF e e-mail</summary><p>O rascunho abre no Outlook; Enviar e-mail dispara pelo sistema após sua confirmação. O sistema registra cada tentativa para evitar reenvios duplicados.</p></details>
       <label>Assunto do e-mail<input maxLength={200} value={subject} disabled={busy} onChange={event => setSubject(event.target.value)} /></label>
       <label>Mensagem do e-mail<textarea maxLength={6000} value={body} disabled={busy} onChange={event => setBody(event.target.value)} /></label>
       <div className="mef-table-scroll"><table aria-label="Relatórios por motorista">

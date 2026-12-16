@@ -130,25 +130,26 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
         <button type="button" disabled={unsavedLinks} onClick={downloadReview}>Baixar rascunho CNAB (nao bancario)</button>
         <p>Somente para conferencia: Pix incompletos e datas ficam em branco. NAO IMPORTAR NO BANCO. Para pagamento, use Baixar CNAB Banco Inter acima.</p>
       </details>
-      {pending > 0 && <p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Se não houver um cadastro correspondente, confira o nome da Smart ou complete os dados do titular só nesta prévia.</p>}
+      {pending > 0 && <details className="ui-help"><summary>Ajuda com os dados Pix</summary><p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Se não houver um cadastro correspondente, confira o nome da Smart ou complete os dados do titular só nesta prévia.</p></details>}
       <div className="mef-contact-grid">{rows.map((row, index) => {
         const issue = beneficiaryIssue(row.beneficiary)
         const { key, type, holder, document } = row.beneficiary
         return <fieldset key={row.smart}>
           <legend>{row.smart} — {maisEnviosMoney(row.cents)}</legend>
-          <p>{row.source}</p>
-          {row.registrationName && <p>Cadastro: {row.registrationName}</p>}
+          {issue && <p>{row.source}</p>}
+          {row.registrationName && row.registrationName !== row.smart && <p>Cadastro: {row.registrationName}</p>}
           {row.registrationId && can('cadastros_edit') && <Link to={`/cadastros/mais-envios/novo?edit=${encodeURIComponent(row.registrationId)}`}>Editar Pix no cadastro</Link>}
           <details open={!row.registrationId ? true : undefined}><summary>Vincular cadastro existente</summary>
             <label>Cadastro para esta Smart<select aria-label={`Cadastro CNAB ${row.smart}`} value={chosenLinks[row.smart] ?? row.registrationId ?? ''} disabled={loading || sendingReview} onChange={event => {
               setChosenLinks(value => ({ ...value, [row.smart]: event.target.value })); setReviewed(false)
             }}><option value="">Selecionar cadastro</option>{registrations.map(registration => <option key={registration.id} value={registration.id}>{registration.smart} — {registration.responsavel || 'responsavel nao informado'}</option>)}</select></label>
             <button type="button" disabled={loading || sendingReview || !chosenLinks[row.smart] || chosenLinks[row.smart] === row.registrationId} onClick={() => void saveLink(row)}>Salvar vinculo</button>
-            <p>O vinculo e salvo neste fechamento e reaparece ao atualizar ou entrar novamente. O nome e o Pix do cadastro original nao sao alterados.</p>
+            <p>Salvo neste fechamento, sem alterar o nome ou o Pix do cadastro.</p>
           </details>
           <p className={`mef-state ${issue ? '' : 'mef-confirmed'}`}>{issue ? `Pendente: ${issue}` : 'Dados completos — conferir antes de baixar'}</p>
           <details open={issue ? true : undefined}>
             <summary>Dados do beneficiário</summary>
+            {!issue && <p>{row.source}</p>}
             <p>Alteracoes manuais abaixo valem somente para esta previa. Para guardar o Pix, edite o cadastro Mais Envios e atualize os dados.</p>
             <label>Chave Pix<input autoComplete="off" value={key} maxLength={99} onChange={event => edit(index, { key: event.target.value })}/></label>
             <label>Tipo da chave Pix<select value={type} onChange={event => {

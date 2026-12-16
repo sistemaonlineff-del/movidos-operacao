@@ -328,7 +328,7 @@ export default function MaisEnviosFinanceiro() {
     {!loading && !current && !loadFailed && <p className="mef-empty">Nenhum fechamento selecionado.</p>}
     {draft && <section className="mef-import"><label>Periodo<input aria-label="Periodo Mais Envios" maxLength={100} value={draft.period} disabled={busy || draft.rows.length > 0} onChange={event => { const period = event.target.value; setDraft({ ...draft, period, subject: `Fechamento Mais Envios - ${period}`, body: defaultBody(period) }) }}/></label><label>Smart das postagens<input aria-label="Smart das postagens" list="mef-smarts" maxLength={200} value={postingSmart} disabled={busy} onChange={event => setPostingSmart(event.target.value)}/></label><label className={`mef-upload ${busy || !draft.period.trim() ? 'mef-disabled' : ''}`}><Upload size={18}/> Importar CSVs<input aria-label="Importar CSVs Mais Envios" type="file" accept=".csv,text/csv" multiple disabled={busy || !draft.period.trim()} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; void importFiles(files) }}/></label><button type="button" className="primary compact" disabled={busy || pending > 0 || !draft.rows.length} onClick={() => void confirm()}><Save size={18}/> Confirmar fechamento</button></section>}
     <datalist id="mef-smarts">{smartNames.map(name => <option key={name} value={name}/>)}</datalist>
-    {draft && <p className="mef-empty">Se o CSV de postagem tiver a coluna Smart preenchida, pode importar varios arquivos juntos. Use Smart das postagens so para linhas sem Smart.</p>}
+    {draft && <details className="ui-help"><summary>Ajuda com a importacao</summary><p>Se o CSV de postagem tiver a coluna Smart preenchida, pode importar varios arquivos juntos. Use Smart das postagens so para linhas sem Smart.</p></details>}
     {current && saved && !loading && !loadFailed && manage && access.can('cadastros_view') && <MaisEnviosCnabPanel key={current.id} closing={current}/>}
     {current && <>
       {!details ? <div className="mef-table-scroll"><table><thead><tr>{['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Documentos'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{summaries.map(row => {
@@ -349,7 +349,8 @@ export default function MaisEnviosFinanceiro() {
       </>}
       {saved && manage && <section className="card mef-email" aria-label="Enviar fechamento por e-mail">
         <h2>Enviar fechamento por e-mail</h2>
-        <p>Edite a mensagem e selecione os clientes. Cada Smart recebe somente seu proprio PDF. O modelo e separado do fechamento confirmado; confira o periodo antes de enviar. Use {'{periodo}'} para preencher o periodo selecionado automaticamente.</p>
+        <p>Selecione os clientes. Cada Smart recebe somente seu proprio PDF.</p>
+        <details className="ui-help"><summary>Ajuda com o modelo de e-mail</summary><p>Edite a mensagem antes de enviar. O modelo e separado do fechamento confirmado; confira o periodo. Use {'{periodo}'} para preencher o periodo selecionado automaticamente. Salvar modelo nao dispara e-mails.</p></details>
         <label>Assunto<input aria-label="Assunto Mais Envios" value={mailContent?.subject ?? ''} maxLength={200} disabled={busy || !mailReady} onChange={event => setMailContent(value => value ? { ...value, subject: event.target.value } : value)}/></label>
         <label>Texto<textarea aria-label="Texto Mais Envios" value={mailContent?.body ?? ''} maxLength={30000} disabled={busy || !mailReady} onChange={event => setMailContent(value => value ? { ...value, body: event.target.value } : value)}/></label>
         <div className="mef-toolbar">
