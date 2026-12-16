@@ -7,7 +7,7 @@ const baseURL = process.env.CADASTROS_BASE_URL || 'http://127.0.0.1:5173'
 const origin = new URL(baseURL).origin
 const output = 'tmp/cadastros-tests'
 await mkdir(output, { recursive: true })
-const user = { id: '11111111-1111-4111-8111-111111111111', email: 'cadastros@example.test', aud: 'authenticated' }
+const user = { id: '11111111-1111-4111-8111-111111111111', email: 'fabioaf9@gmail.com', aud: 'authenticated' }
 const jwt = ['header', Buffer.from(JSON.stringify({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'), 'local-test'].join('.')
 const partner = 'IMILE DELIVERY BRAZIL LTDA'
 const target = {
@@ -109,7 +109,7 @@ async function mockRequests(route) {
         return json(null)
       }
       if (table === 'user_profiles') return json({ ...user, full_name: 'Teste cadastros', role: viewer ? 'operator' : 'admin', is_active: true })
-      if (table === 'user_module_permissions') return json({ user_id: user.id, cadastros_view: true })
+      if (table === 'user_module_permissions') return json({ user_id: user.id, screen_access_version:2,screen_access:{'/cadastros':true,'/cadastros/last-mile':true} })
       if (table !== 'drops') return json([])
       requests.push(url)
       if (rejectReads) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Falha simulada de leitura' }) })
@@ -222,7 +222,7 @@ try {
 
   await page.goto(`${baseURL}/cadastros/last-mile`, { waitUntil: 'domcontentloaded' })
   await countIs(page, 1)
-  await page.getByLabel('Nome DROP', { exact: true }).fill('DROP FILTRO')
+  await page.getByLabel('Nome do motorista', { exact: true }).fill('DROP FILTRO')
   await countIs(page, 1)
   await excel(page, false, [1997], 'Last Mile')
   await excel(page, true, [1997, 1996], 'Last Mile')

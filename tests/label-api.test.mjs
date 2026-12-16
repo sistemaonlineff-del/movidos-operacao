@@ -104,7 +104,7 @@ test('label APIs distinguish provider configuration, rate limits and missing dat
     assert.equal(url.origin, 'https://local-test.supabase.co')
     if (url.pathname === '/auth/v1/user') return Response.json({ id: userId, email: 'synthetic@example.invalid' })
     if (url.pathname.endsWith('user_profiles')) return Response.json([{ role: 'operador', is_active: true, full_name: 'Motorista' }])
-    if (url.pathname.endsWith('user_module_permissions')) return Response.json([{ label_reader_access: true }])
+    if (url.pathname.endsWith('user_module_permissions')) return Response.json([{ screen_access_version:2,screen_access:{'/leitor-etiquetas':true} }])
     if (url.pathname.endsWith('delivery_volumes')) {
       if (init?.method === 'POST' || input.method === 'POST') writes++
       return Response.json({ code: storageCode, message: 'raw-private-database-message' }, { status: 400 })
@@ -154,7 +154,8 @@ test('label authorization validates identity, active profile and reader permissi
   const originalUrl = process.env.SUPABASE_URL
   const originalKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   let profile = { role: 'operador', is_active: true }
-  let permissions = { label_reader_access: true }
+  let permissions = { screen_access_version:2,screen_access:{'/leitor-etiquetas':true} }
+  let email = 'test@example.com'
   let invalidSession = false
   let permissionFailure = false
   let calls = []
@@ -168,7 +169,7 @@ test('label authorization validates identity, active profile and reader permissi
     calls.push(url.pathname)
     if (url.pathname === '/auth/v1/user') {
       assert.equal(new Headers(init?.headers ?? input.headers).get('authorization'), 'Bearer local-test-token')
-      return Response.json(invalidSession ? { message: 'Invalid token' } : { id: '11111111-1111-4111-8111-111111111111', email: 'test@example.com' }, { status: invalidSession ? 401 : 200 })
+      return Response.json(invalidSession ? { message: 'Invalid token' } : { id: '11111111-1111-4111-8111-111111111111', email }, { status: invalidSession ? 401 : 200 })
     }
     assert.equal(url.searchParams.get(url.pathname.endsWith('user_profiles') ? 'id' : 'user_id'), 'eq.11111111-1111-4111-8111-111111111111')
     if (url.pathname === '/rest/v1/user_profiles') return Response.json(profile ? [profile] : [])
@@ -195,10 +196,16 @@ test('label authorization validates identity, active profile and reader permissi
     permissions = { label_reader_access: false }
     await assert.rejects(authorizeLabelReader(request), denied(403))
     permissions = { label_reader_access: true }
+    await assert.rejects(authorizeLabelReader(request), denied(403))
+    profile = { role: 'admin', is_active: true }
+    await assert.rejects(authorizeLabelReader(request), denied(403))
+    profile = { role: 'operador', is_active: true }
+    permissions = { screen_access_version:2,screen_access:{'/leitor-etiquetas':true} }
     assert.ok((await authorizeLabelReader(request)).from)
     permissionFailure = true
     await assert.rejects(authorizeLabelReader(request), denied(503))
     profile = { role: 'admin', is_active: true }
+    email = 'fabioaf9@gmail.com'
     calls = []
     assert.ok((await authorizeLabelReader(request)).from)
     assert.ok(!calls.includes('/rest/v1/user_module_permissions'))

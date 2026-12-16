@@ -25,7 +25,7 @@ test('shared invoice link receives privately, limits uploads and requires author
       const url=new URL(typeof input==='string'?input:input.url??String(input))
       assert.equal(url.hostname,'shared-test.supabase.co')
       if(url.pathname.endsWith('/rpc/reserve_invoice_intake')){assert.match(JSON.parse(init.body).bucket_key,/^[a-f0-9]{64}$/);return Response.json(admitted)}
-      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
+      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111',email:'fabioaf9@gmail.com'})
       if(url.pathname.endsWith('/user_profiles'))return Response.json([{role,is_active:true}])
       if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{financeiro_view:true,financeiro_manage:false}])
       if(url.pathname.endsWith('/financial_periods'))return Response.json([{id:periodId,label:'35. 1Q',partner:'IMILE DELIVERY BRAZIL LTDA',reference_cnpj:'MOVIDOS',is_active:true}])
@@ -71,7 +71,7 @@ test('invoice files validate extension, content, size and prohibit XML entities'
 test('invoice API binds token to registered closing, blocks viewers and keeps duplicate receipts immutable',async()=>{
   const originalEnv={...process.env},originalFetch=globalThis.fetch
   const periodId='22222222-2222-4222-8222-222222222222',dropId='33333333-3333-4333-8333-333333333333',requestId='44444444-4444-4444-8444-444444444444'
-  let role='admin',request=null,file=null,storageWrites=0,member=true,active=true,dropPartner='IMILE DELIVERY BRAZIL LTDA',ambiguous=false,failConfirmation=false,linkedSnapshot=false
+  let role='admin',request=null,file=null,storageWrites=0,member=true,active=true,dropPartner='IMILE DELIVERY BRAZIL LTDA',ambiguous=false,failConfirmation=false,linkedSnapshot=false,screen=false
   const invoke=async(body,token,method=body?'POST':'GET',auth=true)=>{
     let result
     const response={setHeader(){},status(status){this.code=status;return this},json(body){result={status:this.code,body};return this}}
@@ -83,9 +83,9 @@ test('invoice API binds token to registered closing, blocks viewers and keeps du
     globalThis.fetch=async(input,init)=>{
       const url=new URL(typeof input==='string'?input:input.url??String(input))
       assert.equal(url.hostname,'invoices-test.supabase.co')
-      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
+      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111',email:'fabioaf9@gmail.com'})
       if(url.pathname.endsWith('/user_profiles'))return Response.json([{role,is_active:true}])
-      if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{financeiro_view:true,financeiro_manage:false}])
+      if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{financeiro_view:true,financeiro_manage:false,screen_access_version:2,screen_access:{'/financeiro/notas-fiscais':screen}}])
       if(url.pathname.endsWith('/financial_periods'))return Response.json(active?[{id:periodId,label:'35. 1Q',partner:'IMILE DELIVERY BRAZIL LTDA',reference_cnpj:'BELLY'}]:[])
       if(url.pathname.endsWith('/drops'))return Response.json([{id:dropId,name:'DROP',partner:dropPartner},...(!url.searchParams.has('id')&&ambiguous?[{id:'other',name:'DROP',partner:dropPartner}]:[])])
       if(url.pathname.endsWith('/financial_drop_items'))return Response.json(member&&(!url.searchParams.has('registration_snapshot')||linkedSnapshot)?[{id:'item'}]:[])
@@ -108,7 +108,8 @@ test('invoice API binds token to registered closing, blocks viewers and keeps du
     }
     assert.equal((await invoke(undefined,undefined,'GET',false)).status,401)
     role='operador';assert.equal((await invoke({mode:'create',periodId,dropId})).status,403)
-    assert.equal((await invoke()).status,200)
+    assert.equal((await invoke()).status,403)
+    screen=true;assert.equal((await invoke()).status,200);screen=false
     role='admin';member=false;assert.equal((await invoke({mode:'create',periodId,dropId})).status,400)
     member=true;dropPartner='J&T EXPRESS BRAZIL LTDA';assert.equal((await invoke({mode:'create',periodId,dropId})).status,400)
     dropPartner='IMILE DELIVERY BRAZIL LTDA';ambiguous=true;assert.equal((await invoke({mode:'create',periodId,dropId})).status,400)

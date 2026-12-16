@@ -9,7 +9,8 @@ import {
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { hasSupabaseConfig, supabase } from "./lib/supabase";
+import { hasSupabaseConfig, hasPasswordRecoverySession, supabase } from "./lib/supabase";
+import MainNavigation from "./MainNavigation";
 import DashboardNotes from "./DashboardNotes";
 import DropPhotos from "./DropPhotos";
 import DropDocuments from "./DropDocuments";
@@ -271,21 +272,49 @@ function Select({
   );
 }
 
-function Login({ onSuccess }: { onSuccess: (userId: string) => void }) {
+function Login({ onSuccess, recovery = false, hasRecoverySession = false, onRecovered }: { onSuccess: (userId: string) => void; recovery?: boolean; hasRecoverySession?: boolean; onRecovered?: () => void }) {
+  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [register, setRegister] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">(recovery ? "reset" : "login");
+  useEffect(() => { if (recovery) setMode("reset"); }, [recovery]);
+  const register = mode === "register";
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
   const [message, setMessage] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!supabase) return;
+    if (!supabase) { setMessage("Conexão com o acesso indisponível."); return; }
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setMessage("");
+    try {
+    if (mode === "forgot") {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: new URL("/recuperar-senha", window.location.origin).href });
+      if (error) throw error;
+      setMessage("Se o e-mail estiver cadastrado, você receberá um link para criar uma nova senha. Confira também o spam.");
+      return;
+    }
+    if (mode === "reset") {
+      if (!hasRecoverySession) throw new Error("Link inválido ou expirado. Solicite um novo link em Esqueci minha senha.");
+      if (password !== confirmation) throw new Error("As senhas não conferem.");
+      const changed = await supabase.auth.updateUser({ password });
+      if (changed.error) throw changed.error;
+      const signedOut = await supabase.auth.signOut();
+      if (signedOut.error) throw new Error("Senha alterada, mas não foi possível encerrar a sessão. Saia do sistema antes de entrar novamente.");
+      onRecovered?.();
+      setMode("login"); setPassword(""); setConfirmation("");
+      setMessage("Senha alterada. Entre com sua nova senha.");
+      navigate("/", { replace: true });
+      return;
+    }
     const result = register
-      ? await supabase.auth.signUp({ email, password, options: window.location.pathname.replace(/\/+$/, '') === '/bipar' ? { emailRedirectTo: new URL('/bipar', window.location.origin).href } : undefined })
-      : await supabase.auth.signInWithPassword({ email, password });
+      ? await supabase.auth.signUp({ email: email.trim(), password, options: window.location.pathname.replace(/\/+$/, '') === '/bipar' ? { emailRedirectTo: new URL('/bipar', window.location.origin).href } : undefined })
+      : await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (result.error) {
       setMessage(
         register && /database error saving new user/i.test(result.error.message)
-          ? "O acesso foi criado. Confirme o e-mail e clique em Já tenho acesso."
+          ? "Não foi possível concluir o cadastro. Peça a Fábio ou Talita para conferir a conta antes de tentar novamente."
           : result.error.message,
       );
       return;
@@ -295,6 +324,9 @@ function Login({ onSuccess }: { onSuccess: (userId: string) => void }) {
       return;
     }
     if (result.data.session) onSuccess(result.data.session.user.id);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível concluir. Confira a conexão e tente novamente.");
+    } finally { lock.current = false; setBusy(false); }
   };
   return (
     <main className="auth-page">
@@ -306,10 +338,11 @@ function Login({ onSuccess }: { onSuccess: (userId: string) => void }) {
         <div className="brand-mark">
           <img src="/brand/movidos-fish.png" alt="Movidos" />
         </div>
-        <h2>{register ? "Criar acesso" : "Sistema Movidos"}</h2>
-        <p>Acesse sua conta.</p>
+        <h2>{mode === "forgot" ? "Recuperar senha" : mode === "reset" ? "Criar nova senha" : register ? "Criar acesso" : "Sistema Movidos"}</h2>
+        <p>{mode === "forgot" ? "Informe o e-mail usado no cadastro." : mode === "reset" ? "Escolha sua nova senha." : "Acesse sua conta."}</p>
+        {mode === "reset" && !hasRecoverySession && <p role="alert">Link inválido ou expirado. Solicite um novo link abaixo.</p>}
         <form onSubmit={submit}>
-          <label>
+          {mode !== "reset" && <label>
             E-mail
             <input
               type="email"
@@ -317,31 +350,36 @@ function Login({ onSuccess }: { onSuccess: (userId: string) => void }) {
               onChange={(e) => setEmail(e.target.value)}
               required
             />
-          </label>
-          <label>
-            Senha
+          </label>}
+          {mode !== "forgot" && <label>
+            {mode === "reset" ? "Nova senha" : "Senha"}
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               minLength={6}
               required
+              autoComplete={mode === "reset" || register ? "new-password" : "current-password"}
             />
-          </label>
-          {message && <p className="form-message">{message}</p>}
-          <button className="primary" disabled={!hasSupabaseConfig}>
-            {register ? "Criar conta" : "Entrar no sistema"}
+          </label>}
+          {mode === "reset" && <label>Confirmar nova senha<input type="password" minLength={6} autoComplete="new-password" value={confirmation} onChange={event => setConfirmation(event.target.value)} required /></label>}
+          {message && <p className="form-message" role="status">{message}</p>}
+          <button className="primary" disabled={!hasSupabaseConfig || busy || mode === "reset" && !hasRecoverySession}>
+            {busy ? "Aguarde..." : mode === "forgot" ? "Enviar link de recuperação" : mode === "reset" ? "Salvar nova senha" : register ? "Criar conta" : "Entrar no sistema"}
           </button>
         </form>
         <button
           className="link-button"
+          disabled={busy}
           onClick={() => {
-            setRegister(!register);
+            if (recovery) { onRecovered?.(); navigate("/", { replace: true }); }
+            setMode(mode === "login" ? "register" : "login");
             setMessage("");
           }}
         >
-          {register ? "JÃ¡ tenho acesso" : "Primeiro acesso? Criar conta"}
+          {mode === "login" ? "Primeiro acesso? Criar conta" : "Voltar para entrar"}
         </button>
+        {mode !== "forgot" && <button type="button" className="link-button" disabled={busy} onClick={() => { setMode("forgot"); setMessage(""); }}>Esqueci minha senha</button>}
       </section>
     </main>
   );
@@ -1044,7 +1082,7 @@ function Cadastro() {
             disabled={saving}
             onClick={() => {
               setValues(blank());
-              nav("/cadastros");
+              nav(record?.registration_type === "last_mile" ? "/cadastros/last-mile" : "/cadastros");
             }}
           >
             Cancelar
@@ -1079,6 +1117,7 @@ function App() {
   const [userId, setUserId] = useState("");
   const logged = Boolean(userId);
   const [checking, setChecking] = useState(true);
+  const [recovering, setRecovering] = useState(false);
   useReaderViewport(location.pathname.replace(/\/+$/, '') === '/bipar' && !logged);
   useEffect(() => {
     if (!supabase) {
@@ -1087,11 +1126,13 @@ function App() {
     }
     supabase.auth.getSession().then(({ data }) => {
       setUserId(data.session?.user.id ?? "");
+      setRecovering(hasPasswordRecoverySession());
       setChecking(false);
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) =>
-      setUserId(s?.user.id ?? ""),
-    );
+    const { data: listener } = supabase.auth.onAuthStateChange((event, s) => {
+      setUserId(s?.user.id ?? "");
+      if (event === "PASSWORD_RECOVERY") setRecovering(true);
+    });
     return () => listener.subscription.unsubscribe();
   }, []);
   if (location.pathname === '/enviar-nf') return <Suspense fallback={<main>Carregando...</main>}><InvoiceUpload /></Suspense>;
@@ -1100,6 +1141,7 @@ function App() {
   if (location.pathname.replace(/\/+$/, '') === '/mapa-drops') return <Suspense fallback={<main>Carregando mapa...</main>}><PublicDropMap /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/roteiro') return <Suspense fallback={<main>Carregando roteiro...</main>}><SharedRouteDriver /></Suspense>;
   if (checking) return <main className="auth-page" />;
+  if (recovering || location.pathname.replace(/\/+$/, '') === '/recuperar-senha') return <Login onSuccess={setUserId} recovery hasRecoverySession={logged && recovering} onRecovered={() => setRecovering(false)} />;
   if (!logged) return <Login onSuccess={setUserId} />;
   const exit = async () => {
     await supabase?.auth.signOut();
@@ -1128,7 +1170,7 @@ function App() {
         />
         <Route path="/cadastros/last-mile" element={<Guard permission="cadastros_view"><Lista kind="last_mile" /></Guard>} />
         <Route path="/cadastros/pre-cadastros" element={<DropRegistrationReview onOpenDrop={id => { window.location.assign(`/cadastros/novo?edit=${encodeURIComponent(id)}`); }} />} />
-        <Route path="/cadastros/last-mile/novo" element={<Guard permission="cadastros_create"><LastMileCadastro /></Guard>} />
+        <Route path="/cadastros/last-mile/novo" element={<Guard permission="cadastros_create">{new URLSearchParams(location.search).has("edit") ? <Cadastro /> : <LastMileCadastro />}</Guard>} />
         <Route path="/last-mile-varzea/importar-motoristas" element={<Guard permission="cadastros_view"><Guard permission="cadastros_create"><LastMileImport /></Guard></Guard>} />
         <Route path="/cadastros/mais-envios" element={<Guard permission="cadastros_view"><MaisEnvios /></Guard>} />
         <Route path="/cadastros/mais-envios/novo" element={<MaisEnvios view="form" />} />
@@ -1233,12 +1275,6 @@ function SecureLayout({
     </AccessProvider>
   );
 }
-function ScreenButton({ to, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { to: string }) {
-  const { canScreen } = useAccess();
-  const navigate = useNavigate();
-  if (!canScreen(to)) return null;
-  return <button type="button" {...props} onClick={() => navigate(to)}>{children}</button>;
-}
 function SecureLayoutInner({
   children,
   onExit,
@@ -1248,18 +1284,7 @@ function SecureLayoutInner({
 }) {
   const nav = useNavigate();
   const loc = useLocation();
-  const { can, canScreen, isAdmin, loading, permissions, canReadLabels, canManageDeliveryRoutes, canAccessFinancas } = useAccess();
-  const lastMileActive = loc.pathname === "/cadastros/last-mile" || loc.pathname.startsWith("/cadastros/last-mile/") || loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
-  const routeGroup = lastMileActive ? "last-mile" : loc.pathname.startsWith("/cadastros") ? "cadastros" : loc.pathname.startsWith("/financeiro") ? "financeiro" : null;
-  const [openGroup, setOpenGroup] = useState<"cadastros" | "last-mile" | "financeiro" | null>(routeGroup);
-  const open = openGroup === "cadastros", lastMileOpen = openGroup === "last-mile", financeOpen = openGroup === "financeiro";
-  const routeCompany = routeGroup !== "financeiro" || ["/financeiro/notas-fiscais", "/financeiro/contestacoes"].includes(loc.pathname) ? null
-    : loc.pathname.startsWith("/financeiro/mais-envios") ? "mais-envios" : loc.pathname.startsWith("/financeiro/jt/") ? "jt" : "imile";
-  const [financeCompany, setFinanceCompany] = useState<string | null>(routeCompany);
-  useEffect(() => {
-    setOpenGroup(routeGroup);
-    setFinanceCompany(routeCompany);
-  }, [loc.pathname, routeGroup, routeCompany]);
+  const { canScreen, loading } = useAccess();
   const labels: Record<string, string> = {
     "/": "Visão Geral - Detalhada",
     "/cadastros": "Cadastros",
@@ -1297,8 +1322,6 @@ function SecureLayoutInner({
     "/mensagens": "Mensagens prontas",
   };
   if (loading) return <main className="auth-page">Carregando permissoes...</main>;
-  const internalAccess = isAdmin || canManageDeliveryRoutes || canAccessFinancas || can("last_mile_tickets_access") || Object.keys(permissions ?? {}).some(key => /^(cadastros_|financeiro_|funcionarios_|configuracoes_)/.test(key) && can(key));
-  if (!internalAccess) return <Navigate to="/bipar" replace />;
   return (
     <div className="app">
       <aside>
@@ -1314,185 +1337,7 @@ function SecureLayoutInner({
             <small>MOVIDOS</small>
           </span>
         </div>
-        <nav>
-          <ScreenButton to="/"
-            className={loc.pathname === "/" ? "active" : ""}
-            onClick={() => nav("/")}
-          >
-            Visão geral
-          </ScreenButton>
-          {(can("cadastros_view") || can("cadastros_create")) && (
-            <>
-              <button
-                className={
-                  loc.pathname.startsWith("/cadastros") && !lastMileActive
-                    ? "active nav-parent"
-                    : "nav-parent"
-                }
-                onClick={() => setOpenGroup(value => value === "cadastros" ? null : "cadastros")}
-                aria-expanded={open}
-              >
-                Cadastros <ChevronRight size={17} aria-hidden="true" className={open ? "nav-chevron-open" : ""} />
-              </button>
-              {open && (
-                <div className="nav-submenu">
-                  {can("cadastros_view") && (
-                    <ScreenButton to="/cadastros"
-                      className={
-                        loc.pathname === "/cadastros" ? "sub-active" : ""
-                      }
-                      onClick={() => nav("/cadastros")}
-                    >
-                      Drop off
-                    </ScreenButton>
-                  )}
-                  {can("cadastros_create") && <div className="nav-company-links"><ScreenButton to="/cadastros/novo">Novo cadastro Drop off</ScreenButton></div>}
-                  {can("cadastros_view") && <ScreenButton to="/cadastros/mais-envios" className={loc.pathname === "/cadastros/mais-envios" ? "sub-active" : ""}>Mais Envios</ScreenButton>}
-                  {can("cadastros_create") && <div className="nav-company-links"><ScreenButton to="/cadastros/mais-envios/novo">Novo cadastro Mais Envios</ScreenButton></div>}
-                  {can("cadastros_create") && can("cadastros_edit") && <ScreenButton to="/cadastros/pre-cadastros" className={loc.pathname === "/cadastros/pre-cadastros" ? "sub-active" : ""}>Pre-cadastros</ScreenButton>}
-                </div>
-              )}
-            </>
-          )}
-          {(can("last_mile_tickets_access") || can("financeiro_view") || can("cadastros_view")) && (
-            <>
-              <button type="button" className={lastMileActive ? "active nav-parent" : "nav-parent"} aria-expanded={lastMileOpen} onClick={() => setOpenGroup(value => value === "last-mile" ? null : "last-mile")}>
-                Last Mile Várzea <ChevronRight size={17} aria-hidden="true" className={lastMileOpen ? "nav-chevron-open" : ""} />
-              </button>
-              {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
-                {can("cadastros_view") && <ScreenButton to="/cadastros/last-mile" className={["/cadastros/last-mile", "/last-mile-varzea/importar-motoristas"].includes(loc.pathname) ? "sub-active" : ""}>Motoristas</ScreenButton>}
-                {can("financeiro_view") && can("cadastros_view") && <ScreenButton to="/last-mile-varzea/fechamento-quinzenal" className={loc.pathname === "/last-mile-varzea/fechamento-quinzenal" ? "sub-active" : ""}>Fechamento quinzenal</ScreenButton>}
-                {can("last_mile_tickets_access") && <ScreenButton to="/last-mile-varzea/tickets" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""}>Tickets</ScreenButton>}
-                {can("financeiro_view") && <>
-                  <ScreenButton to="/financeiro/jt/indicadores" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""}>Indicadores SLA</ScreenButton>
-                  <ScreenButton to="/financeiro/jt/expedicao" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""}>Fim de expedição</ScreenButton>
-                  <ScreenButton to="/financeiro/jt/monitoramento" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""}>Monitoramento de entregas</ScreenButton>
-                </>}
-              </div>}
-            </>
-          )}
-          {can("financeiro_view") && (
-            <>
-              <button
-                className={
-                  loc.pathname.startsWith("/financeiro") && !lastMileActive
-                    ? "active nav-parent"
-                    : "nav-parent"
-                }
-                onClick={() => setOpenGroup(value => value === "financeiro" ? null : "financeiro")}
-                aria-label="Fechamento"
-                aria-expanded={financeOpen}
-                aria-controls="closing-navigation"
-              >
-                Fechamento <ChevronRight size={17} aria-hidden="true" className={financeOpen ? "nav-chevron-open" : ""} />
-              </button>
-              {financeOpen && (
-                <div className="nav-submenu nav-closing-companies" id="closing-navigation">
-                  <button type="button" className="nav-company" aria-label="iMile" aria-expanded={financeCompany === "imile"} aria-controls="closing-imile" onClick={() => setFinanceCompany(value => value === "imile" ? null : "imile")}>iMile<ChevronRight size={16} aria-hidden="true" className={financeCompany === "imile" ? "nav-chevron-open" : ""} /></button>
-                  {financeCompany === "imile" && <div className="nav-company-links" id="closing-imile" role="group" aria-label="Fechamento iMile">
-                  <ScreenButton to="/financeiro"
-                    className={
-                      loc.pathname === "/financeiro" && loc.hash !== "#reembolso" ? "sub-active" : ""
-                    }
-                    onClick={() => nav("/financeiro")}
-                  >
-                    Importar base
-                  </ScreenButton>
-                  <ScreenButton to="/financeiro#reembolso" className={loc.pathname === "/financeiro" && loc.hash === "#reembolso" ? "sub-active" : ""}>Reembolso iMile</ScreenButton>
-                  <ScreenButton to="/financeiro/pagamento-total"
-                    className={
-                      loc.pathname === "/financeiro/pagamento-total"
-                        ? "sub-active"
-                        : ""
-                    }
-                    onClick={() => nav("/financeiro/pagamento-total")}
-                  >
-                    Pagamento Total
-                  </ScreenButton>
-                  <ScreenButton to="/financeiro/pagamento-detalhes"
-                    className={
-                      loc.pathname === "/financeiro/pagamento-detalhes"
-                        ? "sub-active"
-                        : ""
-                    }
-                    onClick={() => nav("/financeiro/pagamento-detalhes")}
-                  >
-                    Pagamento Detalhes
-                  </ScreenButton>
-                  <ScreenButton to="/financeiro/extravios"
-                    className={loc.pathname === "/financeiro/extravios" ? "sub-active" : ""}
-                    onClick={() => nav("/financeiro/extravios")}
-                  >
-                    Extravios
-                  </ScreenButton>
-                  <ScreenButton to="/financeiro/cnab"
-                    className={loc.pathname === "/financeiro/cnab" ? "sub-active" : ""}
-                    onClick={() => nav("/financeiro/cnab")}
-                  >
-                    Gerar CNAB
-                  </ScreenButton>
-                  </div>}
-                  <button type="button" className="nav-company" aria-label="J&T Express" aria-expanded={financeCompany === "jt"} aria-controls="closing-jt" onClick={() => setFinanceCompany(value => value === "jt" ? null : "jt")}>J&amp;T Express<ChevronRight size={16} aria-hidden="true" className={financeCompany === "jt" ? "nav-chevron-open" : ""} /></button>
-                  {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
-                    <ScreenButton to="/financeiro/jt/fechamento">Importar base mensal</ScreenButton>
-                    <ScreenButton to="/financeiro/jt/pagamento-total" className={loc.pathname === "/financeiro/jt/pagamento-total" ? "sub-active" : ""}>Pagamento total</ScreenButton>
-                    <ScreenButton to="/financeiro/jt/pagamento-detalhes" className={loc.pathname === "/financeiro/jt/pagamento-detalhes" ? "sub-active" : ""}>Pagamento detalhes</ScreenButton>
-                  </div>}
-                  <button type="button" className="nav-company" aria-label="Mais Envios" aria-expanded={financeCompany === "mais-envios"} aria-controls="closing-mais-envios" onClick={() => setFinanceCompany(value => value === "mais-envios" ? null : "mais-envios")}>Mais Envios<ChevronRight size={16} aria-hidden="true" className={financeCompany === "mais-envios" ? "nav-chevron-open" : ""} /></button>
-                  {financeCompany === "mais-envios" && <div className="nav-company-links" id="closing-mais-envios" role="group" aria-label="Fechamento Mais Envios">
-                    <ScreenButton to="/financeiro/mais-envios/pagamento-total" className={loc.pathname === "/financeiro/mais-envios/pagamento-total" ? "sub-active" : ""}>Pagamento total</ScreenButton>
-                    <ScreenButton to="/financeiro/mais-envios/pagamento-detalhes" className={loc.pathname === "/financeiro/mais-envios/pagamento-detalhes" ? "sub-active" : ""}>Pagamento detalhes</ScreenButton>
-                  </div>}
-                  <ScreenButton to="/financeiro/notas-fiscais" className={loc.pathname === '/financeiro/notas-fiscais' ? 'sub-active' : ''}>Notas Fiscais Drops</ScreenButton>
-                  <ScreenButton to="/financeiro/contestacoes" className={loc.pathname === '/financeiro/contestacoes' ? 'sub-active' : ''}>Contestações</ScreenButton>
-                </div>
-              )}
-            </>
-          )}
-          {canAccessFinancas && <ScreenButton to="/financas" className={loc.pathname.startsWith("/financas") ? "active" : ""}>Financeiro</ScreenButton>}
-          {can("funcionarios_view") && (
-            <ScreenButton to="/funcionarios"
-              className={loc.pathname === "/funcionarios" ? "active" : ""}
-              onClick={() => nav("/funcionarios")}
-            >
-              Funcionários
-            </ScreenButton>
-          )}
-          {(isAdmin || can("configuracoes_manage")) && (
-            <ScreenButton to="/configuracoes"
-              className={`${loc.pathname === "/configuracoes" ? "active" : ""} nav-settings`}
-              onClick={() => nav("/configuracoes")}
-            >
-              Configurações
-            </ScreenButton>
-          )}
-          {canReadLabels && (
-            <ScreenButton to="/leitor-etiquetas"
-              className={`${loc.pathname === "/leitor-etiquetas" ? "active" : ""} nav-label-reader`}
-              onClick={() => nav("/leitor-etiquetas")}
-            >
-              Leitor de etiquetas
-            </ScreenButton>
-          )}
-          {canManageDeliveryRoutes && (
-            <ScreenButton to="/rotas-compartilhadas" className={`${loc.pathname === "/rotas-compartilhadas" ? "active" : ""} nav-routes`}>Importar roteiro</ScreenButton>
-          )}
-          {canManageDeliveryRoutes && (
-            <ScreenButton to="/rotas-entrega"
-              className={`${loc.pathname === "/rotas-entrega" ? "active" : ""} nav-routes`}
-              onClick={() => nav("/rotas-entrega")}
-            >
-              Rotas de entrega
-            </ScreenButton>
-          )}
-          <ScreenButton to="/mensagens"
-            className={`${loc.pathname === "/mensagens" ? "active" : ""} nav-messages`}
-            onClick={() => nav("/mensagens")}
-          >
-            Mensagens prontas
-          </ScreenButton>
-          <ScreenButton to="/documentos" className={`nav-documents ${loc.pathname === "/documentos" ? "active" : ""}`}>Documentos</ScreenButton>
-        </nav>
+        <MainNavigation />
         <div className="side-bottom">
           <button className="link-button" onClick={onExit}>
             Sair
@@ -1513,7 +1358,7 @@ function SecureLayoutInner({
             </section>
           }
         >
-          {(loc.pathname === "/cadastros/novo" && new URLSearchParams(loc.search).has("edit") ? canScreen("/cadastros/novo") || canScreen("/cadastros/last-mile/novo") : canScreen(loc.pathname + loc.hash)) ? children : <section className="card employee-locked"><h2>Sem permissão</h2><p>Esta tela foi desabilitada para sua conta. Peça a um administrador para conferir suas permissões.</p></section>}
+          {canScreen(loc.pathname + loc.hash) ? children : <section className="card employee-locked"><h2>Sem permissão</h2><p>Esta tela não foi liberada para sua conta. Peça a Fábio ou Talita para conferir suas permissões.</p></section>}
         </Suspense>
       </main>
     </div>

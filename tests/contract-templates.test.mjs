@@ -51,8 +51,9 @@ test('contract template changes require an active administrator even on direct A
     globalThis.fetch = async (input, init) => {
       const url = new URL(typeof input === 'string' ? input : input.url ?? String(input))
       assert.equal(url.origin, 'https://template-test.supabase.co')
-      if (url.pathname === '/auth/v1/user') return Response.json(invalidToken ? { message: 'Invalid' } : { id: '11111111-1111-4111-8111-111111111111' }, { status: invalidToken ? 401 : 200 })
+      if (url.pathname === '/auth/v1/user') return Response.json(invalidToken ? { message: 'Invalid' } : { id: '11111111-1111-4111-8111-111111111111', email:'fabioaf9@gmail.com' }, { status: invalidToken ? 401 : 200 })
       if (url.pathname === '/rest/v1/user_profiles') return Response.json(profile ? [profile] : [])
+      if (url.pathname === '/rest/v1/user_module_permissions') return Response.json([{screen_access_version:2,screen_access:{'/documentos':true}}])
       assert.match(url.pathname,/\/movidos-documents\/contract-templates\/(last-mile\/)?(config|termination-config)\.json$/)
       if (init?.method === 'POST') { writes++; const file=init.body instanceof FormData?[...init.body.values()].find(value=>value instanceof Blob):init.body;configs.set(url.pathname,JSON.parse(await file.text()));return Response.json({ Key: 'contract-templates/config.json' }) }
       return Response.json(configs.get(url.pathname)??{})

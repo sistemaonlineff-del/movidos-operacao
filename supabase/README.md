@@ -1,3 +1,27 @@
+## Permissoes por tela, Pix da empresa e Feishu (16/12/2026)
+
+**Esta atualizacao zera os acessos existentes, inclusive de outros administradores. Somente Fabio e Talita mantem administracao e Financeiro privado.** Fazer backup e combinar a janela de implantacao. SQL preparado/testado localmente nao significa aplicado em producao.
+
+Na base ja atualizada, aplicar nesta ordem, antes do novo frontend/API:
+
+1. [20261216170000_screen_permissions_authority.sql](migrations/20261216170000_screen_permissions_authority.sql): autoridade por tela, reset unico, bloqueios por escopo no banco e protecao dos logins excluidos. Requer as tabelas dos modulos existentes; se algum pre-requisito faltar, a transacao aborta. Nao substituir por reaplicacao de schema ou importacoes antigas.
+2. [20261216172000_company_smart_pix.sql](migrations/20261216172000_company_smart_pix.sql): Pix da empresa Mais Envios; requer a migracao anterior de campos Pix.
+3. [20261216173000_feishu_driver_import.sql](migrations/20261216173000_feishu_driver_import.sql): importacao de motoristas com campos Feishu; requer os campos Last Mile existentes.
+
+Se a primeira versao do SQL 1 falhou com `Tabela obrigatoria ausente: route_postal_changes`, copiar novamente o arquivo atualizado inteiro e executar o SQL 1 antes dos demais. A transacao com erro nao confirma o reset. A versao corrigida cria somente essa tabela auxiliar de auditoria quando ausente, com RLS, sem alterar CEPs, rotas ou registros existentes. Nao e necessario reaplicar a antiga migracao de rotas. Outras tabelas obrigatorias ausentes sao informadas juntas; nesse caso, parar e conferir as dependencias, sem pular protecoes.
+
+Depois do deploy, Fabio ou Talita devem abrir **Configuracoes**, selecionar cada usuario e conceder somente suas telas. Contas novas iniciam sem Home, Mensagens, Documentos ou Leitor. A selecao de formulario/importador inclui a respectiva lista; importar nao permite editar cadastros existentes. As colunas antigas de modulos sao derivadas automaticamente, nao uma segunda concessao. A migracao pode ser repetida sem apagar os acessos atribuidos depois do reset (`screen_access_version=2`).
+
+**Excluir usuario** exige digitar o e-mail e remove irreversivelmente o login usando a exclusao logica definitiva do Supabase Auth. O UUID e os registros de autoria permanecem para conservar o historico; a conta fica inativa e nao pode ser reativada. O e-mail pode ser usado por um novo login sem substituir o perfil historico. Falhas parciais sao exibidas: nao confundir acesso bloqueado com exclusao concluida.
+
+**Recuperacao de senha:** em Supabase > Authentication > URL Configuration, autorizar `https://movidos-operacao.vercel.app/recuperar-senha` e o endereco equivalente dos ambientes autorizados. Conferir Site URL, modelo de Recovery e configuracao de e-mail do Auth. O fluxo usa `resetPasswordForEmail` e aceita troca apenas com sessao de recuperacao valida. Testes locais interceptam o provedor; nao comprovam entrega na caixa de entrada.
+
+**Pix Mais Envios:** o formulario pede apenas a chave; tipo, nome e documento sao derivados. O beneficiario bancario deve corresponder ao nome da Smart e ao CNPJ da empresa vinculada. Chave valida pode ser salva com CNPJ ainda pendente, mas CNPJ invalido, documento divergente ou cadastro nao vinculado bloqueiam o CNAB bancario. A previa nao permite trocar o titular/documento por terceiros. Corrigir o cadastro real, sem inventar documentos. Vinculos explicitos entre nomes de fechamento e PDV continuam preservados.
+
+**Feishu:** importar em Last Mile Varzea > Motoristas > Importar motoristas. Aceita a aba `cadastro de motoristas` ou o modelo `Motoristas`. Ignora anexos e colunas vazias; preserva dados pessoais, Pix, veiculo e campos bancarios informados. A previa lista erros por linha e exige marcar e confirmar a importacao somente das validas. Pendencias permanecem visiveis. Novos registros entram como INTERESSADO; CPFs ja cadastrados, inclusive inativos, nao sao alterados nem reativados. O fechamento ja ignora um prefixo `F ` ao comparar nomes completos, sem escolher automaticamente nomes ambiguos.
+
+As instrucoes historicas abaixo sobre concessoes por modulo ou promocao de outros administradores nao se aplicam depois desta atualizacao. Nao reaplicar migracoes antigas de permissao sobre esta versao.
+
 ## Fechamento J&T separado (14/12/2026)
 
 Aplicar, apos backup e antes do deploy, [migrations/20261215010000_jt_financial_closing.sql](migrations/20261215010000_jt_financial_closing.sql). Requer as tabelas e migracoes financeiras existentes, incluindo snapshots, logs de envio direto e controle de Views. Cria tabelas J&T vazias com as mesmas colunas financeiras, relacionamentos proprios, RLS, indices e exclusao apenas logica. Nao copia dados, nao altera valores iMile e pode ser reaplicada sem apagar o J&T salvo.

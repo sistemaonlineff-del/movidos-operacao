@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { hasScreenGrant, isAccessOwner } from '../src/screenPermissions.js'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { CONTESTATION_BUCKET, evidenceDownloadName, evidenceFormat, evidenceMatches, validateContestation } from '../src/contestationShared.js'
@@ -16,9 +17,9 @@ async function authorize(admin: SupabaseClient, req: VercelRequest, manage = fal
   if (auth.error || !auth.data.user) return fail(401, 'Sessão inválida.')
   const profile = await admin.from('user_profiles').select('role,is_active').eq('id', auth.data.user.id).maybeSingle()
   if (profile.error || profile.data?.is_active !== true) return fail(403, 'Usuário sem acesso.')
-  if (profile.data.role !== 'admin') {
-    const permissions = await admin.from('user_module_permissions').select('financeiro_view,financeiro_manage').eq('user_id', auth.data.user.id).maybeSingle()
-    if (permissions.error || !(permissions.data?.financeiro_manage === true || (!manage && permissions.data?.financeiro_view === true))) return fail(403, 'Sem permissão financeira.')
+  if (profile.data.role !== 'admin' || !isAccessOwner(auth.data.user.email)) {
+    const permissions = await admin.from('user_module_permissions').select('screen_access,screen_access_version').eq('user_id', auth.data.user.id).maybeSingle()
+    if (permissions.error || !hasScreenGrant(permissions.data, '/financeiro/contestacoes')) return fail(403, 'Sem permissão para Contestações.')
   }
   return auth.data.user.id
 }

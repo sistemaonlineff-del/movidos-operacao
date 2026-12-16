@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { hasScreenGrant, isAccessOwner } from '../src/screenPermissions.js'
 
 const bucket = 'movidos-documents'
 const configPaths = { serviceTemplatePath: 'contract-templates/config.json', terminationTemplatePath: 'contract-templates/termination-config.json' }
@@ -14,7 +15,13 @@ async function clientFor(req: VercelRequest) {
   if (error || !data.user) throw new Error('Sessão inválida.')
   const { data: profile } = await admin.from('user_profiles').select('role,is_active').eq('id', data.user.id).maybeSingle()
   if (!profile?.is_active) throw new Error('Usuário sem acesso.')
-  return { admin, isAdmin: profile.role === 'admin' }
+  const isAdmin = profile.role === 'admin' && isAccessOwner(data.user.email)
+  if (!isAdmin) {
+    const permission = await admin.from('user_module_permissions').select('screen_access,screen_access_version').eq('user_id', data.user.id).maybeSingle()
+    const paths = req.query?.scope === 'last_mile' ? ['/cadastros/last-mile','/cadastros/last-mile/novo','/documentos'] : ['/cadastros','/cadastros/novo','/cadastros/pre-cadastros','/documentos']
+    if (permission.error || !paths.some(path => hasScreenGrant(permission.data, path))) throw new Error('Sem permissão para consultar documentos desta tela.')
+  }
+  return { admin, isAdmin }
 }
 
 async function readConfig(admin: SupabaseClient, field: keyof typeof configPaths, lastMile: boolean) {

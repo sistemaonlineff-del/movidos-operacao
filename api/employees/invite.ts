@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { isAccessOwner } from '../../src/screenPermissions.js'
 import { createClient } from '@supabase/supabase-js'
 
 export default async function handler(request: VercelRequest, response: VercelResponse) {
@@ -12,7 +13,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
   const { data: auth, error: authError } = await service.auth.getUser(token)
   if (authError || !auth.user) return response.status(401).json({ error: 'Sessão inválida.' })
   const { data: profile } = await service.from('user_profiles').select('role,is_active').eq('id', auth.user.id).single()
-  if (!profile?.is_active || profile.role !== 'admin') return response.status(403).json({ error: 'Apenas administradores podem enviar convites.' })
+  if (!profile?.is_active || profile.role !== 'admin' || !isAccessOwner(auth.user.email)) return response.status(403).json({ error: 'Apenas administradores podem enviar convites.' })
   const employeeId = String(request.body?.employeeId ?? '')
   const { data: employee, error: employeeError } = await service.from('employees').select('id,full_name,personal_email,auth_user_id').eq('id', employeeId).single()
   if (employeeError || !employee) return response.status(404).json({ error: 'Funcionário não encontrado.' })

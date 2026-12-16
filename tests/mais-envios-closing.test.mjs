@@ -11,13 +11,13 @@ const cnab=await import(`data:text/javascript;base64,${Buffer.from(cnabBuild.out
 
 test('Smart CNAB refuses incomplete, conflicting or inactive payees and keeps only agreed account data',()=>{
   const docs=['11222333000181','11444777000161','04252011000110']
-  const targets=docs.map((cnpj,index)=>({smart:`Smart ${index}`,cents:414,cnpj,ambiguous:false}))
-  const drop={pix_key:'529.982.247-25',pix_key_type:'CPF',cpf:'52998224725',pix_holder_name:'Titular fictício',is_active:true}
+  const targets=docs.map((cnpj,index)=>({smart:`Smart ${index}`,cents:414,cnpj,ambiguous:false,registration:{id:`company-${index}`,smart:`Smart ${index}`,cnpj}}))
+  const drop={pix_key:'11.222.333/0001-81',pix_key_type:'CNPJ',cpf:'52998224725',pix_holder_name:'Titular fictício',is_active:true}
   const rows=cnab.prepareSmartCnab(targets,[
     {...drop,cnpj:docs[0]},
-    {...drop,cnpj:docs[0],pix_key:'52998224725'},
+    {...drop,cnpj:docs[0],pix_key:'11222333000181'},
     {...drop,cnpj:docs[1]},
-    {...drop,cnpj:docs[1],pix_holder_name:'Outro titular'},
+    {...drop,cnpj:docs[1],pix_key:'other@example.invalid'},
     {...drop,cnpj:docs[2],is_active:false},
   ])
   assert.equal(cnab.beneficiaryIssue(rows[0].beneficiary),'')
@@ -25,14 +25,31 @@ test('Smart CNAB refuses incomplete, conflicting or inactive payees and keeps on
   assert.match(rows[2].source,/desativado/)
   assert.throws(()=>cnab.smartCnabPayments(rows,'2026-12-17'),/lote completo/)
   assert.throws(()=>cnab.smartCnabPayments(rows.slice(0,1),'2026-02-31'),/data/)
-  assert.deepEqual(cnab.smartCnabPayments(rows.slice(0,1),'2026-12-17').map(({value,pixType,pix})=>[value,pixType,pix]),[[4.14,'03','52998224725']])
+  assert.deepEqual(cnab.smartCnabPayments(rows.slice(0,1),'2026-12-17').map(({value,pixType,pix})=>[value,pixType,pix]),[[4.14,'03','11222333000181']])
   const [email]=cnab.prepareSmartCnab(targets,[{...drop,cnpj:docs[0],pix_key:'pix@example.invalid',pix_key_type:null}])
-  assert.equal(email.beneficiary.document,'')
-  assert.match(cnab.beneficiaryIssue(email.beneficiary),/CPF ou CNPJ/)
+  assert.equal(email.beneficiary.document,docs[0])
+  assert.equal(cnab.smartCnabRowIssue(email),'')
   const phone = { ...rows[0], beneficiary: { ...rows[0].beneficiary, type: 'Telefone', key: '(11) 99999-0000' } }
   const [payment] = cnab.smartCnabPayments([phone],'2026-12-17')
   assert.equal(payment.pixType,'01')
   assert.equal(payment.pix,'+5511999990000')
+  assert.equal(payment.document,docs[0])
+  assert.throws(()=>cnab.smartCnabPayments([{...phone,beneficiary:{...phone.beneficiary,document:'52998224725'}}],'2026-12-17'),/lote completo/)
+})
+
+test('key-only Pix derives the company and separates saving a key from bank eligibility',()=>{
+  const company={id:'company',smart:'Empresa contratada',cnpj:'11222333000181'}
+  for(const key of ['pix@example.invalid','(11) 99999-0000','11999990000','11.222.333/0001-81','b3e2bb13-71fc-4f02-a77c-776d6626b941']) {
+    const result=cnab.companySmartPix({...company,pix_key:key,pix_holder_name:'Ignorar titular antigo',pix_holder_document:'52998224725'})
+    assert.equal(result.issue,undefined,key);assert.equal(result.bankIssue,'',key)
+    assert.equal(result.values.pix_holder_name,company.smart)
+    assert.equal(result.values.pix_holder_document,company.cnpj)
+  }
+  const pending=cnab.companySmartPix({...company,cnpj:'11222333000182',pix_key:'11999990000'})
+  assert.equal(pending.issue,undefined);assert.match(pending.bankIssue,/Corrija o CNPJ/)
+  const [row]=cnab.prepareSmartCnab([{smart:company.smart,cents:100,cnpj:'11222333000182',ambiguous:false,registration:{...company,cnpj:'11222333000182',...pending.values}}],[])
+  assert.throws(()=>cnab.smartCnabPayments([row],'2026-12-17'),/lote completo/)
+  assert.match(cnab.companySmartPix({...company,pix_key:'529.982.247-25'}).bankIssue,/difere do CNPJ/)
 })
 
 test('Mais Envios code rules match VBA M_Inserir_Fechamento instead of the audio transcription',()=>{
@@ -46,7 +63,7 @@ test('Mais Envios code rules match VBA M_Inserir_Fechamento instead of the audio
 
 test('explicit CNAB link uses existing Pix despite different PDV and closing names without guessing the holder',()=>{
   const smart='LICENCA SMART CLIENTE DE CARVAL\u041d\u041e 186'
-  const registration={id:'registered-pdv',smart:'PDV SMART MAIS ENVIO 186 ABC',responsavel:'Cliente de Carvalho',cnpj:null,
+  const registration={id:'registered-pdv',smart:'PDV SMART MAIS ENVIO 186 ABC',responsavel:'Cliente de Carvalho',cnpj:'11222333000181',
     pix_key:'(11) 99999-0000',pix_key_type:'Telefone',pix_holder_name:'Titular autorizado',pix_holder_document:'52998224725'}
   const closing={id:'closing',period:'Novembro',contacts:[{smart,registrationId:null}],
     rows:[{kind:'marketplace',smart,period:'Novembro',validity:'valid',valueCents:0}]}

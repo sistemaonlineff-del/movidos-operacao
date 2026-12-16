@@ -102,7 +102,9 @@ function readOptions(kind: RegistrationKind) {
 
 export default function CadastrosLista({ kind = "drop_off" }: { kind?: RegistrationKind }) {
   const navigate = useNavigate();
-  const { can } = useAccess();
+  const { canScreen } = useAccess();
+  const formPath = kind === "last_mile" ? "/cadastros/last-mile/novo" : "/cadastros/novo";
+  const canEdit = canScreen(formPath);
   const [filters, setFilters] = useState(createCadastroFilters);
   const [draft, setDraft] = useState(createCadastroFilters);
   const [refresh, setRefresh] = useState(0);
@@ -389,20 +391,20 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
           >
             Atualizar
           </button>
-          <button
+          {canEdit && <button
             className="primary compact"
-            onClick={() => navigate(kind === "last_mile" ? "/cadastros/last-mile/novo" : "/cadastros/novo")}
+            onClick={() => navigate(formPath)}
           >
             + Novo cadastro
-          </button>
-          {kind === "last_mile" && can("cadastros_create") && <button type="button" className="secondary" onClick={() => navigate("/last-mile-varzea/importar-motoristas")}>Importar motoristas</button>}
+          </button>}
+          {kind === "last_mile" && canScreen("/last-mile-varzea/importar-motoristas") && <button type="button" className="secondary" onClick={() => navigate("/last-mile-varzea/importar-motoristas")}>Importar motoristas</button>}
           {kind === "drop_off" && <DropRegistrationLinkActions />}
-          {kind === "drop_off" && can("cadastros_edit") && <button className="secondary" disabled={busy || !selected.length} onClick={() => setBulkRows(rows.filter(row => selected.includes(row.id)))}>
+          {kind === "drop_off" && canEdit && <button className="secondary" disabled={busy || !selected.length} onClick={() => setBulkRows(rows.filter(row => selected.includes(row.id)))}>
             Alterar datas em massa ({selected.length})
           </button>}
         </div>
       </section>
-      {kind === "drop_off" && can("cadastros_edit") && <p>Selecione os cadastros desta página para alterar as datas. Ao mudar de página ou filtros, a seleção é limpa.</p>}
+      {kind === "drop_off" && canEdit && <p>Selecione os cadastros desta página para alterar as datas. Ao mudar de página ou filtros, a seleção é limpa.</p>}
       <section className="card">
         <div className="table-wrap">
           <table aria-busy={busy}>
@@ -421,13 +423,13 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
                 ]).map((title) => (
                   <th key={title}>{title}</th>
                 ))}
-                {kind === "drop_off" && can("cadastros_edit") && <th><input type="checkbox" aria-label="Selecionar todos desta página" disabled={busy || !rows.length} checked={rows.length > 0 && selected.length === rows.length} onChange={event => setSelected(event.target.checked ? rows.map(row => row.id) : [])} /></th>}
+                {kind === "drop_off" && canEdit && <th><input type="checkbox" aria-label="Selecionar todos desta página" disabled={busy || !rows.length} checked={rows.length > 0 && selected.length === rows.length} onChange={event => setSelected(event.target.checked ? rows.map(row => row.id) : [])} /></th>}
                 <th>Ações</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((drop) => (
-                <tr key={drop.id} className={`${drop.is_active === false ? "inactive-record " : ""}cadastro-row`} title={drop.is_active === false ? drop.deactivated_reason || "Cadastro desativado" : "Clique para abrir o cadastro"} onClick={() => navigate(`/cadastros/novo?edit=${drop.id}`)}>
+                <tr key={drop.id} className={`${drop.is_active === false ? "inactive-record " : ""}${canEdit ? "cadastro-row" : ""}`} title={drop.is_active === false ? drop.deactivated_reason || "Cadastro desativado" : canEdit ? "Clique para abrir o cadastro" : undefined} onClick={canEdit ? () => navigate(`${formPath}?edit=${drop.id}`) : undefined}>
                   <td>{drop.legacy_id ?? "—"}</td>
                   <td>
                     <span className={`pill status-${statusTone(drop.status)}`}>
@@ -446,24 +448,24 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
                   {kind === "last_mile" ? <><td>{drop.vehicle_plate || "—"}</td><td>{drop.municipality || "—"}</td></> : <><td>{drop.zone || "—"}</td>
                   <td>{drop.operation_started_at?.split("-").reverse().join("/") || "—"}</td>
                   <td>{drop.operation_ended_at?.split("-").reverse().join("/") || "—"}</td></>}
-                  {kind === "drop_off" && can("cadastros_edit") && <td onClick={event => event.stopPropagation()}><input type="checkbox" aria-label={`Selecionar cadastro ${drop.legacy_id ?? drop.id}`} disabled={busy} checked={selected.includes(drop.id)} onChange={event => setSelected(current => event.target.checked ? [...current, drop.id] : current.filter(id => id !== drop.id))} /></td>}
+                  {kind === "drop_off" && canEdit && <td onClick={event => event.stopPropagation()}><input type="checkbox" aria-label={`Selecionar cadastro ${drop.legacy_id ?? drop.id}`} disabled={busy} checked={selected.includes(drop.id)} onChange={event => setSelected(current => event.target.checked ? [...current, drop.id] : current.filter(id => id !== drop.id))} /></td>}
                   <td>
-                    <button
+                    {canEdit && <button
                       className="table-action"
                       onClick={(event) => {
                         event.stopPropagation();
-                        navigate(`/cadastros/novo?edit=${drop.id}`)
+                        navigate(`${formPath}?edit=${drop.id}`)
                       }}
                     >
                       Editar
-                    </button>
-                    {can("cadastros_delete") && drop.is_active !== false && <button className="danger-action" onClick={(event) => { event.stopPropagation(); void deactivate(drop) }}>Desativar</button>}
+                    </button>}
+                    {canEdit && drop.is_active !== false && <button className="danger-action" onClick={(event) => { event.stopPropagation(); void deactivate(drop) }}>Desativar</button>}
                   </td>
                 </tr>
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={kind === "last_mile" ? 8 : can("cadastros_edit") ? 11 : 10} className="empty">
+                  <td colSpan={kind === "last_mile" ? 8 : canEdit ? 11 : 10} className="empty">
                     {busy
                       ? "Carregando cadastros…"
                       : error

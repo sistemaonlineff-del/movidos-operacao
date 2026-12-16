@@ -297,9 +297,10 @@ async function authorized(browser, mobile) {
     assert.equal(await page.locator('.app > aside').getByRole('button', { name: 'Finan\u00e7as', exact: true }).count(), 0);
     assert.equal(await page.locator('.app > .content > header h1').innerText(), 'Financeiro');
     assert.equal(await page.locator('.app > .content > header').isVisible(),false);
-    await page.locator('.app > aside').getByRole('button', { name: 'Fechamento', exact: true }).click();
+    await page.locator('.app > aside').getByRole('button', { name: 'Drop off', exact: true }).click();
+    await page.getByRole('group', { name: 'Menu Drop off', exact: true }).getByRole('button', { name: 'Fechamentos', exact: true }).click();
     await page.locator('.app > aside').getByRole('button', { name: 'iMile', exact: true }).click();
-    await page.getByRole('group', { name: 'Fechamento iMile', exact: true }).getByRole('button', { name: 'Importar base', exact: true }).waitFor();
+    await page.getByRole('group', { name: 'Menu Drop off / Fechamentos / iMile', exact: true }).getByRole('button', { name: 'Importar base', exact: true }).waitFor();
     await capture(page, `closing-menu-${name}`);
     const module = page.locator('section.financas-module');
     assert.equal(await module.locator('.financas-subnav a').count(), routes.length);
@@ -358,8 +359,9 @@ async function authorized(browser, mobile) {
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(state.writes.length, 0, 'Opening/cancelling finance form never saves');
 
-    await page.locator('.app > aside .nav-parent').filter({ hasText: /^Cadastros/ }).click();
-    await page.locator('.app > aside .nav-submenu').first().getByRole('button', { name: 'Drop off', exact: true }).click();
+    const dropMenu=page.locator('.app > aside').getByRole('button',{name:'Drop off',exact:true});
+    if(await dropMenu.getAttribute('aria-expanded')!=='true')await dropMenu.click();
+    await page.getByRole('group',{name:'Menu Drop off',exact:true}).getByRole('button',{name:'Cadastros',exact:true}).click();
     await page.waitForURL(url => url.pathname === '/cadastros');
     await page.getByRole('heading', { name: 'Cadastros', exact: true }).first().waitFor();
     await page.locator('.cadastros-list-page .result-count').waitFor();
@@ -398,12 +400,11 @@ async function accessScenarios(browser) {
     await talita.page.locator('.financas-module .page-footer').waitFor();
     assert.equal(await talita.page.locator('.app > aside').getByRole('button', { name: 'Financeiro', exact: true }).isVisible(), true);
     assert.equal(await talita.page.locator('.financas-subnav a').count(), routes.length);
-    assert.ok(talita.state.bootstrap.length > 0);
-    assert.ok(talita.state.bootstrap.every(method => method === 'POST'));
+    assert.deepEqual(talita.state.bootstrap, []);
     assert.ok(talita.state.reads.includes('financas_books'));
     assert.equal(talita.state.writes.length, 0);
     clean(talita.state);
-    console.log(`PASS Talita ativa: App autenticado, ${routes.length} abas, acesso sem role admin/permissoes; bootstrap autorizado e interceptado.`);
+    console.log(`PASS Talita ativa: App autenticado, ${routes.length} abas privadas, sem bootstrap automatico.`);
   } finally { await talita.context.close(); }
 
   const allPermissions = Object.fromEntries(['cadastros_view', 'cadastros_create', 'cadastros_edit', 'cadastros_delete', 'financeiro_view', 'financeiro_manage', 'financas_view', 'financas_manage', 'financas_access', 'funcionarios_view', 'configuracoes_manage'].map(name => [name, true]));
@@ -415,7 +416,7 @@ async function accessScenarios(browser) {
     const current = await fixture(browser, { ...scenario, allowed: false });
     try {
       await current.page.goto(`${origin}/financas`, { waitUntil: 'domcontentloaded' });
-      await current.page.getByRole('heading', { name: 'Acesso restrito', exact: true }).waitFor();
+      await current.page.getByRole('heading', { name: /Acesso restrito|Sem permissão/ }).waitFor();
       assert.equal(await current.page.locator('.app > aside').getByRole('button', { name: 'Financeiro', exact: true }).count(), 0);
       assert.equal(await current.page.locator('.financas-module').count(), 0);
       assert.ok(!current.state.reads.some(table => table.startsWith('financas_')), 'Gate must prevent every private finance fetch');
@@ -423,26 +424,15 @@ async function accessScenarios(browser) {
       assert.equal(current.state.writes.length, 0);
       assert.deepEqual(current.state.bootstrap, []);
       await current.page.goto(`${origin}/financas/caixa`, { waitUntil: 'domcontentloaded' });
-      await current.page.getByRole('heading', { name: 'Acesso restrito', exact: true }).waitFor();
+      await current.page.getByRole('heading', { name: /Acesso restrito|Sem permissão/ }).waitFor();
       assert.ok(!current.state.reads.some(table => table.startsWith('financas_')));
       if (scenario.active !== false) {
-        const legacyReads = ['financial_views', 'financial_periods', 'financial_drop_items', 'financial_payment_history', 'loss_events'].map(table =>
-          current.page.waitForResponse(response => new URL(response.url()).pathname === `/rest/v1/${table}`));
-        await current.page.locator('.app > aside').getByRole('button', { name: 'Fechamento', exact: true }).click();
-        await current.page.locator('.app > aside').getByRole('button', { name: 'iMile', exact: true }).click();
-        await current.page.locator('.app > aside').getByRole('button', { name: 'Importar base', exact: true }).click();
-        await current.page.waitForURL(url => url.pathname === '/financeiro');
-        await current.page.locator('.finance-page').waitFor();
-        await Promise.all(legacyReads);
-        await current.page.getByRole('heading', { name: 'Novo fechamento quinzenal', exact: true }).waitFor();
-        assert.equal(await current.page.getByRole('heading',{level:1}).count(),1,'Pages without a module H1 must retain the shell title');
-        assert.equal(await current.page.locator('.app > .content > header').isVisible(),true);
-        assert.equal(await current.page.getByRole('heading', { name: 'Acesso restrito', exact: true }).count(), 0);
-        assert.equal(await current.page.locator('.financas-module').count(), 0);
-        assert.ok(!current.state.reads.some(table => table.startsWith('financas_')));
+        await current.page.goto(`${origin}/financeiro`);
+        await current.page.getByRole('heading', { name: /Acesso restrito|Sem permissão/ }).waitFor();
+        assert.ok(!current.state.reads.some(table=>table.startsWith('financial_')||table.startsWith('financas_')),'Legacy module flags must not grant any financial screen');
       }
       clean(current.state);
-      console.log(`PASS ${scenario.name}: menu ausente, /financas e /financas/caixa restritos; private fetch/RPC=0${scenario.active !== false ? '; /financeiro antigo acessivel' : ''}.`);
+      console.log(`PASS ${scenario.name}: menu e rotas financeiras restritos; flags antigas nao concedem telas; fetch/RPC=0.`);
     } finally { await current.context.close(); }
   }
 }

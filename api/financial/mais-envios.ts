@@ -4,7 +4,7 @@ import { configuredMailer, MailError, mailFailureMessage, verifyMailConnection }
 import { assertMaisEnviosClosing, maisEnviosSmartKey, type MaisEnviosClosing } from '../../src/maisEnviosClosing.js'
 import { createMaisEnviosPdf } from '../../src/maisEnviosReport.js'
 import { isMaisEnviosEmail, validateMaisEnviosMailText } from '../../src/maisEnviosRecipients.js'
-import { screenAllowed } from '../../src/screenPermissions.js'
+import { hasScreenGrant, isAccessOwner } from '../../src/screenPermissions.js'
 import { sendMaisEnviosReview } from '../../server/mais-envios-review.js'
 
 export const config = { maxDuration: 60 }
@@ -24,15 +24,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const profile = await admin.from('user_profiles').select('role,is_active').eq('id', user.id).maybeSingle()
     if (profile.error) throw new MailError(503, 'Nao foi possivel conferir o perfil financeiro.')
     if (profile.data?.is_active !== true) throw new MailError(403, 'Perfil sem acesso financeiro.')
-    if (profile.data.role !== 'admin') {
-      const permissions = await admin.from('user_module_permissions').select('financeiro_manage,screen_access').eq('user_id', user.id).maybeSingle()
+    const administrator = profile.data.role === 'admin' && isAccessOwner(user.email)
+    if (!administrator) {
+      const permissions = await admin.from('user_module_permissions').select('screen_access,screen_access_version').eq('user_id', user.id).maybeSingle()
       if (permissions.error) throw new MailError(503, 'Nao foi possivel conferir a permissao financeira.')
-      if (permissions.data?.financeiro_manage !== true) throw new MailError(403, 'Requer permissao para gerenciar o financeiro.')
-      if (!screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-total') && !screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-detalhes')) throw new MailError(403, 'As telas de pagamento Mais Envios foram desabilitadas para esta conta.')
+      if (!hasScreenGrant(permissions.data, '/financeiro/mais-envios/pagamento-total') && !hasScreenGrant(permissions.data, '/financeiro/mais-envios/pagamento-detalhes')) throw new MailError(403, 'As telas de pagamento Mais Envios foram desabilitadas para esta conta.')
     }
     const input = req.body ?? {}
     if (input.mode === 'verify') {
-      if (profile.data.role !== 'admin') throw new MailError(403, 'Somente administrador pode verificar a conexao de e-mail.')
+      if (!administrator) throw new MailError(403, 'Somente administrador pode verificar a conexao de e-mail.')
       await verifyMailConnection()
       return res.status(200).json({ status: 'verified', message: 'Conexao e autenticacao SMTP verificadas. Nenhum e-mail foi enviado; isso nao confirma recebimento.' })
     }
@@ -42,7 +42,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const review = input.mode === 'review'
     if (input.mode != null && !review) throw new MailError(400, 'Modo de envio invalido.')
-    if (review && profile.data.role !== 'admin') throw new MailError(403, 'Somente administrador pode enviar documentos para revisao.')
+    if (review && !administrator) throw new MailError(403, 'Somente administrador pode enviar documentos para revisao.')
     if (review && input.confirmReview !== true) throw new MailError(400, 'Confirme o envio dos PDFs reais e do rascunho nao bancario para revisao.')
     if (review && input.sampleSmart != null && (typeof input.sampleSmart !== 'string' || !input.sampleSmart.trim() || input.sampleSmart.length > 200)) throw new MailError(400, 'Selecione uma Smart valida para a amostra.')
     if (review && input.reviewerId != null && (typeof input.reviewerId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.reviewerId))) throw new MailError(400, 'Selecione um administrador cadastrado para receber a revisao.')

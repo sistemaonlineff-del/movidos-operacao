@@ -83,7 +83,7 @@ function FinanceiroVisualPage({ kind, scope }: { kind: Kind; scope: FinancialSco
   const table = (name: string) => financialTable(name, scope);
   const carrier = closingCarrier(scope);
   const detailColumns = detailFields.map(([field, label, type]) => [field, label.replace("iMile", carrier), type]);
-  const { can, profile } = useAccess();
+  const { can, canScreen, profile } = useAccess();
   const canEditTotal = profile?.is_active === true && can("financeiro_manage");
   const detailSaving = useRef(false);
   const lossSaving = useRef(false);
@@ -583,10 +583,10 @@ function FinanceiroVisualPage({ kind, scope }: { kind: Kind; scope: FinancialSco
   return (
     <section className="finance-visual-page">
       {scope === "jt" && <nav className="financial-actions" aria-label="Fechamento J&T">
-        <Link to="/financeiro/jt/fechamento">Baixar modelo / importar planilha</Link>
-        <Link to="/financeiro/jt/pagamento-total">Pagamento Total</Link>
-        <Link to="/financeiro/jt/pagamento-detalhes">Pagamento Detalhes</Link>
-        <Link to="/financeiro/jt/extravios">Extravios</Link>
+        {canScreen('/financeiro/jt/fechamento') && <Link to="/financeiro/jt/fechamento">Baixar modelo / importar planilha</Link>}
+        {canScreen('/financeiro/jt/pagamento-total') && <Link to="/financeiro/jt/pagamento-total">Pagamento Total</Link>}
+        {canScreen('/financeiro/jt/pagamento-detalhes') && <Link to="/financeiro/jt/pagamento-detalhes">Pagamento Detalhes</Link>}
+        {canScreen('/financeiro/jt/extravios') && <Link to="/financeiro/jt/extravios">Extravios</Link>}
       </nav>}
       <section className="card visual-heading">
         <div>

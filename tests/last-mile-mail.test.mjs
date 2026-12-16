@@ -48,7 +48,7 @@ test('Last Mile direct mail recalculates PDF, validates access and recipient, an
     if(url.origin==='https://mail-test.supabase.co'){
       if(url.pathname==='/auth/v1/user')return Response.json({id:user})
       if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role:'operador',is_active:active}])
-      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_view:true,cadastros_view:true,financeiro_manage:permission,screen_access:{'/last-mile-varzea/fechamento-quinzenal':screen}}])
+      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_view:true,cadastros_view:true,financeiro_manage:permission,screen_access_version:2,screen_access:{'/last-mile-varzea/fechamento-quinzenal':screen&&permission}}])
       if(url.pathname==='/rest/v1/drops')return Response.json([{id:contactId,email:contactEmail,registration_type:'last_mile',is_active:true}])
       assert.equal(url.pathname,'/rest/v1/last_mile_closing_mail')
       if(method==='POST'){

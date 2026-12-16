@@ -48,5 +48,116 @@ export function screenKey(path: string) {
 }
 
 export function screenAllowed(overrides: Record<string, boolean> | null | undefined, path: string) {
-  return overrides?.[screenKey(path)] !== false;
+  const key = screenKey(path);
+  return Object.prototype.hasOwnProperty.call(screenLabels, key) && overrides?.[key] === true;
 }
+
+export const accessVersion = 2;
+export const ownerEmails = ['fabioaf9@gmail.com', 'talitapreviatti@gmail.com'] as const;
+export const isAccessOwner = (email: string | null | undefined) => ownerEmails.some(owner => owner === email?.trim().toLowerCase());
+export const reservedScreens = ['/financas', '/configuracoes'];
+export type ScreenPermissions = { screen_access?: Record<string, boolean>; screen_access_version?: number };
+export const hasScreenGrant = (permissions: ScreenPermissions | null | undefined, path: string) =>
+  permissions?.screen_access_version === accessVersion && screenAllowed(permissions.screen_access, path) && !reservedScreens.includes(screenKey(path));
+
+const registrationRead = ['cadastros_view'];
+const registrationWrite = ['cadastros_view', 'cadastros_create', 'cadastros_edit', 'cadastros_delete'];
+const finance = ['financeiro_view', 'financeiro_manage'];
+export const screenCapabilities: Record<string, readonly string[]> = {
+  '/': registrationRead,
+  '/cadastros': registrationRead,
+  '/cadastros/novo': registrationWrite,
+  '/cadastros/pre-cadastros': registrationWrite,
+  '/cadastros/mais-envios': registrationRead,
+  '/cadastros/mais-envios/novo': registrationWrite,
+  '/cadastros/last-mile': registrationRead,
+  '/cadastros/last-mile/novo': registrationWrite,
+  '/last-mile-varzea/importar-motoristas': ['cadastros_view', 'cadastros_create'],
+  '/last-mile-varzea/fechamento-quinzenal': [...finance, 'cadastros_view'],
+  '/last-mile-varzea/tickets': ['last_mile_tickets_access'],
+  '/financeiro/jt/indicadores': finance,
+  '/financeiro/jt/expedicao': finance,
+  '/financeiro/jt/monitoramento': finance,
+  '/financeiro': [...finance, 'cadastros_view'],
+  '/financeiro#reembolso': finance,
+  '/financeiro/pagamento-total': [...finance, 'cadastros_view'],
+  '/financeiro/pagamento-detalhes': [...finance, 'cadastros_view'],
+  '/financeiro/extravios': finance,
+  '/financeiro/cnab': [...finance, 'cadastros_view'],
+  '/financeiro/jt/fechamento': [...finance, 'cadastros_view'],
+  '/financeiro/jt/pagamento-total': [...finance, 'cadastros_view'],
+  '/financeiro/jt/pagamento-detalhes': [...finance, 'cadastros_view'],
+  '/financeiro/jt/extravios': finance,
+  '/financeiro/mais-envios/pagamento-total': [...finance, 'cadastros_view'],
+  '/financeiro/mais-envios/pagamento-detalhes': [...finance, 'cadastros_view'],
+  '/financeiro/notas-fiscais': [...finance, 'cadastros_view'],
+  '/financeiro/contestacoes': [...finance, 'cadastros_view'],
+  '/funcionarios': ['funcionarios_view', 'funcionarios_manage'],
+  '/leitor-etiquetas': ['label_reader_access'],
+  '/rotas-compartilhadas': ['delivery_routes_manage'],
+  '/rotas-entrega': ['delivery_routes_manage'],
+  '/mensagens': [],
+  '/documentos': [],
+};
+export const screenParents: Record<string, string> = {
+  '/cadastros/novo': '/cadastros',
+  '/cadastros/mais-envios/novo': '/cadastros/mais-envios',
+  '/cadastros/last-mile/novo': '/cadastros/last-mile',
+  '/last-mile-varzea/importar-motoristas': '/cadastros/last-mile',
+};
+export function setScreenGrant(current: Record<string, boolean>, path: string, allowed: boolean) {
+  const next = { ...current, [path]: allowed };
+  if (allowed && screenParents[path]) next[screenParents[path]] = true;
+  if (!allowed) for (const [child, parent] of Object.entries(screenParents)) if (parent === path) next[child] = false;
+  return next;
+}
+export function screenPermission(grants: Record<string, boolean> | undefined, permission: string, currentPath = '') {
+  const path = screenKey(currentPath);
+  return Object.entries(screenCapabilities).some(([screen, capabilities]) => {
+    if (!screenAllowed(grants, screen) || !capabilities.includes(permission)) return false;
+    if (permission.startsWith('financeiro_') && /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(screen) && screen !== path) return false;
+    if (!permission.startsWith('cadastros_')) return true;
+    if (path.includes('/mais-envios')) return screen.includes('/mais-envios');
+    if (path.startsWith('/cadastros/last-mile') || path.startsWith('/last-mile-varzea')) return screen.includes('/last-mile');
+    if (path.startsWith('/cadastros')) return screen === '/cadastros' || screen === '/cadastros/novo' || screen === '/cadastros/pre-cadastros';
+    return true;
+  });
+}
+
+export type MenuEntry = { label: string; path?: string; children?: MenuEntry[] };
+export const operationMenu: MenuEntry[] = [
+  { label: 'Visão geral', path: '/' },
+  { label: 'Drop off', children: [
+    { label: 'Cadastros', path: '/cadastros' },
+    { label: 'Pré-cadastros', path: '/cadastros/pre-cadastros' },
+    { label: 'Mensagens prontas', path: '/mensagens' },
+    { label: 'Documentos', path: '/documentos' },
+    { label: 'Fechamentos', children: [
+      { label: 'iMile', children: [
+        { label: 'Importar base', path: '/financeiro' }, { label: 'Reembolso iMile', path: '/financeiro#reembolso' },
+        { label: 'Pagamento Total', path: '/financeiro/pagamento-total' }, { label: 'Pagamento Detalhes', path: '/financeiro/pagamento-detalhes' },
+        { label: 'Extravios', path: '/financeiro/extravios' }, { label: 'Gerar CNAB', path: '/financeiro/cnab' },
+      ] },
+      { label: 'J&T Express', children: [
+        { label: 'Importar base mensal', path: '/financeiro/jt/fechamento' }, { label: 'Pagamento total', path: '/financeiro/jt/pagamento-total' },
+        { label: 'Pagamento detalhes', path: '/financeiro/jt/pagamento-detalhes' }, { label: 'Extravios', path: '/financeiro/jt/extravios' },
+      ] },
+      { label: 'Notas Fiscais Drops', path: '/financeiro/notas-fiscais' }, { label: 'Contestações', path: '/financeiro/contestacoes' },
+    ] },
+  ] },
+  { label: 'Mais Envios', children: [
+    { label: 'Cadastros', path: '/cadastros/mais-envios' },
+    { label: 'Fechamentos', children: [
+      { label: 'Pagamento total', path: '/financeiro/mais-envios/pagamento-total' },
+      { label: 'Pagamento detalhes', path: '/financeiro/mais-envios/pagamento-detalhes' },
+    ] },
+  ] },
+  { label: 'Last Mile Várzea', children: [
+    { label: 'Motoristas', path: '/cadastros/last-mile' }, { label: 'Tickets', path: '/last-mile-varzea/tickets' },
+    { label: 'Indicadores SLA', path: '/financeiro/jt/indicadores' }, { label: 'Fim de expedição', path: '/financeiro/jt/expedicao' },
+    { label: 'Monitoramento de entregas', path: '/financeiro/jt/monitoramento' }, { label: 'Leitor de etiquetas', path: '/leitor-etiquetas' },
+    { label: 'Importar roteiro', path: '/rotas-compartilhadas' }, { label: 'Rotas de entrega', path: '/rotas-entrega' },
+    { label: 'Fechamentos', path: '/last-mile-varzea/fechamento-quinzenal' },
+  ] },
+  { label: 'Financeiro', path: '/financas' }, { label: 'Funcionários', path: '/funcionarios' }, { label: 'Configurações', path: '/configuracoes' },
+];

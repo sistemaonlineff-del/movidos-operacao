@@ -51,7 +51,7 @@ try {
         const table = url.pathname.split("/").at(-1);
         if (table === "user") return route.fulfill({ json: user });
         if (table === "user_profiles") return route.fulfill({ json: { ...user, role: "operador", is_active: true } });
-        if (table === "user_module_permissions") return route.fulfill({ json: { user_id: id, financeiro_view: true, financeiro_manage: true, cadastros_view: allowed } });
+        if (table === "user_module_permissions") return route.fulfill({ json: { user_id: id, screen_access_version:2,screen_access:{'/last-mile-varzea/fechamento-quinzenal':allowed} } });
         assert.equal(table, "drops");
         assert.ok(allowed);
         assert.equal(url.searchParams.get("registration_type"), "eq.last_mile");

@@ -46,9 +46,9 @@ test('API private submit recovers uploads/lost response and passes only the serv
     globalThis.fetch=async(input,init)=>{
       const url=new URL(typeof input==='string'?input:input.url??String(input)),body=typeof init?.body==='string'?JSON.parse(init.body):null
       assert.equal(url.host,'drop-test.supabase.co')
-      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
+      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111',email:'fabioaf9@gmail.com'})
       if(url.pathname.endsWith('/user_profiles'))return Response.json([{role,is_active:active}])
-      if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{cadastros_create:allowed,cadastros_edit:allowed}])
+      if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{screen_access_version:2,screen_access:{'/cadastros/pre-cadastros':allowed}}])
       if(url.pathname.endsWith('/rpc/drop_registration_authorize')){assert.equal(body.actor_id,'11111111-1111-4111-8111-111111111111');return Response.json(null)}
       if(url.pathname.endsWith('/rpc/drop_registration_reserve')){
         assert.match(body.ip_key,/^[a-f0-9]{64}$/);assert.equal(body.submission.is_active,undefined)

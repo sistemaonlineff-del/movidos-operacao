@@ -319,7 +319,7 @@ export default function MaisEnviosFinanceiro() {
   if (!view) return <section className="card"><h2>Acesso restrito</h2></section>
   return <section className="mais-envios-finance">
     <header className="mef-heading"><div><p className="eyebrow">FINANCEIRO</p><h1>Mais Envios</h1></div><div className="mef-actions"><button type="button" title="Atualizar fechamentos" aria-label="Atualizar fechamentos" disabled={busy || loading} onClick={() => void load()}><RefreshCw size={18}/></button>{manage && <button type="button" className="primary compact" disabled={busy || loading || loadFailed} onClick={start}><Plus size={18}/> Novo fechamento</button>}</div></header>
-    <nav className="mef-tabs" aria-label="Financeiro Mais Envios"><NavLink to={`${BASE}/pagamento-total`}>Pagamento total</NavLink><NavLink to={`${BASE}/pagamento-detalhes`}>Pagamento detalhes</NavLink></nav>
+    <nav className="mef-tabs" aria-label="Financeiro Mais Envios">{access.canScreen(`${BASE}/pagamento-total`) && <NavLink to={`${BASE}/pagamento-total`}>Pagamento total</NavLink>}{access.canScreen(`${BASE}/pagamento-detalhes`) && <NavLink to={`${BASE}/pagamento-detalhes`}>Pagamento detalhes</NavLink>}</nav>
     <div className="mef-toolbar"><label>Fechamento salvo<select aria-label="Fechamento salvo" value={savedId} disabled={busy || loading} onChange={event => {
       if (draft?.rows.length && !window.confirm('Descartar o fechamento ainda nao confirmado?')) return
       setDraft(null); setSavedId(event.target.value); setSmart(''); setPage(0); setError(''); setNotice('')

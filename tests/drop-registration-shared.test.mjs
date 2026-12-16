@@ -22,8 +22,14 @@ test('public snapshot whitelist, explicit coordinates and actual delegated permi
   assert.throws(()=>shared.validateRegistration({...snapshot,longitude:0}))
   assert.throws(()=>shared.validateRegistration({...snapshot,cpf:'11111111111'}))
   assert.equal(shared.validateRegistration({...snapshot,cpf:'529.982.247-25'}).cpf,'52998224725')
-  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'admin'}),true)
+  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'admin',email:'fabioaf9@gmail.com'}),true)
+  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'admin',email:'old-admin@example.invalid'}),false)
   assert.equal(shared.canReviewDropRegistration({is_active:false,role:'admin'}),false)
   assert.equal(shared.canReviewDropRegistration({is_active:true,role:'operador'},{cadastros_manage:true,cadastros_edit:true}),false)
-  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'operador'},{cadastros_create:true,cadastros_edit:true}),true)
+  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'operador'},{cadastros_create:true,cadastros_edit:true}),false)
+  const grants={screen_access_version:2,screen_access:{'/cadastros/novo':true}}
+  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'operador'},grants),false)
+  assert.equal(shared.canReadApprovedRegistrationPhotos({is_active:true,role:'operador'},grants),true)
+  grants.screen_access['/cadastros/pre-cadastros']=true
+  assert.equal(shared.canReviewDropRegistration({is_active:true,role:'operador'},grants),true)
 })

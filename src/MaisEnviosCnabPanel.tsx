@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { downloadCnabPayments } from './cnabInter'
-import { beneficiaryIssue, loadSmartCnab, pixTypes, smartCnabPayments, type Beneficiary, type CnabRow, type SmartRegistration } from './maisEnviosCnab'
+import { smartCnabRowIssue, loadSmartCnab, pixTypes, smartCnabPayments, type Beneficiary, type CnabRow, type SmartRegistration } from './maisEnviosCnab'
 import { maisEnviosSmartKey, type MaisEnviosClosing } from './maisEnviosClosing'
 import { maisEnviosMoney } from './maisEnviosReport'
 import { mailReviewRecipient } from './maisEnviosRecipients'
@@ -10,7 +10,7 @@ import { reviewCnab } from './maisEnviosCnabReview'
 import { useAccess } from './access'
 
 export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosClosing }) {
-  const { isAdmin, can } = useAccess()
+  const { isAdmin, canScreen } = useAccess()
   const sending = useRef(false)
   const [sendingReview, setSendingReview] = useState(false)
   const [reviewSent, setReviewSent] = useState(false)
@@ -23,7 +23,7 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
   const [date, setDate] = useState('')
   const [reviewed, setReviewed] = useState(false)
   const [editing, setEditing] = useState(false)
-  const pending = rows?.filter(row => beneficiaryIssue(row.beneficiary)).length ?? 0
+  const pending = rows?.filter(row => smartCnabRowIssue(row)).length ?? 0
   const total = rows?.reduce((sum, row) => sum + row.cents, 0) ?? 0
   const unsavedLinks = rows?.some(row => chosenLinks[row.smart] !== undefined && chosenLinks[row.smart] !== (row.registrationId ?? '')) ?? false
 
@@ -130,15 +130,15 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
         <button type="button" disabled={unsavedLinks} onClick={downloadReview}>Baixar rascunho CNAB (nao bancario)</button>
         <p>Somente para conferencia: Pix incompletos e datas ficam em branco. NAO IMPORTAR NO BANCO. Para pagamento, use Baixar CNAB Banco Inter acima.</p>
       </details>
-      {pending > 0 && <details className="ui-help"><summary>Ajuda com os dados Pix</summary><p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Se não houver um cadastro correspondente, confira o nome da Smart ou complete os dados do titular só nesta prévia.</p></details>}
+      {pending > 0 && <details className="ui-help"><summary>Ajuda com os dados Pix</summary><p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Selecione o cadastro correto: o nome e o CNPJ do beneficiário são sempre os da empresa contratada.</p></details>}
       <div className="mef-contact-grid">{rows.map((row, index) => {
-        const issue = beneficiaryIssue(row.beneficiary)
+        const issue = smartCnabRowIssue(row)
         const { key, type, holder, document } = row.beneficiary
         return <fieldset key={row.smart}>
           <legend>{row.smart} — {maisEnviosMoney(row.cents)}</legend>
           {issue && <p>{row.source}</p>}
           {row.registrationName && row.registrationName !== row.smart && <p>Cadastro: {row.registrationName}</p>}
-          {row.registrationId && can('cadastros_edit') && <Link to={`/cadastros/mais-envios/novo?edit=${encodeURIComponent(row.registrationId)}`}>Editar Pix no cadastro</Link>}
+          {row.registrationId && canScreen('/cadastros/mais-envios/novo') && <Link to={`/cadastros/mais-envios/novo?edit=${encodeURIComponent(row.registrationId)}`}>Editar Pix no cadastro</Link>}
           <details open={!row.registrationId ? true : undefined}><summary>Vincular cadastro existente</summary>
             <label>Cadastro para esta Smart<select aria-label={`Cadastro CNAB ${row.smart}`} value={chosenLinks[row.smart] ?? row.registrationId ?? ''} disabled={loading || sendingReview} onChange={event => {
               setChosenLinks(value => ({ ...value, [row.smart]: event.target.value })); setReviewed(false)
@@ -157,8 +157,7 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
               const selected = Object.keys(pixTypes).find((option): option is keyof typeof pixTypes => option === value)
               edit(index, { type: selected ?? '' })
             }}><option value="">Selecionar</option>{Object.keys(pixTypes).map(option => <option key={option}>{option}</option>)}</select></label>
-            <label>Titular do Pix<input autoComplete="off" value={holder} maxLength={150} onChange={event => edit(index, { holder: event.target.value })}/></label>
-            <label>CPF/CNPJ do titular<input autoComplete="off" inputMode="numeric" value={document} maxLength={22} onChange={event => edit(index, { document: event.target.value })}/></label>
+            <p>Empresa contratada: {holder || 'Vincule um cadastro'}<br />CNPJ: {document || 'Preencha no cadastro da empresa'}</p>
           </details>
         </fieldset>
       })}</div>

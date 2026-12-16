@@ -49,7 +49,7 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     const url=new URL(typeof input==='string'?input:input.url??String(input)),method=init?.method??input.method??'GET'
     const body=init?.body&&typeof init.body==='string'?JSON.parse(init.body):null
     if(url.origin==='https://review.supabase.co'){
-      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
+      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111',email:'fabioaf9@gmail.com'})
       if(url.pathname==='/rest/v1/user_profiles')return Response.json(url.searchParams.get('id')===`eq.${reviewerId}`?[reviewer]:url.searchParams.get('id')==='eq.11111111-1111-4111-8111-111111111111'?[{role,is_active:active}]:[])
       if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:true}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
@@ -103,7 +103,7 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     assert.ok(attempts.every(result=>[200,409].includes(result.status)))
     assert.equal(deliveries.length,1);assert.equal(logs.length,1)
     const historicalRows=[
-      {smart:'Smart A',cents:100,beneficiary:{key:'52998224725',type:'CPF',holder:'Titular ficticio',document:'52998224725'},source:'Pix do cadastro Mais Envios'},
+      {smart:'Smart A',cents:100,beneficiary:{key:'52998224725',type:'CPF',holder:'PDV com nome diferente',document:''},source:'Pix do cadastro Mais Envios'},
       {smart:'Smart B',cents:50,beneficiary:{key:'',type:'',holder:'',document:''},source:'Smart sem cadastro vinculado com CNPJ'},
     ]
     assert.equal(logs[0].delivery_key,createHash('sha256').update(JSON.stringify(['mais-envios-review-v1',closing.id,'fabioaf9@gmail.com',closing.rows,historicalRows])).digest('hex'),'Registration metadata must not invalidate historical send reservations')
@@ -126,7 +126,7 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     const records=draft.split('\r\n').slice(draft.split('\r\n').findIndex(line=>line.startsWith('--- REGISTROS'))+1,-1)
     assert.equal(records.length,8);assert.ok(records.every(line=>line.length===240))
     assert.equal(records[2].slice(93,101),' '.repeat(8));assert.equal(records[4].slice(93,101),' '.repeat(8))
-    assert.equal(records[3].slice(127,226).trim(),'52998224725')
+    assert.equal(records[3].slice(127,226).trim(),'','A missing company CNPJ must not emit a payable beneficiary')
     assert.equal(records[5].slice(127,226),' '.repeat(99));assert.equal(records[5].slice(14,32),' '.repeat(18))
     assert.equal(Number(records[6].slice(29,47)),150)
     assert.equal((await invoke()).payload.duplicate,true);assert.equal(deliveries.length,1)
@@ -189,7 +189,7 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     if(url.origin==='https://synthetic.supabase.co'){
       if(url.pathname==='/auth/v1/user')return Response.json({id:user,email:'admin@example.invalid'})
       if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role:'operador',is_active:active}])
-      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage,screen_access:{'/financeiro/mais-envios/pagamento-total':screen,'/financeiro/mais-envios/pagamento-detalhes':detailsScreen}}])
+      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage,screen_access_version:2,screen_access:{'/financeiro/mais-envios/pagamento-total':screen&&manage,'/financeiro/mais-envios/pagamento-detalhes':detailsScreen&&manage}}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
       if(url.pathname==='/rest/v1/mais_envios_mail_recipients')return Response.json([{recipient}])
       assert.equal(url.pathname,'/rest/v1/mais_envios_closing_mail')

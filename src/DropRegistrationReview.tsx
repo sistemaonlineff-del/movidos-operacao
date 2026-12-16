@@ -37,7 +37,7 @@ export function DropRegistrationLinkActions({includeReviewLink=true}:{includeRev
 }
 
 export default function DropRegistrationReview({onApproved,onOpenDrop}:{onApproved?:(dropId:string)=>void;onOpenDrop?:(dropId:string)=>void}={}) {
-  const {profile,permissions,loading:accessLoading}=useAccess()
+  const {profile,permissions,canScreen,loading:accessLoading}=useAccess()
   const permitted=canReviewDropRegistration(profile,permissions)
   const [rows,setRows]=useState<DropRegistration[]>([]),[loading,setLoading]=useState(true),[failed,setFailed]=useState(false),[nextOffset,setNextOffset]=useState<number|null>(null)
   const [selected,setSelected]=useState<DropRegistration|null>(null),[values,setValues]=useState<RegistrationValues|null>(null),[partner,setPartner]=useState(''),[note,setNote]=useState('')
@@ -131,7 +131,7 @@ export default function DropRegistrationReview({onApproved,onOpenDrop}:{onApprov
         <footer className="dr-submit"><button type="button" disabled={busy||failed} onClick={()=>void mutate('save')}><Save size={18} aria-hidden="true"/>Salvar revisao</button><button type="button" className="dr-primary" disabled={busy||failed||Boolean(duplicates?.matches.length&&!acknowledged)} onClick={()=>void mutate('approve')}><Check size={18} aria-hidden="true"/>Aprovar sem ativar</button><button type="button" disabled={busy||failed||note.trim().length<8} onClick={()=>void mutate('reject')}><X size={18} aria-hidden="true"/>Recusar</button></footer>
       </>}
       {selected.status==='uploading'&&<div className="dr-incomplete"><p>Fotos incompletas. A aprovacao esta bloqueada.</p><button type="button" disabled={busy} onClick={()=>void mutate('recover')}><RefreshCw size={18} aria-hidden="true"/>Conferir armazenamento</button></div>}
-      {selected.approved_drop_id&&<div className="dr-approved"><p>Drop INTERESSADO: {selected.approved_drop_id}</p>{onOpenDrop&&<button type="button" onClick={()=>onOpenDrop(selected.approved_drop_id!)}><ExternalLink size={18} aria-hidden="true"/>Abrir cadastro</button>}</div>}
+      {selected.approved_drop_id&&<div className="dr-approved"><p>Drop INTERESSADO: {selected.approved_drop_id}</p>{onOpenDrop&&canScreen('/cadastros/novo')&&<button type="button" onClick={()=>onOpenDrop(selected.approved_drop_id!)}><ExternalLink size={18} aria-hidden="true"/>Abrir cadastro</button>}</div>}
     </section>}
   </section>
 }

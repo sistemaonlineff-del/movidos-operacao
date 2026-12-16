@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
+import { isAccessOwner } from '../../src/screenPermissions.js'
 import { createClient } from '@supabase/supabase-js'
 
 type HistoryRow = { period: string; drop: string; partner: string; packageType: string; w2d: number; d2d: number; quantity: number; agreed: number; subtotal: number; lossAmount: number; reimbursement: number; receivable: number; paymentDate: string | null; pixKey: string }
@@ -25,7 +26,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const { data: auth, error: authError } = await admin.auth.getUser(token)
   if (authError || !auth.user) return res.status(401).json({ error: 'Sessão inválida.' })
   const { data: profile } = await admin.from('user_profiles').select('role,is_active').eq('id', auth.user.id).maybeSingle()
-  if (!profile?.is_active || profile.role !== 'admin') return res.status(403).json({ error: 'Apenas Administrador pode substituir toda a base histórica.' })
+  if (!profile?.is_active || profile.role !== 'admin' || !isAccessOwner(auth.user.email)) return res.status(403).json({ error: 'Apenas Administrador pode substituir toda a base histórica.' })
 
   const input = Array.isArray(req.body?.rows) ? req.body.rows : []
   const rows: HistoryRow[] = input.map((row: any) => ({
