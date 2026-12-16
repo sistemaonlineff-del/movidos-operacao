@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { build } from 'esbuild'
 import { pathToFileURL } from 'node:url'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { createHash } from 'node:crypto'
 
 await build({entryPoints:['api/financial/mais-envios.ts'],outfile:'tmp/mais-envios-tests/api.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
 const module=await import(pathToFileURL(`${process.cwd()}/tmp/mais-envios-tests/api.cjs`).href)
@@ -52,9 +53,10 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
       if(url.pathname==='/rest/v1/user_profiles')return Response.json(url.searchParams.get('id')===`eq.${reviewerId}`?[reviewer]:url.searchParams.get('id')==='eq.11111111-1111-4111-8111-111111111111'?[{role,is_active:active}]:[])
       if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:true}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
+      if(url.pathname==='/rest/v1/mais_envios_cnab_links')return Response.json([{smart_key:'smart a',registration_id:'a'}])
       if(url.pathname==='/rest/v1/mais_envios_registrations'){
         if(failRead)return Response.json({message:'synthetic failure'},{status:503})
-        return Response.json([{id:'a',smart:'Smart A',cnpj:null,pix_key:'52998224725',pix_key_type:'CPF',pix_holder_name:'Titular ficticio',pix_holder_document:'52998224725'}])
+        return Response.json([{id:'a',smart:'PDV com nome diferente',cnpj:null,pix_key:'52998224725',pix_key_type:'CPF',pix_holder_name:'Titular ficticio',pix_holder_document:'52998224725'}])
       }
       assert.equal(url.pathname,'/rest/v1/email_logs','Review must not modify closing/client send/recipient tables')
       if(method==='POST'){
@@ -100,6 +102,11 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     const attempts=await Promise.all([invoke(),invoke()])
     assert.ok(attempts.every(result=>[200,409].includes(result.status)))
     assert.equal(deliveries.length,1);assert.equal(logs.length,1)
+    const historicalRows=[
+      {smart:'Smart A',cents:100,beneficiary:{key:'52998224725',type:'CPF',holder:'Titular ficticio',document:'52998224725'},source:'Pix do cadastro Mais Envios'},
+      {smart:'Smart B',cents:50,beneficiary:{key:'',type:'',holder:'',document:''},source:'Smart sem cadastro vinculado com CNPJ'},
+    ]
+    assert.equal(logs[0].delivery_key,createHash('sha256').update(JSON.stringify(['mais-envios-review-v1',closing.id,'fabioaf9@gmail.com',closing.rows,historicalRows])).digest('hex'),'Registration metadata must not invalidate historical send reservations')
     const sent=deliveries[0]
     assert.equal(sent.toRecipients[0].emailAddress.address,'fabioaf9@gmail.com')
     assert.equal(sent.attachments.length,4)

@@ -2,19 +2,21 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { downloadCnabPayments } from './cnabInter'
-import { beneficiaryIssue, loadSmartCnab, pixTypes, smartCnabPayments, type Beneficiary, type CnabRow } from './maisEnviosCnab'
-import type { MaisEnviosClosing } from './maisEnviosClosing'
+import { beneficiaryIssue, loadSmartCnab, pixTypes, smartCnabPayments, type Beneficiary, type CnabRow, type SmartRegistration } from './maisEnviosCnab'
+import { maisEnviosSmartKey, type MaisEnviosClosing } from './maisEnviosClosing'
 import { maisEnviosMoney } from './maisEnviosReport'
 import { mailReviewRecipient } from './maisEnviosRecipients'
 import { reviewCnab } from './maisEnviosCnabReview'
 import { useAccess } from './access'
 
 export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosClosing }) {
-  const { isAdmin } = useAccess()
+  const { isAdmin, can } = useAccess()
   const sending = useRef(false)
   const [sendingReview, setSendingReview] = useState(false)
   const [reviewSent, setReviewSent] = useState(false)
   const [rows, setRows] = useState<CnabRow[] | null>(null)
+  const [registrations, setRegistrations] = useState<SmartRegistration[]>([])
+  const [chosenLinks, setChosenLinks] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -23,23 +25,48 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
   const [editing, setEditing] = useState(false)
   const pending = rows?.filter(row => beneficiaryIssue(row.beneficiary)).length ?? 0
   const total = rows?.reduce((sum, row) => sum + row.cents, 0) ?? 0
+  const unsavedLinks = rows?.some(row => chosenLinks[row.smart] !== undefined && chosenLinks[row.smart] !== (row.registrationId ?? '')) ?? false
 
   const preview = async () => {
-    if (loading || (editing && !window.confirm('Atualizar a prévia e descartar os dados inseridos manualmente?'))) return
+    if (loading || sending.current || ((editing || unsavedLinks) && !window.confirm('Atualizar a prévia e descartar os dados e vínculos ainda não salvos?'))) return
     setRows(null); setLoading(true); setError(''); setNotice(''); setReviewed(false); setEditing(false)
     try {
       if (!supabase) throw new Error('Conexão indisponível.')
-      setRows(await loadSmartCnab(supabase, closing))
+      const data = await loadSmartCnab(supabase, closing)
+      setRows(data.rows); setRegistrations(data.registrations); setChosenLinks({})
     }
-    catch { setError('Não foi possível consultar os dados Pix. Confira o acesso aos cadastros e tente novamente.') }
+    catch { setError('Não foi possível consultar os dados Pix. Confira o acesso, a conexão e a migração 20261216130000_mais_envios_cnab_links.sql antes de atualizar.') }
     finally { setLoading(false) }
   }
   const edit = (index: number, patch: Partial<Beneficiary>) => {
     setEditing(true); setReviewed(false); setNotice(''); setError('')
     setRows(current => current?.map((row, i) => i === index ? { ...row, beneficiary: { ...row.beneficiary, ...patch }, source: 'Dados informados nesta prévia' } : row) ?? null)
   }
+  const saveLink = async (row: CnabRow) => {
+    if (loading || sending.current || !supabase) return
+    const registration = registrations.find(item => item.id === chosenLinks[row.smart])
+    if (!registration) { setError('Selecione o cadastro correspondente a esta Smart.'); return }
+    if (!window.confirm(`Vincular ${row.smart} ao cadastro ${registration.smart} (${registration.responsavel || 'responsavel nao informado'}) neste fechamento? O Pix sera lido desse cadastro, sem mudar valores nem o snapshot original. Outros ajustes e selecoes nao salvos desta previa serao descartados.`)) return
+    sending.current = true; setLoading(true); setRows(null); setReviewed(false); setError(''); setNotice('')
+    let saved = false
+    try {
+      const result = await supabase.rpc('save_mais_envios_cnab_link', {
+        p_closing_id: closing.id, p_smart_key: maisEnviosSmartKey(row.smart),
+        p_registration_id: registration.id, p_expected: row.linkRegistrationId ?? null,
+      })
+      if (result.error) throw result.error
+      if (result.data !== registration.id) throw new Error('Vinculo sem confirmacao. Atualize antes de tentar novamente.')
+      saved = true
+      const data = await loadSmartCnab(supabase, closing)
+      setRows(data.rows); setRegistrations(data.registrations); setChosenLinks({}); setEditing(false)
+      setNotice('Vinculo salvo neste fechamento. Pix carregado do cadastro; confira os dados e a data antes de baixar o CNAB. Nenhum pagamento enviado.')
+    } catch (failure) {
+      const detail = failure && typeof failure === 'object' && 'message' in failure ? String(failure.message) : 'Nao foi possivel confirmar o vinculo.'
+      setError(`${saved ? 'Vinculo salvo, mas a atualizacao da previa falhou. ' : ''}${detail} Atualize a previa antes de continuar.`)
+    } finally { sending.current = false; setLoading(false) }
+  }
   const download = () => {
-    if (!rows || pending || !reviewed) return
+    if (!rows || pending || !reviewed || unsavedLinks) return
     setError(''); setNotice('')
     try {
       const payments = smartCnabPayments(rows, date)
@@ -51,7 +78,7 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
     }
   }
   const sendReview = async () => {
-    if (sending.current || reviewSent) return
+    if (sending.current || reviewSent || unsavedLinks) return
     if (!window.confirm(`Enviar os PDFs reais de ${closing.period} e o RASCUNHO CNAB para ${mailReviewRecipient}? Pix pendentes e datas ficam em branco no rascunho. NÃO IMPORTAR NO BANCO. Nenhum e-mail será enviado às Smarts.`)) return
     sending.current = true; setSendingReview(true); setError(''); setNotice('')
     try {
@@ -71,7 +98,7 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
     } finally { sending.current = false; setSendingReview(false) }
   }
   const downloadReview = () => {
-    if (!rows?.length || !window.confirm('Baixar rascunho CNAB para conferencia? Datas e Pix incompletos ficam em branco. NAO IMPORTAR NO BANCO. Nenhuma Smart a pagar sera excluida.')) return
+    if (unsavedLinks || !rows?.length || !window.confirm('Baixar rascunho CNAB para conferencia? Datas e Pix incompletos ficam em branco. NAO IMPORTAR NO BANCO. Nenhuma Smart a pagar sera excluida.')) return
     setError(''); setNotice('')
     try {
       const url = URL.createObjectURL(new Blob([reviewCnab(rows)], { type: 'text/plain;charset=utf-8' })), link = document.createElement('a')
@@ -89,13 +116,20 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
     {isAdmin && <details>
       <summary>Enviar documentos para revisão</summary>
       <p>Envia os PDFs reais e um rascunho CNAB somente para {mailReviewRecipient}. Pix pendentes e datas ficam em branco. O rascunho NÃO pode ser importado no banco. Os destinatários das Smarts não são alterados.</p>
-      <button type="button" disabled={sendingReview || reviewSent || loading} onClick={() => void sendReview()}>{sendingReview ? 'Enviando revisão…' : reviewSent ? 'Revisão aceita pelo provedor' : 'Enviar PDFs e rascunho CNAB'}</button>
+      <button type="button" disabled={sendingReview || reviewSent || loading || unsavedLinks} onClick={() => void sendReview()}>{sendingReview ? 'Enviando revisão…' : reviewSent ? 'Revisão aceita pelo provedor' : 'Enviar PDFs e rascunho CNAB'}</button>
     </details>}
     {rows && !rows.length && <p>Nenhuma Smart a pagar neste fechamento.</p>}
     {!!rows?.length && <>
       <p role="status"><strong>{rows.length} Smart(s) · {maisEnviosMoney(total)} · {pending} pendência(s)</strong></p>
-      <button type="button" onClick={downloadReview}>Baixar rascunho CNAB (nao bancario)</button>
-      <p>O rascunho pode ser baixado com Pix incompleto, mas nao pode ser importado no banco. Para pagamento, complete os dados e use Baixar CNAB Banco Inter abaixo.</p>
+      <label>Data de pagamento<input type="date" value={date} onChange={event => { setDate(event.target.value); setReviewed(false) }}/></label>
+      <label className="mef-cnab-review"><input type="checkbox" checked={reviewed} disabled={pending > 0 || !date || unsavedLinks} onChange={event => setReviewed(event.target.checked)}/> Conferi a data, os valores e os titulares de todas as chaves Pix. Antes de importar no banco, vou conferir se o lote já foi enviado.</label>
+      <button type="button" className="primary compact" disabled={pending > 0 || !date || !reviewed || unsavedLinks} onClick={download}>Baixar CNAB Banco Inter</button>
+      {unsavedLinks && <p className="mef-error">Ha um vinculo selecionado e ainda nao salvo. Salve o vinculo ou restaure a selecao antes de baixar.</p>}
+      {pending > 0 && <p>O CNAB bancario esta bloqueado por {pending} pendencia(s). Se o Pix ja foi cadastrado com outro nome, selecione o cadastro correto abaixo e clique em Salvar vinculo. Nao precisa cadastrar o Pix novamente.</p>}
+      <details><summary>Rascunho de conferencia (nao bancario)</summary>
+        <button type="button" disabled={unsavedLinks} onClick={downloadReview}>Baixar rascunho CNAB (nao bancario)</button>
+        <p>Somente para conferencia: Pix incompletos e datas ficam em branco. NAO IMPORTAR NO BANCO. Para pagamento, use Baixar CNAB Banco Inter acima.</p>
+      </details>
       {pending > 0 && <p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Se não houver um cadastro correspondente, confira o nome da Smart ou complete os dados do titular só nesta prévia.</p>}
       <div className="mef-contact-grid">{rows.map((row, index) => {
         const issue = beneficiaryIssue(row.beneficiary)
@@ -103,9 +137,19 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
         return <fieldset key={row.smart}>
           <legend>{row.smart} — {maisEnviosMoney(row.cents)}</legend>
           <p>{row.source}</p>
+          {row.registrationName && <p>Cadastro: {row.registrationName}</p>}
+          {row.registrationId && can('cadastros_edit') && <Link to={`/cadastros/mais-envios/novo?edit=${encodeURIComponent(row.registrationId)}`}>Editar Pix no cadastro</Link>}
+          <details open={!row.registrationId ? true : undefined}><summary>Vincular cadastro existente</summary>
+            <label>Cadastro para esta Smart<select aria-label={`Cadastro CNAB ${row.smart}`} value={chosenLinks[row.smart] ?? row.registrationId ?? ''} disabled={loading || sendingReview} onChange={event => {
+              setChosenLinks(value => ({ ...value, [row.smart]: event.target.value })); setReviewed(false)
+            }}><option value="">Selecionar cadastro</option>{registrations.map(registration => <option key={registration.id} value={registration.id}>{registration.smart} — {registration.responsavel || 'responsavel nao informado'}</option>)}</select></label>
+            <button type="button" disabled={loading || sendingReview || !chosenLinks[row.smart] || chosenLinks[row.smart] === row.registrationId} onClick={() => void saveLink(row)}>Salvar vinculo</button>
+            <p>O vinculo e salvo neste fechamento e reaparece ao atualizar ou entrar novamente. O nome e o Pix do cadastro original nao sao alterados.</p>
+          </details>
           <p className={`mef-state ${issue ? '' : 'mef-confirmed'}`}>{issue ? `Pendente: ${issue}` : 'Dados completos — conferir antes de baixar'}</p>
           <details open={issue ? true : undefined}>
             <summary>Dados do beneficiário</summary>
+            <p>Alteracoes manuais abaixo valem somente para esta previa. Para guardar o Pix, edite o cadastro Mais Envios e atualize os dados.</p>
             <label>Chave Pix<input autoComplete="off" value={key} maxLength={99} onChange={event => edit(index, { key: event.target.value })}/></label>
             <label>Tipo da chave Pix<select value={type} onChange={event => {
               const value = event.target.value
@@ -117,9 +161,6 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
           </details>
         </fieldset>
       })}</div>
-      <label>Data de pagamento<input type="date" value={date} onChange={event => { setDate(event.target.value); setReviewed(false) }}/></label>
-      <label className="mef-cnab-review"><input type="checkbox" checked={reviewed} disabled={pending > 0 || !date} onChange={event => setReviewed(event.target.checked)}/> Conferi a data, os valores e os titulares de todas as chaves Pix. Antes de importar no banco, vou conferir se o lote já foi enviado.</label>
-      <button type="button" className="primary compact" disabled={pending > 0 || !date || !reviewed} onClick={download}>Baixar CNAB Banco Inter</button>
     </>}
   </section>
 }

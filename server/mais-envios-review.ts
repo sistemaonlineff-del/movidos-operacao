@@ -25,7 +25,7 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
   const restricted = process.env.MAIL_TEST_RECIPIENT?.trim().toLowerCase()
   if (restricted && restricted !== recipient.toLowerCase()) throw new MailError(403, 'O destinatario de revisao difere do destinatario de teste autorizado no servidor.')
   let rows: CnabRow[]
-  try { rows = await loadSmartCnab(admin, closing) }
+  try { rows = (await loadSmartCnab(admin, closing)).rows }
   catch { throw new MailError(503, 'Nao foi possivel conferir os cadastros Pix. Nenhum documento foi enviado.') }
   if (!rows.length) throw new MailError(400, 'Nenhuma Smart a pagar neste fechamento.')
   const summaries = maisEnviosSummaries(closing.rows, closing.period)
@@ -53,7 +53,7 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
     additionalAttachments: [...files.slice(1), { name: 'RASCUNHO_CNAB_NAO_IMPORTAR_NO_BANCO.txt', content: draft, contentType: 'text/plain' }],
   }
   const send = configuredMailer()
-  const identity: unknown[] = ['mais-envios-review-v1', closing.id, recipient.toLowerCase(), closing.rows, rows]
+  const identity: unknown[] = ['mais-envios-review-v1', closing.id, recipient.toLowerCase(), closing.rows, rows.map(({ smart, cents, beneficiary, source }) => ({ smart, cents, beneficiary, source }))]
   if (options.mailText) identity.push(options.mailText)
   const deliveryKey = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
   const reserved = await admin.from('email_logs').insert({

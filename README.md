@@ -4,6 +4,38 @@ Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e S
 
 ## Ajustes de cadastros, permissoes e fechamentos (dezembro)
 
+### Pix salvo com nome de PDV diferente do fechamento
+
+Aplicar [Vinculos CNAB Mais Envios](supabase/migrations/20261216130000_mais_envios_cnab_links.sql)
+antes de publicar esta correcao. Nao reaplicar nem reimportar os fechamentos.
+
+Um nome `LICENCA SMART ...` no fechamento pode corresponder a um cadastro salvo
+como `PDV SMART ...`. O Pix nao desapareceu: sem um identificador vinculado,
+o sistema nao pode presumir que nomes diferentes representam o mesmo beneficiario.
+Em **CNAB Banco Inter > Preparar CNAB > Vincular cadastro existente**, escolha
+o cadastro, confira seu nome/responsavel e use **Salvar vinculo**. O vinculo fica
+salvo somente nesse fechamento, reaparece apos recarga e tambem e usado pelo
+servidor no envio de revisao. Nao renomeia cadastros, nao altera Pix, destinatarios,
+valores ou o snapshot confirmado. Nao vincula automaticamente por nome aproximado,
+responsavel ou caracteres visualmente parecidos.
+
+Somente quem gerencia o financeiro e pode consultar cadastros pode salvar o
+vinculo. O banco valida a Smart/registro, bloqueia escrita direta e rejeita
+alteracoes concorrentes sobre um vinculo desatualizado. Se o salvamento ou a
+recarga falhar, a previa anterior fica indisponivel ate atualizar. Selecoes
+ainda nao salvas bloqueiam os downloads, evitando usar o Pix anterior por engano.
+
+O **Baixar CNAB Banco Inter** agora fica acima dos beneficiarios, junto da data
+e da conferencia. O rascunho fica recolhido em **Rascunho de conferencia (nao
+bancario)**; nao e uma remessa valida, mesmo que seu nome fosse alterado.
+Edicoes manuais nos campos da previa continuam temporarias, com aviso explicito.
+Para guardar uma chave, use **Editar Pix no cadastro** e depois atualize a previa.
+
+Testes focados conferem nomes PDV/fechamento diferentes, identificador explicito,
+persistencia apos recarga, cancelamento, falha/concorrencia, permissoes, bloqueio
+de vinculo nao salvo e download bancario de 240 colunas com Pix/data/valor corretos.
+Nao enviam pagamentos ao banco.
+
 ### Envio operacional de Mais Envios (16/12)
 
 Em **Pagamento total** ou **Pagamento detalhes**, selecione o fechamento confirmado.

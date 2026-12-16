@@ -16,7 +16,7 @@ const diagnostics=[]
 async function fixture({mobile=false,manage=true,cadastros=manage,active=true,admin=false,source=[]}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],reviews:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
-  state.templates={};state.mailActions=[];state.failSmart='';state.failTemplate=false;state.testRecipient=null
+  state.templates={};state.mailActions=[];state.failSmart='';state.failTemplate=false;state.testRecipient=null;state.cnabLinks=[];state.linkWrites=0;state.failLink=false
   await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user,jwt})
   await context.routeWebSocket('**/*',socket=>{if(new URL(socket.url()).origin===origin.replace('http:','ws:'))socket.connectToServer();else socket.close()})
   await context.route('**/*',async route=>{
@@ -46,6 +46,19 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
           return json(state.templates.mais_envios_closing??null)
         }
         if(table==='mais_envios_registrations')return json(state.registrations)
+        if(table==='mais_envios_cnab_links')return json(state.cnabLinks)
+        if(table==='save_mais_envios_cnab_link'){
+          assert.ok(manage&&cadastros)
+          const body=request.postDataJSON()
+          assert.equal(body.p_closing_id,state.records[0].id)
+          assert.ok(state.registrations.some(row=>row.id===body.p_registration_id))
+          const previous=state.cnabLinks.find(row=>row.smart_key===body.p_smart_key)
+          assert.equal(body.p_expected,previous?.registration_id??null)
+          if(state.failLink)return json({message:'O vinculo mudou. Atualize a previa antes de salvar.'},409)
+          state.cnabLinks=state.cnabLinks.filter(row=>row.smart_key!==body.p_smart_key)
+          state.cnabLinks.push({smart_key:body.p_smart_key,registration_id:body.p_registration_id});state.linkWrites++
+          return json(body.p_registration_id)
+        }
         if(table==='drops'){
           assert.ok(manage&&cadastros)
           assert.equal(request.method(),'GET')
@@ -219,6 +232,8 @@ try{
   assert.equal(await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).inputValue(),'')
   const cnabButton=cnab.getByRole('button',{name:'Baixar CNAB Banco Inter'})
   assert.equal(await cnabButton.isDisabled(),true)
+  assert.equal(await cnab.getByRole('button',{name:'Baixar rascunho CNAB (nao bancario)',exact:true}).isVisible(),false)
+  await cnab.getByText('Rascunho de conferencia (nao bancario)',{exact:true}).click()
   page.once('dialog',dialog=>{assert.match(dialog.message(),/NAO IMPORTAR NO BANCO/);return dialog.accept()})
   const reviewDraft=(await download(page,cnab.getByRole('button',{name:'Baixar rascunho CNAB (nao bancario)',exact:true}))).toString()
   assert.ok(reviewDraft.startsWith('RASCUNHO CNAB - NAO IMPORTAR NO BANCO'))
@@ -388,6 +403,62 @@ try{
   assert.equal(await partialPanel.getByRole('button',{name:'Enviar teste',exact:true}).count(),0)
   assert.deepEqual(partial.state.errors,[]);assert.deepEqual(partial.state.records,[outbound])
   await partial.context.close()
+  const binding=await fixture({source:[stored]})
+  const pdv=binding.state.registrations[0]
+  Object.assign(pdv,{smart:'PDV SMART MAIS ENVIO 186 ABC',responsavel:'Responsavel da Smart A',cnpj:null,
+    pix_key:'(11) 99999-0000',pix_key_type:'Telefone',pix_holder_name:'Titular autorizado',pix_holder_document:'52998224725'})
+  binding.state.records[0].contacts.find(row=>row.smart==='Smart A').registrationId=null
+  const bindingSnapshot=structuredClone(binding.state.records)
+  const registrationSnapshot=structuredClone(binding.state.registrations)
+  await binding.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+  await binding.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
+  const linkedPanel=binding.page.getByRole('region',{name:'CNAB Banco Inter'})
+  await linkedPanel.getByRole('button',{name:'Preparar CNAB',exact:true}).click()
+  await linkedPanel.getByText('Pendente: Cadastrar chave Pix',{exact:true}).waitFor()
+  const bankDownload=linkedPanel.getByRole('button',{name:'Baixar CNAB Banco Inter',exact:true})
+  assert.equal(await bankDownload.isDisabled(),true)
+  const selector=linkedPanel.getByLabel('Cadastro CNAB Smart A',{exact:true})
+  await selector.selectOption(pdv.id)
+  assert.equal(await bankDownload.isDisabled(),true)
+  binding.page.once('dialog',dialog=>dialog.dismiss())
+  await linkedPanel.getByRole('button',{name:'Salvar vinculo',exact:true}).click()
+  assert.equal(binding.state.linkWrites,0)
+  binding.state.failLink=true;binding.page.once('dialog',dialog=>dialog.accept())
+  await linkedPanel.getByRole('button',{name:'Salvar vinculo',exact:true}).click()
+  await linkedPanel.getByRole('alert').filter({hasText:'O vinculo mudou.'}).waitFor()
+  assert.equal(await bankDownload.count(),0,'A failed link save must invalidate the previous bank preview')
+  binding.state.failLink=false
+  await linkedPanel.getByRole('button',{name:'Preparar CNAB',exact:true}).click()
+  await selector.selectOption(pdv.id)
+  binding.page.once('dialog',dialog=>{assert.ok(dialog.message().includes(pdv.smart));assert.match(dialog.message(),/sem mudar valores/);return dialog.accept()})
+  await linkedPanel.getByRole('button',{name:'Salvar vinculo',exact:true}).click()
+  await linkedPanel.getByRole('status').filter({hasText:'Vinculo salvo neste fechamento.'}).waitFor()
+  assert.equal(binding.state.linkWrites,1)
+  await linkedPanel.getByRole('status').filter({hasText:'0 pendência(s)'}).waitFor()
+  assert.equal(await bankDownload.isDisabled(),true,'A saved link must still require payment date and review')
+  await binding.page.reload();await binding.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
+  await linkedPanel.getByRole('button',{name:'Preparar CNAB',exact:true}).click()
+  await linkedPanel.getByRole('status').filter({hasText:'0 pendência(s)'}).waitFor()
+  await linkedPanel.getByText('Vincular cadastro existente',{exact:true}).click()
+  assert.equal(await selector.inputValue(),pdv.id)
+  await linkedPanel.getByLabel('Data de pagamento',{exact:true}).fill('2026-12-17')
+  await linkedPanel.getByRole('checkbox').check()
+  assert.equal(await bankDownload.isEnabled(),true)
+  await selector.selectOption(binding.state.registrations[1].id)
+  assert.equal(await bankDownload.isDisabled(),true)
+  assert.equal(await linkedPanel.getByRole('checkbox').isDisabled(),true)
+  await selector.selectOption(pdv.id);await linkedPanel.getByRole('checkbox').check()
+  const linkedFile=(await download(binding.page,bankDownload)).toString()
+  assert.ok(!linkedFile.includes('RASCUNHO'))
+  const linkedRecords=linkedFile.split('\r\n').slice(0,-1)
+  assert.equal(linkedRecords.length,6);assert.ok(linkedRecords.every(line=>line.length===240))
+  assert.equal(linkedRecords[2].slice(93,101),'17122026')
+  assert.equal(linkedRecords[3].slice(127,226).trim(),'+5511999990000')
+  assert.equal(linkedRecords[2].slice(119,134),'000000000000092')
+  assert.deepEqual(binding.state.records,bindingSnapshot);assert.deepEqual(binding.state.registrations,registrationSnapshot)
+  assert.equal(binding.state.sends.length,0);assert.deepEqual(binding.state.errors,[])
+  await linkedPanel.screenshot({path:`${output}/screenshots/cnab-persisted-link.png`})
+  await binding.context.close()
   for(const mobile of[true,false]){
     const viewer=await fixture({mobile,manage:false,source:[stored]})
     await viewer.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await viewer.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
@@ -414,8 +485,15 @@ try{
   const inactive=await fixture({active:false})
   await inactive.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await inactive.page.getByRole('heading',{name:'Acesso restrito',exact:true}).waitFor()
   assert.deepEqual(inactive.state.errors,[]);await inactive.context.close()
-  console.log('PASS built App Mais Envios: editable saved closing, model persistence on desktop/mobile, edited EML/ZIP and selected-client sends, cancelled batches, administrative sample, test-recipient restriction, uncertain batch stop, valid/draft CNAB downloads; preserved CSV/PDF/XLSX, immutable snapshots, recipients, permissions and send-once behavior. No real writes, payments or emails.')
+  console.log('PASS built App Mais Envios: persisted CNAB registration link across different names, save failure/cancellation, unsaved-link block and bank file with correct Pix/date/value; editable saved closing, model persistence on desktop/mobile, EML/ZIP and selected-client sends, administrative sample, test-recipient restriction, uncertain batch stop, valid/draft CNAB downloads. No real writes, payments or emails.')
 }catch(error){
-  for(const{page,state}of diagnostics.filter(({page})=>!page.isClosed())){console.error(JSON.stringify({errors:state.errors,writes:state.writes.length,sends:state.sends.length}),await page.locator('body').innerText());await page.screenshot({path:`output/screenshots/failure.png`.replace('output',output),fullPage:true})}
+  console.error('Original browser workflow failure:',error)
+  for(const{page,state}of diagnostics.filter(({page})=>!page.isClosed())){
+    console.error(JSON.stringify({errors:state.errors,writes:state.writes.length,sends:state.sends.length}))
+    try {
+      console.error(await page.locator('body').innerText({timeout:3000}))
+      await page.screenshot({path:`output/screenshots/failure.png`.replace('output',output),fullPage:true,timeout:3000})
+    } catch(diagnosticError) { console.error('Could not capture browser failure diagnostics:',diagnosticError) }
+  }
   throw error
 }finally{await browser.close()}
