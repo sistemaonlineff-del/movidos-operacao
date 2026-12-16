@@ -6,6 +6,10 @@ import { configuredMailer, MailError, mailFailureMessage, verifyMailConnection, 
 import { buildDetails, financialPartner, key, type DataRow } from '../../src/financialData.js'
 import { createClosingPdf } from '../../src/financialReport.js'
 import { financialTable, type FinancialScope } from '../../src/financialScope.js'
+import { screenAllowed } from '../../src/screenPermissions.js'
+import lastMileHandler from '../../server/last-mile-closing-mail.js'
+
+export const config = { maxDuration: 60 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emailAddress = /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/
@@ -34,6 +38,7 @@ async function deliver(admin: SupabaseClient, res: VercelResponse, record: Recor
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.query?.__lastMileClosing === '1') return lastMileHandler(req, res)
   res.setHeader('Cache-Control', 'no-store')
   if (!['GET', 'POST'].includes(req.method ?? '')) return res.status(405).json({ error: 'Método não permitido.' })
   try {
@@ -53,9 +58,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (profileError) throw new MailError(503, 'Não foi possível conferir o acesso financeiro.')
     if (profile?.is_active !== true) throw new MailError(403, 'Usuário sem permissão de envio.')
     if (profile.role !== 'admin') {
-      const { data: permission, error } = await admin.from('user_module_permissions').select('financeiro_manage').eq('user_id', auth.user.id).maybeSingle()
+      const { data: permission, error } = await admin.from('user_module_permissions').select('financeiro_manage,screen_access').eq('user_id', auth.user.id).maybeSingle()
       if (error) throw new MailError(503, 'Não foi possível conferir a permissão financeira.')
       if (permission?.financeiro_manage !== true) throw new MailError(403, 'É necessária permissão para gerenciar o financeiro.')
+      const prefix = scope === 'jt' ? '/financeiro/jt' : '/financeiro'
+      if (!screenAllowed(permission?.screen_access, `${prefix}/pagamento-detalhes`) && !screenAllowed(permission?.screen_access, `${prefix}/pagamento-total`)) throw new MailError(403, 'As telas de pagamento foram desabilitadas para esta conta.')
     }
     if (req.method === 'POST' && req.body?.mode === 'verify') {
       if (profile.role !== 'admin') throw new MailError(403, 'Somente administrador pode verificar a conexão de e-mail.')

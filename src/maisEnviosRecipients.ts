@@ -1,4 +1,4 @@
-import type { MaisEnviosClosingContact } from './maisEnviosClosing'
+import type { MaisEnviosClosingContact } from './maisEnviosClosing.js'
 
 export const isMaisEnviosEmail = (email: string) => email.length <= 254 && /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email)
 

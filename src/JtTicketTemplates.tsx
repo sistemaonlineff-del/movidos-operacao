@@ -9,10 +9,11 @@ type Props = {
   attendant: string
   onOption: (option: TicketMessageOption) => void
   onApply: (messages: ReturnType<typeof ticketMessages>) => void
+  onLoaded: (templates: TicketTemplates) => void
   disabled: boolean
 }
 
-export default function JtTicketTemplates({ values, option, attendant, onOption, onApply, disabled }: Props) {
+export default function JtTicketTemplates({ values, option, attendant, onOption, onApply, onLoaded, disabled }: Props) {
   const { isAdmin } = useAccess()
   const [templates, setTemplates] = useState<TicketTemplates | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -26,7 +27,7 @@ export default function JtTicketTemplates({ values, option, attendant, onOption,
   useEffect(() => {
     let alive = true
     void loadTicketTemplates().then(rows => {
-      if (alive) setTemplates(rows)
+      if (alive) { setTemplates(rows); onLoaded(rows) }
     }).catch(() => {
       if (alive) setLoadError('Não foi possível carregar os modelos compartilhados. Os modelos padrão continuam disponíveis.')
     })
@@ -63,7 +64,8 @@ export default function JtTicketTemplates({ values, option, attendant, onOption,
       await saveTicketTemplate(editor.key, body)
       setTemplates(current => ({ ...current, [editor.key]: body }))
       setEditor(null)
-      setNotice('Modelo compartilhado salvo. Use Aplicar modelo para atualizar os textos deste ticket.')
+      onApply(ticketMessages(values, option, { ...templates, [editor.key]: body }, attendant))
+      setNotice('Modelo compartilhado salvo e aplicado neste ticket.')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Não foi possível salvar o modelo.')
     } finally { setSaving(false) }
@@ -71,12 +73,14 @@ export default function JtTicketTemplates({ values, option, attendant, onOption,
   const locked = disabled || saving || importing
   return <>
     <div className="jt-ticket-template-toolbar">
-      <label>Modelo de mensagem<select disabled={locked || Boolean(editor)} value={option} onChange={event => {
+      <label>Modelo de mensagem<select disabled={locked || Boolean(editor) || (!templates && !loadError)} value={option} onChange={event => {
         const choice = ticketMessageOptions.find(([key]) => key === event.target.value)
-        if (choice) onOption(choice[0])
+        if (choice) {
+          onOption(choice[0])
+          onApply(ticketMessages(values, choice[0], templates ?? {}, attendant))
+        }
       }}>{ticketMessageOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       <div className="jt-ticket-actions">
-        <button type="button" disabled={locked || Boolean(editor) || (!templates && !loadError)} onClick={() => onApply(ticketMessages(values, option, templates ?? {}, attendant))}>Aplicar modelo neste ticket</button>
         {isAdmin && <>
           <button type="button" disabled={locked || !templates || Boolean(editor)} onClick={() => edit(option)}>Editar modelo do cliente</button>
           <button type="button" disabled={locked || !templates || Boolean(editor)} onClick={() => edit('driver')}>Editar modelo do motorista</button>

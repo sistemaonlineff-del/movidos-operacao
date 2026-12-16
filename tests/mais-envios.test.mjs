@@ -300,6 +300,7 @@ test('Mais Envios navegador: lista, filtros, CRUD sem DELETE, CEP, concorrencia,
     await page.evaluate(() => { const form = document.querySelector('.me-form'); form.requestSubmit(); form.requestSubmit() })
     await page.waitForURL(/edit=/)
     await page.getByRole('region', { name: 'Historico de etapas', exact: true }).getByText('Cadastro criado', { exact: true }).waitFor()
+    await page.waitForFunction(() => document.querySelector('[name=smart]')?.value === 'Nova smart teste')
     assert.equal(await page.getByLabel('Smart (nome)', { exact: true }).inputValue(), 'Nova smart teste')
     assert.equal(await page.getByLabel('Chave Pix', { exact: true }).inputValue(), '+5511999990000')
     const inserted = await page.evaluate(() => __maisTest.client.state.rows.find(row => row.smart === 'Nova smart teste'))

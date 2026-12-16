@@ -11,10 +11,29 @@ await build({ entryPoints: ['src/cnabSpreadsheet.ts'], outfile: 'tmp/financial-t
 await build({ entryPoints: ['src/closingSpreadsheet.ts'], outfile: 'tmp/financial-tests/closing.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 const { createClosingTemplate, readClosingSummary, readHistoricalPayments } = await import(pathToFileURL(`${process.cwd()}/tmp/financial-tests/closing.cjs`).href)
 const { readCnabSpreadsheet } = await import(pathToFileURL(`${process.cwd()}/tmp/financial-tests/spreadsheet.mjs`).href)
-const { buildDetails, buildTotals, closingRegistration, closingOperators, closingWindow, allocateClosingPackages, paymentTotalTarget, lossClass, lossesFor, number, splitLosses, lossEditorValues, lossEventPayload, lossBatchPayloads } = await import(pathToFileURL(`${process.cwd()}/tmp/financial-tests/data.mjs`).href)
+const { buildDetails, buildTotals, closingRegistration, closingOperators, closingWindow, reviewedClosingRate, allocateClosingPackages, paymentTotalTarget, lossClass, lossesFor, number, splitLosses, lossEditorValues, lossEventPayload, lossBatchPayloads } = await import(pathToFileURL(`${process.cwd()}/tmp/financial-tests/data.mjs`).href)
 const { createCnabInter, pixKeyType, prepareCnabPayments } = await import(pathToFileURL(`${process.cwd()}/tmp/financial-tests/cnab.mjs`).href)
 await build({ entryPoints: ['src/routeImport.ts'], outfile: 'tmp/financial-tests/routes.mjs', bundle: true, platform: 'node', format: 'esm' })
 const { routeImportPlan, routeSpreadsheetRows } = await import(pathToFileURL(`${process.cwd()}/tmp/financial-tests/routes.mjs`).href)
+test('J&T monthly windows include every day while iMile stays fortnightly', () => {
+  for(const value of ['',null,undefined,'-1','2.345','abc'])assert.throws(()=>reviewedClosingRate(value),/tarifa/)
+  assert.equal(reviewedClosingRate('2,50'),2.5)
+  assert.equal(reviewedClosingRate('0'),0)
+  const missingRate={id:'new-driver',name:'Novo',partner:'J&T',status:'ATIVO',monthly_value:null,operation_started_at:'2026-01-01'}
+  assert.equal(closingOperators('Novo','J&T',[missingRate],'2026-11-01','2026-11-30',99,{monthly:true,reviewRates:true})[0].unit_value,null)
+  for (const [start,end] of [['2026-11-01','2026-11-30'],['2028-02-01','2028-02-29'],['2026-02-01','2026-02-28']]) {
+    assert.deepEqual(closingWindow(start,end,'',true), {start,end})
+    assert.throws(() => closingWindow(start,end), /quinzena completa/)
+    const operator = {id:'driver',name:'Motorista',partner:'J&T',status:'ATIVO',monthly_value:2.5}
+    assert.equal(closingOperators('Motorista','J&T',[operator],start,end,0,{monthly:true}).length,1)
+  }
+  for (const [start,end] of [['2026-11-01','2026-11-15'],['2026-11-16','2026-11-30'],['2026-11-01','2026-12-01']]) {
+    assert.throws(() => closingWindow(start,end,'',true), /mes completo/)
+  }
+  assert.throws(() => closingWindow('2026-11-01','2026-11-30','1Q NOVEMBRO',true), /titulo/)
+  assert.throws(() => closingWindow('2026-11-01','2026-11-30','OUTUBRO',true), /titulo/)
+  assert.deepEqual(closingWindow('2026-11-16','2026-11-30'), {start:'2026-11-16',end:'2026-11-30'})
+})
 test('route spreadsheet reads hidden fields and MOTORISTA while exposing incomplete rows', async () => {
   const XLSX = await import('xlsx')
   const workbook = XLSX.utils.book_new()

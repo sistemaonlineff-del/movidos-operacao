@@ -2,6 +2,62 @@
 
 Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e Supabase.
 
+## Ajustes de cadastros, permissoes e fechamentos (dezembro)
+
+Antes de publicar esta versao, aplicar nesta ordem:
+
+1. [Campos de CNH e banco do motorista](supabase/migrations/20261216090000_last_mile_driver_fields.sql).
+2. [Restricoes de telas](supabase/migrations/20261216091000_screen_access.sql).
+3. [Registro e protecao do envio Last Mile](supabase/migrations/20261216092000_last_mile_closing_mail.sql).
+
+As migracoes sao repetiveis e nao reimportam fechamentos nem apagam dados. Dependem
+das tabelas de usuarios, permissoes e Last Mile ja existentes.
+
+- **Menus e permissoes:** Novo cadastro fica junto de Drop off e Mais Envios.
+  Motoristas continua tendo seu proprio Novo cadastro. Em Configuracoes, as telas
+  podem ser desmarcadas individualmente, incluindo o fechamento quinzenal.
+  Nenhuma restricao nova e aplicada por padrao. Administradores ativos mantem
+  acesso; as restricoes anteriores do financeiro privado e dos modulos permanecem.
+  Ocultar uma tela tambem bloqueia sua URL. As permissoes de dados por modulo
+  continuam valendo; esta configuracao nao cria isolamento por registro ou motorista.
+- **Motoristas:** cadastro sem fotos, datas de operacao, parceiro, tarifas e cidades
+  de entrega. Dados antigos continuam guardados. CNH (emissao e registro), banco,
+  agencia e conta podem ser preenchidos e editados; dias de trabalho, empresa,
+  contratos e distratos permanecem. Lista com nome, CPF, telefone, placa e cidade.
+- **Modelos Last Mile:** independentes de Drop off, em `contract-templates/last-mile/`.
+  O administrador deve enviar o Word proprio antes de gerar documentos Last Mile.
+  Nao ha uso automatico do contrato de Drop off. Variaveis adicionais: `nomeMotorista`,
+  `cpfMotorista`, `dataEmissaoCNH`, `registroCNH`, `banco`, `agencia`, `conta`.
+- **J&T mensal:** informar o mes completo. As tarifas por pacote sao conferidas
+  no fechamento, nao no cadastro do motorista. A tarifa antiga e sugerida quando
+  existe; campos vazios bloqueiam a confirmacao. O valor confirmado vale para todos
+  os dias desse fechamento e nao altera o cadastro nem fechamentos anteriores.
+  iMile continua quinzenal, sem mudanca na regra de calculo.
+- **Tickets:** analise e mensagens em cards separados; escolher o modelo aplica o
+  texto. As mensagens ficam somente para leitura ate clicar em Editar msg.
+  Salvar ticket fica fora do card de mensagens. Historico e opcoes auxiliares ficam
+  recolhidos. Abrir WhatsApp nao e comprovante de envio.
+- **E-mail quinzenal Last Mile:** assunto e mensagem editaveis, rascunho Outlook e
+  envio direto por motorista, com confirmacao. A API usa o e-mail do cadastro,
+  recalcula a planilha e gera o PDF no servidor; nao aceita PDF ou total arbitrario.
+  Exige acesso financeiro de gerenciamento, cadastros e a tela quinzenal.
+  Usa as mesmas variaveis SMTP/Microsoft 365 e `MAIL_TEST_RECIPIENT` dos demais envios.
+  Planilhas de ate 3 MB podem ser enviadas diretamente; as maiores, ate o limite
+  de importacao de 8 MB, continuam com PDF/Outlook.
+  O banco reserva uma tentativa por quinzena e codigo JMS, e tambem por cadastro.
+  Tentativas incertas nao sao reenviadas automaticamente. Conferir a caixa remetente
+  antes de qualquer conciliacao manual. Aceitacao do provedor nao confirma entrega.
+  O fechamento continua local no navegador; cada tentativa guarda o retrato do
+  motorista, os valores e os dados do envio em `last_mile_closing_mail`.
+  A rota `/api/financial/last-mile` compartilha a funcao `send-closing` por rewrite,
+  mantendo as 12 funcoes permitidas no plano Hobby da Vercel. O handler Last Mile
+  fica em `server/last-mile-closing-mail.ts`, com suas proprias verificacoes de acesso.
+
+Validacao focada: `tests/last-mile-mail.test.mjs`, `tests/screen-permissions.test.mjs`,
+`tests/talita-browser.mjs`, `tests/last-mile-closing-browser.mjs` e os testes existentes
+de cadastros, contratos, Tickets, financeiro e Mais Envios. Testes de navegador
+simulam banco e envio; nao disparam e-mails ou pagamentos reais.
+
 ## Importacao de roteiros e link para motorista
 
 **Importar roteiro** no menu recebe PDF de rota do Routal (texto, tabela numerada e total de paradas) ou CSV com **Ordem** / **#** e **Endereco** / **Localizacao**. CSV aceita tambem **Municipio** / **Cidade** e **UF**. Cabecalhos com acentos sao aceitos. A ordem deve ser 1, 2, 3 e assim por diante, sem lacunas ou repeticoes; enderecos repetidos sao preservados. Limites: 200 paradas, 30 paginas e 10 MB. PDFs escaneados, tabelas nao reconhecidas ou total divergente sao bloqueados, sem importar parcialmente nem usar OCR externo. A exportacao CSV do provedor pode exigir adequar os cabecalhos ao formato documentado.

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { permissionLabels, useAccess } from './access'
+import { screenLabels, screenAllowed } from './screenPermissions'
 import { Copy } from 'lucide-react'
 import './configuracoes.css'
 
@@ -38,11 +39,11 @@ export default function Configuracoes() {
     if (!supabase || !isAdmin) return
     const { data: sessionData } = await supabase.auth.getSession()
     await fetch('/api/bootstrap-admin', { method: 'POST', headers: { Authorization: `Bearer ${sessionData.session?.access_token ?? ''}` } })
-    const [{ data: profiles, error }, { data: permissionRows }] = await Promise.all([
+    const [{ data: profiles, error }, { data: permissionRows, error: permissionError }] = await Promise.all([
       supabase.from('user_profiles').select('id,email,full_name,role,is_active,created_at').order('created_at', { ascending: false }),
       supabase.from('user_module_permissions').select('*')
     ])
-    if (error) setMessage(error.message)
+    if (error || permissionError) setMessage((error || permissionError).message)
     else setUsers((profiles ?? []).map(profile => ({ ...profile, permissions: (permissionRows ?? []).find(row => row.user_id === profile.id) ?? blank })))
   }
   useEffect(() => { void load() }, [isAdmin])
@@ -51,7 +52,7 @@ export default function Configuracoes() {
   const applyPreset = (name: string) => setPermissions({ ...blank, ...presets[name] })
   const save = async () => {
     if (!selected || !supabase) return
-    const { error } = await supabase.from('user_module_permissions').upsert({ user_id: selected.id, ...permissions }, { onConflict: 'user_id' })
+    const { error } = await supabase.from('user_module_permissions').upsert({ user_id: selected.id, ...Object.fromEntries(keys.map(key => [key, Boolean(permissions[key])])), screen_access: permissions.screen_access ?? {} }, { onConflict: 'user_id' })
     if (error) { setMessage(error.message); return }
     setMessage('Permissões salvas. O leitor revalida o acesso periodicamente e ao voltar à tela; novas operações são conferidas pelo servidor.'); await load()
   }
@@ -61,6 +62,13 @@ export default function Configuracoes() {
     <section className="card settings-intro"><h3>Leitor dos motoristas</h3><button type="button" className="secondary" onClick={() => void copyReaderLink()}><Copy size={17} aria-hidden="true"/> Copiar link do leitor</button><p><a href={readerUrl} target="_blank" rel="noreferrer">{readerUrl}</a></p>{linkMessage && <p role="status">{linkMessage}</p>}</section>
     <section className="card settings-intro"><h3>Mapa publico dos Drops ativos</h3><button type="button" className="secondary" onClick={() => void copyMapLink()}><Copy size={17} aria-hidden="true"/> Copiar link do mapa</button><p><a href={mapUrl} target="_blank" rel="noreferrer">{mapUrl}</a></p></section>
     <section className="card user-table"><div className="employee-list-head"><h3>Contas criadas</h3><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Pesquisar e-mail ou nome" /></div><div className="table-wrap"><table><thead><tr><th>Nome</th><th>E-mail</th><th>Cargo</th><th>Status</th><th>Acesso</th><th></th></tr></thead><tbody>{shown.map(user => <tr key={user.id}><td>{user.full_name || '—'}</td><td>{user.email}</td><td>{user.role}</td><td>{user.is_active ? 'Ativo' : 'Inativo'}</td><td>{user.role === 'admin' ? 'Administrador completo' : keys.filter(key => user.permissions?.[key]).length + ' permissões'}</td><td><button className="table-action" onClick={() => choose(user)}>Configurar</button></td></tr>)}</tbody></table></div></section>
-    {open && <div className="permission-modal"><div className="permission-panel"><div className="permission-top"><div><p className="eyebrow">CONTROLE DE USUÁRIOS</p><h3>{selected ? selected.email : 'Selecione uma conta'}</h3>{selected?.role === 'admin' && <p>Administradores têm acesso completo e não precisam de permissões adicionais.</p>}</div><button className="secondary" onClick={() => setOpen(false)}>Fechar</button></div>{selected && <><label className="employee-field">Perfil rápido<select onChange={event => applyPreset(event.target.value)} defaultValue=""><option value="" disabled>Escolher perfil</option>{Object.keys(presets).map(name => <option key={name}>{name}</option>)}</select></label><div className="permission-grid">{keys.map(key => <label key={key} className="permission-item"><input type="checkbox" checked={Boolean(permissions[key])} disabled={selected.role === 'admin'} onChange={event => setPermissions((current: any) => ({ ...current, [key]: event.target.checked }))} /><span>{permissionLabels[key]}</span></label>)}</div>{message && <p className="form-message">{message}</p>}<div className="modal-actions"><button className="primary compact" disabled={selected.role === 'admin'} onClick={() => void save()}>Salvar permissões</button></div></>}</div></div>}
+    {open && <div className="permission-modal"><div className="permission-panel"><div className="permission-top"><div><p className="eyebrow">CONTROLE DE USUÁRIOS</p><h3>{selected ? selected.email : 'Selecione uma conta'}</h3>{selected?.role === 'admin' && <p>Administradores têm acesso completo e não precisam de permissões adicionais.</p>}</div><button className="secondary" onClick={() => setOpen(false)}>Fechar</button></div>{selected && <>
+      <label className="employee-field">Perfil rápido<select onChange={event => applyPreset(event.target.value)} defaultValue=""><option value="" disabled>Escolher perfil</option>{Object.keys(presets).map(name => <option key={name}>{name}</option>)}</select></label>
+      <h3>Permissões dos módulos</h3>
+      <div className="permission-grid">{keys.map(key => <label key={key} className="permission-item"><input type="checkbox" checked={Boolean(permissions[key])} disabled={selected.role === 'admin'} onChange={event => setPermissions((current: any) => ({ ...current, [key]: event.target.checked }))} /><span>{permissionLabels[key]}</span></label>)}</div>
+      <h3>Telas dos menus</h3>
+      <p>Desmarque as telas que a conta não deve abrir. Marcar uma tela não concede permissões de módulo nem acesso ao financeiro privado. Sem alterações, o acesso atual é mantido.</p>
+      <div className="permission-grid">{Object.entries(screenLabels).map(([path, label]) => <label key={path} className="permission-item"><input type="checkbox" checked={screenAllowed(permissions.screen_access, path)} disabled={selected.role === 'admin'} onChange={event => setPermissions(current => ({ ...current, screen_access: { ...current.screen_access, [path]: event.target.checked } }))} /><span>{label}</span></label>)}</div>
+      {message && <p className="form-message">{message}</p>}<div className="modal-actions"><button className="primary compact" disabled={selected.role === 'admin'} onClick={() => void save()}>Salvar permissões</button></div></>}</div></div>}
   </section>
 }

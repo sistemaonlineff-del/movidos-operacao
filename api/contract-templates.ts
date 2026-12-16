@@ -17,8 +17,8 @@ async function clientFor(req: VercelRequest) {
   return { admin, isAdmin: profile.role === 'admin' }
 }
 
-async function readConfig(admin: SupabaseClient, field: keyof typeof configPaths) {
-  const { data, error } = await admin.storage.from(bucket).download(configPaths[field])
+async function readConfig(admin: SupabaseClient, field: keyof typeof configPaths, lastMile: boolean) {
+  const { data, error } = await admin.storage.from(bucket).download(lastMile ? configPaths[field].replace('contract-templates/', 'contract-templates/last-mile/') : configPaths[field])
   if (error || !data) {
     if (error && !['404','400'].includes(String(error.statusCode))) throw new Error('Não foi possível consultar o modelo ativo.')
     return ''
@@ -33,16 +33,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store')
   try {
     const { admin, isAdmin } = await clientFor(req)
-    if (req.method === 'GET') return res.status(200).json({serviceTemplatePath:await readConfig(admin,'serviceTemplatePath'),terminationTemplatePath:await readConfig(admin,'terminationTemplatePath')})
+    const scope = req.query?.scope ?? 'drop_off'
+    if (scope !== 'drop_off' && scope !== 'last_mile') return res.status(400).json({ error: 'Tipo de cadastro inválido.' })
+    const lastMile = scope === 'last_mile'
+    if (req.method === 'GET') return res.status(200).json({serviceTemplatePath:await readConfig(admin,'serviceTemplatePath',lastMile),terminationTemplatePath:await readConfig(admin,'terminationTemplatePath',lastMile)})
     if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' })
     if (!isAdmin) return res.status(403).json({ error: 'Somente a administradora pode alterar o modelo.' })
     const fields = Object.keys(req.body ?? {})
-    if(fields.length!==1 || !Object.hasOwn(configPaths,fields[0])) return res.status(400).json({error:'Informe somente um modelo por alteração.'})
+    if(fields.length!==1 || !Object.prototype.hasOwnProperty.call(configPaths,fields[0])) return res.status(400).json({error:'Informe somente um modelo por alteração.'})
     const field=fields[0] as keyof typeof configPaths
     const path = req.body[field]
     const kind=field==='serviceTemplatePath'?'service':'termination'
-    if (typeof path!=='string' || (path && !new RegExp(`^contract-templates/${kind}/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.docx$`).test(path))) return res.status(400).json({ error: 'Modelo inválido.' })
-    const { error } = await admin.storage.from(bucket).upload(configPaths[field], new Blob([JSON.stringify({ [field]: path })], { type: 'application/json' }), { upsert: true, contentType: 'application/json' })
+    if (typeof path!=='string' || (path && !new RegExp(`^contract-templates/${lastMile?'last-mile/':''}${kind}/[a-zA-Z0-9_-][a-zA-Z0-9._-]*\\.docx$`).test(path))) return res.status(400).json({ error: 'Modelo inválido.' })
+    const configPath = lastMile ? configPaths[field].replace('contract-templates/', 'contract-templates/last-mile/') : configPaths[field]
+    const { error } = await admin.storage.from(bucket).upload(configPath, new Blob([JSON.stringify({ [field]: path })], { type: 'application/json' }), { upsert: true, contentType: 'application/json' })
     if (error) throw error
     return res.status(200).json({ [field]: path })
   } catch (error) {

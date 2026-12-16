@@ -4,6 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { pathToFileURL } from 'node:url'
 import * as XLSX from 'xlsx'
+const jtOrigin = process.env.JT_CLOSING_BASE_URL || 'http://127.0.0.1:5173'
 
 await mkdir('tmp/browser-tests', { recursive: true })
 await build({ entryPoints: ['src/closingSpreadsheet.ts'], outfile: 'tmp/browser-tests/closing.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
@@ -35,6 +36,7 @@ const photoBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAA
 const storagePaths = new Set()
 let serviceTemplatePath = ''
 let terminationTemplatePath = ''
+const lastMileTemplates = { serviceTemplatePath:'', terminationTemplatePath:'' }
 let rejectTemplateDownload = false
 let rejectTemplateLoad = false
 let invoiceRequests = []
@@ -174,7 +176,7 @@ const mockRequests = async route => {
     }
     return json(request.headers().accept?.includes('application/vnd.pgrst.object+json') ? output[0] ?? null : output)
   }
-  if (url.origin === 'http://127.0.0.1:5173') {
+  if (url.origin === (process.env.JT_CLOSING_ONLY === '1' ? jtOrigin : 'http://127.0.0.1:5173')) {
     if (url.pathname === '/api/drop-registration' && request.postDataJSON()?.mode === 'approved-photos') return json({ photos: [] })
     if (url.pathname === '/api/financial/send-closing') {
       if (!mailConfigured) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Conta remetente não configurada no teste.' }) })
@@ -207,6 +209,13 @@ const mockRequests = async route => {
     }
     if (url.pathname === '/api/contract-templates') {
       if (request.method() === 'GET' && rejectTemplateLoad) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Modelo indisponivel no teste' }) })
+      if (url.searchParams.get('scope') === 'last_mile') {
+        if (request.method() === 'POST') {
+          assert.equal(tables.user_profiles[0].role, 'admin')
+          Object.assign(lastMileTemplates, request.postDataJSON())
+        }
+        return json(lastMileTemplates)
+      }
       if (request.method() === 'POST') {
         assert.equal(tables.user_profiles[0].role, 'admin')
         const payload=request.postDataJSON()
@@ -268,8 +277,8 @@ try {
   if (process.env.JT_CLOSING_ONLY === '1') {
     const jtPartner = 'J&T EXPRESS LTDA'
     const imileBefore = structuredClone(Object.fromEntries(Object.entries(tables).filter(([name]) => /^(financial_|loss_events|email_logs)/.test(name))))
-    tables.drops.push({ id: 'jt-driver', name: 'MOTORISTA JT', responsible: '', partner: jtPartner, registration_type: 'last_mile', weekly_package_value: 2.5, monthly_value: 99, sunday_holiday_package_value: 8, status: 'ATIVO', is_active: true, email: 'driver@example.invalid', operation_started_at: null, operation_ended_at: null })
-    const period = '41. 1Q DE DEZEMBRO'
+    tables.drops.push({ id: 'jt-driver', name: 'MOTORISTA JT', responsible: '', partner: jtPartner, registration_type: 'last_mile', weekly_package_value: process.env.JT_NO_RATE==='1'?null:2.5, monthly_value: 99, sunday_holiday_package_value: 8, status: 'ATIVO', is_active: true, email: 'driver@example.invalid', operation_started_at: null, operation_ended_at: null })
+    const period = 'DEZEMBRO/2026'
     const workbook = createClosingTemplate(period, 'jt')
     workbook.Sheets.Fechamento = XLSX.utils.aoa_to_sheet([
       ['Periodo','Parceiro','Drop','QuantidadePacote','CNPJReferencia'],
@@ -284,7 +293,7 @@ try {
       ['Periodo','Parceiro','TotalLiquidoAReceber','DataPagamento','CNPJReferencia'],
       [period,jtPartner,500,'20/12/2026','MOVIDOS'],
     ])
-    await page.goto('http://127.0.0.1:5173/financeiro/jt/pagamento-total')
+    await page.goto(`${jtOrigin}/financeiro/jt/pagamento-total`)
     await page.getByRole('link', { name: 'Baixar modelo / importar planilha' }).click()
     await page.getByRole('heading', { name: 'Fechamento J&T', exact: true }).waitFor()
     assert.equal(await page.getByText('Administração da base histórica', { exact: true }).count(), 0)
@@ -295,8 +304,8 @@ try {
     const downloadedModel = XLSX.read(await readFile(await download.path()), { type: 'buffer' })
     assert.equal(downloadedModel.Sheets.Fechamento.B2.v, jtPartner)
     await page.getByLabel('Período do fechamento', { exact: true }).fill(period)
-    await page.getByLabel('Início da quinzena', { exact: true }).fill('2026-12-01')
-    await page.getByLabel('Fim da quinzena', { exact: true }).fill('2026-12-15')
+    await page.getByLabel('Início do mês', { exact: true }).fill('2026-12-01')
+    await page.getByLabel('Fim do mês', { exact: true }).fill('2026-12-31')
     const upload = () => page.locator('.finance-upload input[type="file"]').setInputFiles({ name:'jt.xlsx', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer:XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}) })
     workbook.Sheets.Fechamento.B2.v = partner
     await upload()
@@ -304,6 +313,14 @@ try {
     assert.equal(writes.length, 0)
     workbook.Sheets.Fechamento.B2.v = jtPartner
     await upload()
+    const rate=page.getByLabel('Tarifa de MOTORISTA JT',{exact:true})
+    await rate.waitFor()
+    assert.equal(await rate.inputValue(),process.env.JT_NO_RATE==='1'?'':'2.5')
+    await rate.fill('')
+    await page.getByRole('button',{name:'Confirmar divisão e importar',exact:true}).click()
+    assert.equal(writes.length,0)
+    await rate.fill('2.50')
+    await page.getByRole('button',{name:'Confirmar divisão e importar',exact:true}).click()
     await page.getByRole('status').filter({ hasText: 'importada com sucesso' }).waitFor()
     assert.equal(tables.jt_financial_drop_items[0].unit_value, 2.5)
     assert.equal(tables.jt_financial_drop_items[0].registration_snapshot.responsible, 'MOTORISTA JT')
@@ -342,10 +359,10 @@ try {
     await detailDialog.waitFor({ state:'hidden' })
     assert.equal(tables.jt_financial_payment_history[0].total_receivable, 270)
     assert.equal(tables.jt_financial_payment_history[0].amount, 2.5)
-    await page.goto('http://127.0.0.1:5173/financeiro/pagamento-detalhes')
+    await page.goto(`${jtOrigin}/financeiro/pagamento-detalhes`)
     await page.getByRole('cell', { name:'DROP TESTE', exact:true }).waitFor()
     assert.equal(await page.getByRole('cell', { name:'MOTORISTA JT', exact:true }).count(), 0)
-    await page.goto('http://127.0.0.1:5173/financeiro/jt/pagamento-detalhes')
+    await page.goto(`${jtOrigin}/financeiro/jt/pagamento-detalhes`)
     await page.getByRole('cell', { name:'MOTORISTA JT', exact:true }).first().waitFor()
     assert.match(await page.locator('.payment-details-table').textContent(), /270,00/)
     assert.equal(await page.getByRole('cell', { name:'DROP TESTE', exact:true }).count(), 0)
@@ -353,14 +370,14 @@ try {
     assert.ok(writes.every(write => write.table.startsWith('jt_')))
     console.log('PASS: J&T template, import, weekly tariff, losses, totals, date edit, PDF/Excel and persistence; iMile unchanged')
   } else if (process.env.TEMPLATES_ONLY === '1') {
-    await page.goto('http://127.0.0.1:5173/cadastros/last-mile/novo')
+    await page.goto('http://127.0.0.1:5173/cadastros/novo?edit=drop1')
     const editor = page.getByRole('region', { name:'Modelo de contrato', exact:true })
     await editor.getByRole('button', { name:'1. Baixar modelo para editar (Word)', exact:true }).waitFor()
     const file = { name:'modelo.docx', mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer:await readFile('public/templates/modelo-contrato-prestacao-servico.docx') }
     page.once('dialog', dialog => dialog.dismiss())
     await page.getByLabel('Alterar modelo do contrato', { exact:true }).setInputFiles(file)
     assert.equal(serviceTemplatePath, '')
-    page.once('dialog', dialog => { assert.match(dialog.message(), /todos os cadastros/); return dialog.accept() })
+    page.once('dialog', dialog => { assert.match(dialog.message(), /Drop off/); return dialog.accept() })
     await page.getByLabel('Alterar modelo do contrato', { exact:true }).setInputFiles(file)
     await editor.getByText('Modelo de contrato ativado para os próximos documentos.', { exact:true }).waitFor()
     assert.match(serviceTemplatePath, /^contract-templates\/service\//)
@@ -1089,9 +1106,9 @@ try {
   await page.goto('http://127.0.0.1:5173/cadastros/last-mile')
   await page.getByRole('button', { name: '+ Novo cadastro', exact: true }).click()
   await page.waitForURL('**/cadastros/last-mile/novo')
-  await page.getByRole('heading', { name: 'Fotos do ponto', exact: true }).waitFor()
+  assert.equal(await page.getByRole('heading', { name: 'Fotos do ponto', exact: true }).count(),0)
   await page.getByRole('heading', { name: 'Contratos e distratos', exact: true }).waitFor()
-  await page.getByRole('heading', { name: /Modelo do contrato/ }).waitFor()
+  await page.getByRole('heading', { name: 'Modelo de contrato · Last Mile', exact: true }).waitFor()
   assert.equal(await page.getByLabel('Anexar fotos', { exact: true }).count(), 0)
   const dropCount = tables.drops.length
   await page.getByLabel('Nome', { exact: true }).fill('LAST MILE TESTE')
@@ -1113,30 +1130,30 @@ try {
   await page.getByRole('status').filter({ hasText: 'Cadastro Last Mile salvo.' }).waitFor()
   const lastMile = tables.drops.find(drop => drop.registration_type === 'last_mile')
   assert.ok(lastMile)
-  assert.equal(lastMile.partner, null)
+  assert.equal(lastMile.partner == null, true)
   assert.equal(lastMile.vehicle_type, 'Moto')
   assert.equal(lastMile.pix_key_type, 'CPF')
   assert.equal(lastMile.pix_key, '12345678901')
   assert.equal(lastMile.vehicle_plate, 'ABC1D23')
   await page.getByLabel('Nome', { exact: true }).fill('LAST MILE ATUALIZADO')
-  await page.getByRole('combobox', { name: 'Parceiro logístico', exact: true }).selectOption('J&T EXPRESS LTDA')
+  assert.equal(await page.getByRole('combobox', { name: 'Parceiro logístico', exact: true }).count(),0)
+  await page.getByLabel('Agência', {exact:true}).fill('0001')
   await page.getByRole('button', { name: 'Salvar alterações', exact: true }).click()
   await page.getByRole('status').filter({ hasText: 'Cadastro Last Mile salvo.' }).waitFor()
   assert.equal(tables.drops.length, dropCount + 1)
   assert.equal(lastMile.name, 'LAST MILE ATUALIZADO')
-  assert.equal(lastMile.partner, 'J&T EXPRESS LTDA')
-  await page.getByLabel('Anexar fotos', { exact: true }).setInputFiles({ name: 'fachada.png', mimeType: 'image/png', buffer: photoBytes })
-  await page.locator('.drop-photos img').waitFor()
+  assert.equal(lastMile.bank_branch, '0001')
+  assert.equal(await page.getByLabel('Anexar fotos', { exact: true }).count(),0)
   for (const kind of ['contrato', 'distrato']) {
     await page.getByLabel(`Anexar ${kind}`, { exact: true }).setInputFiles({ name: `${kind}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\nTest attachment\n%%EOF') })
     await page.locator('.drop-documents').getByRole('button', { name: `${kind}.pdf`, exact: true }).waitFor()
   }
-  assert.deepEqual(tables.drop_documents.map(document => document.kind).sort(), ['contrato', 'distrato', 'foto'])
+  assert.deepEqual(tables.drop_documents.map(document => document.kind).sort(), ['contrato', 'distrato'])
   assert.ok(tables.drop_documents.every(document => document.drop_id === lastMile.id && document.storage_path.startsWith(`drops/${lastMile.id}/`)))
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport)
-    await page.locator('.drop-photos').scrollIntoViewIfNeeded()
-    const bounds = await page.locator('.drop-photos').evaluate(element => { const bounds = element.getBoundingClientRect(); return { left: bounds.left, right: bounds.right, screen: innerWidth } })
+    await page.locator('.drop-documents').scrollIntoViewIfNeeded()
+    const bounds = await page.locator('.drop-documents').evaluate(element => { const bounds = element.getBoundingClientRect(); return { left: bounds.left, right: bounds.right, screen: innerWidth } })
     if (bounds.left < 0 || bounds.right > bounds.screen + 1) {
       const overflow = await page.locator('.last-mile-cadastro').evaluate(element => [element, ...element.querySelectorAll('*')].map(node => {
         const rect = node.getBoundingClientRect(), style = getComputedStyle(node)
@@ -1144,9 +1161,16 @@ try {
       }).filter(row => row.right > innerWidth + 1))
       assert.fail(JSON.stringify({ bounds, overflow }))
     }
-    assert.equal(await page.locator('.drop-photos img').evaluate(image => image.complete && image.naturalWidth > 0), true)
     await page.screenshot({ path: `tmp/browser-tests/last-mile-attachments-${viewport.width}.png`, fullPage: true })
   }
+  const lastMileEditor = page.getByRole('region', { name: 'Modelo de contrato', exact: true })
+  assert.equal(await lastMileEditor.getByRole('button', {name:'1. Baixar modelo para editar (Word)',exact:true}).isDisabled(),true)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByLabel('Alterar modelo do contrato',{exact:true}).setInputFiles({name:'motoristas.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:await readFile('public/templates/modelo-contrato-prestacao-servico.docx')})
+  await lastMileEditor.getByText('Modelo de contrato ativado para os próximos documentos.',{exact:true}).waitFor()
+  assert.match(lastMileTemplates.serviceTemplatePath,/^contract-templates\/last-mile\/service\//)
+  assert.equal(serviceTemplatePath,'')
+  await page.goto('http://127.0.0.1:5173/cadastros/novo?edit=drop1')
   const serviceEditor = page.getByRole('region', { name: 'Modelo de contrato', exact: true })
   const defaultModelDownload = page.waitForEvent('download')
   await serviceEditor.getByRole('button', { name: '1. Baixar modelo para editar (Word)', exact: true }).click()
@@ -1234,7 +1258,8 @@ try {
   assert.equal(lastMile.pix_key, '12345678901')
   assert.equal(tables.drops.length, dropCount + 1)
   await page.locator('.drop-documents').getByRole('button', { name: 'contrato.pdf', exact: true }).waitFor()
-  await page.locator('.drop-photos img').waitFor()
+  assert.equal(await page.locator('.drop-photos').count(),0)
+  assert.equal(await page.getByLabel('Agência',{exact:true}).inputValue(),'0001')
   const attachmentDownload = page.waitForEvent('download')
   await page.locator('.drop-documents').getByRole('button', { name: 'contrato.pdf', exact: true }).click()
   assert.equal((await attachmentDownload).suggestedFilename(), 'contrato.pdf')
@@ -1249,7 +1274,7 @@ try {
   assert.equal(await page.getByLabel('Anotações do financeiro', { exact: true }).getAttribute('readonly'), '')
   assert.equal(await page.getByRole('button', { name: 'Salvar anotação', exact: true }).count(), 0)
   tables.user_profiles[0].role = 'admin'
-  console.log('PASS: Last Mile photos/contracts persist under one ID, model edit is admin-only and finance viewer cannot edit totals')
+  console.log('PASS: Last Mile bank data/contracts persist without photos, templates stay separate and admin-only, and finance viewer cannot edit totals')
 
   await page.goto('http://127.0.0.1:5173/financeiro')
   await page.getByLabel('Período do fechamento').fill('NOVO PERIODO')

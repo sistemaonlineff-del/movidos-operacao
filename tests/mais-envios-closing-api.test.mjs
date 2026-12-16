@@ -15,7 +15,7 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
   delete process.env.MAIL_TEST_RECIPIENT
   const user='11111111-1111-4111-8111-111111111111',closingId='22222222-2222-4222-8222-222222222222'
   const closing={id:closingId,period:'Outubro',subject:'Fechamento sintetico',body:'Mensagem sintetica',rows:[{id:crypto.randomUUID(),kind:'marketplace',period:'Outubro',values:['001','Pessoa','000','pessoa@example.invalid','Smart A','AB123456789BR','Loja','2026-10-01'],originalCode:'AB123456789BR',code:'AB123456789BR',smart:'Smart A',createdAt:'2026-10-01',valueCents:0,validity:'valid',manual:null}],contacts:[{smart:'Smart A',email:'destino@example.invalid',responsible:'Pessoa sintetica',registrationId:null}]}
-  let active=true,manage=true,failProvider=false,failFinish=false,recipient='corrigido@example.invalid',race=false
+  let active=true,manage=true,screen=true,failProvider=false,failFinish=false,recipient='corrigido@example.invalid',race=false
   const logs=[],deliveries=[],requests=[]
   globalThis.fetch=async(input,init)=>{
     const url=new URL(typeof input==='string'?input:input.url??String(input))
@@ -24,7 +24,7 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     if(url.origin==='https://synthetic.supabase.co'){
       if(url.pathname==='/auth/v1/user')return Response.json({id:user,email:'admin@example.invalid'})
       if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role:'operador',is_active:active}])
-      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage}])
+      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage,screen_access:{'/financeiro/mais-envios/pagamento-total':screen}}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
       if(url.pathname==='/rest/v1/mais_envios_mail_recipients')return Response.json([{recipient}])
       assert.equal(url.pathname,'/rest/v1/mais_envios_closing_mail')
@@ -55,6 +55,7 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     assert.equal((await invoke(false)).status,401);assert.equal(requests.length,0)
     active=false;assert.equal((await invoke()).status,403)
     active=true;manage=false;assert.equal((await invoke()).status,403)
+    manage=true;screen=false;assert.equal((await invoke()).status,403);screen=true
     manage=true;process.env.MAIL_TEST_RECIPIENT='other@example.invalid';assert.equal((await invoke()).status,403);assert.equal(logs.length,0)
     delete process.env.MAIL_TEST_RECIPIENT
     assert.equal((await invoke(true,'destino@example.invalid')).status,409)

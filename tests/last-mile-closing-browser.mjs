@@ -19,6 +19,7 @@ try {
   for (const allowed of [true, false]) {
     const context = await browser.newContext({ serviceWorkers: "block" });
     const errors = [];
+    const sends = [];
     await context.addInitScript(({ origin, user, jwt }) => {
       if (location.origin === origin) localStorage.setItem("sb-hcpvmahmiqipghceylle-auth-token", JSON.stringify({
         access_token: jwt, refresh_token: "local-only", token_type: "bearer", expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600, user,
@@ -27,16 +28,30 @@ try {
     await context.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
       try {
-        assert.equal(request.method(), "GET");
         if (url.origin === origin) {
+          if (url.pathname === "/api/financial/last-mile") {
+            assert.ok(allowed);
+            assert.equal(request.method(), "POST");
+            const data = request.postDataJSON();
+            assert.equal(data.driverCode, "0001");
+            assert.equal(data.contactId, "ana");
+            assert.equal(data.expectedEmail, "ana@example.invalid");
+            assert.equal(data.expectedCents, 530);
+            assert.equal(data.subject, "Assunto editado");
+            assert.equal(data.body, "Mensagem editada");
+            assert.equal(XLSX.read(data.workbook, {type:"base64"}).SheetNames[0], "BASE DE DADOS");
+            sends.push(data);
+            return route.fulfill({ json: {status:"aceito",duplicate:false} });
+          }
           assert.ok(!url.pathname.startsWith("/api/"));
           return route.continue();
         }
+        assert.equal(request.method(), "GET");
         assert.equal(url.hostname, "hcpvmahmiqipghceylle.supabase.co");
         const table = url.pathname.split("/").at(-1);
         if (table === "user") return route.fulfill({ json: user });
         if (table === "user_profiles") return route.fulfill({ json: { ...user, role: "operador", is_active: true } });
-        if (table === "user_module_permissions") return route.fulfill({ json: { user_id: id, financeiro_view: true, cadastros_view: allowed } });
+        if (table === "user_module_permissions") return route.fulfill({ json: { user_id: id, financeiro_view: true, financeiro_manage: true, cadastros_view: allowed } });
         assert.equal(table, "drops");
         assert.ok(allowed);
         assert.equal(url.searchParams.get("registration_type"), "eq.last_mile");
@@ -57,6 +72,8 @@ try {
       await page.waitForFunction(() => document.querySelector('[aria-label="Cadastro do motorista 0001"]')?.value === "ana");
       assert.ok(await reports.getByRole("button", { name: "Baixar rascunho do motorista 0002" }).isDisabled());
       await page.getByRole("table", { name: "Pacotes por motorista e dia" }).getByRole("row").filter({ hasText: "F Ana Teste" }).getByText(/5,30/).waitFor();
+      await page.getByLabel("Assunto do e-mail").fill("Assunto editado");
+      await page.getByLabel("Mensagem do e-mail").fill("Mensagem editada");
       const [draft] = await Promise.all([page.waitForEvent("download"), draftButton.click()]);
       const content = await readFile(await draft.path(), "utf8");
       assert.match(content, /To: ana@example\.invalid/);
@@ -65,6 +82,15 @@ try {
       assert.match(content, /JVBER/);
       const [pdf] = await Promise.all([page.waitForEvent("download"), reports.getByRole("button", { name: "Baixar PDF do motorista 0002" }).click()]);
       assert.equal((await readFile(await pdf.path())).subarray(0, 5).toString(), "%PDF-");
+      const sendButton = reports.getByRole("button", { name: "Enviar e-mail do motorista 0001" });
+      page.once("dialog", dialog => dialog.dismiss());
+      await sendButton.click();
+      assert.equal(sends.length,0);
+      page.once("dialog", dialog => dialog.accept());
+      await sendButton.click();
+      await page.getByText("Aceito pelo provedor. Isso não confirma a entrega na caixa de entrada.", {exact:true}).waitFor();
+      assert.equal(sends.length,1);
+      assert.equal(await sendButton.isDisabled(),true);
     } else {
       await page.getByRole("heading", { name: "Sem permissão" }).waitFor({ timeout: 8000 });
       assert.equal(await page.getByLabel("Planilha de fechamento").count(), 0);

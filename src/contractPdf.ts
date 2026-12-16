@@ -3,14 +3,20 @@ import Docxtemplater from 'docxtemplater'
 import { jsPDF } from 'jspdf'
 import { supabase } from './lib/supabase'
 
-async function activeTemplate(template: string) {
-  if (!supabase) return template
+async function activeTemplate(template: string, scope: 'drop_off' | 'last_mile') {
+  if (!supabase) {
+    if (scope === 'last_mile') throw new Error('Conexão indisponível. Não foi possível consultar o modelo de Last Mile.')
+    return template
+  }
   const { data: session } = await supabase.auth.getSession()
-  const response = await fetch('/api/contract-templates', { headers: { Authorization: `Bearer ${session.session?.access_token ?? ''}` } })
+  const response = await fetch(`/api/contract-templates?scope=${scope}`, { headers: { Authorization: `Bearer ${session.session?.access_token ?? ''}` } })
   if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Não foi possível consultar o modelo ativo. Nenhum documento foi gerado.')
   const config = await response.json()
   const path=template.includes('distrato')?config.terminationTemplatePath:config.serviceTemplatePath
-  if (!path) return template
+  if (!path) {
+    if (scope === 'last_mile') throw new Error('Envie o modelo próprio de Last Mile antes de gerar este documento. O modelo de Drop off não será utilizado.')
+    return template
+  }
   const { data, error } = await supabase.storage.from('movidos-documents').createSignedUrl(path, 120)
   if(error||!data?.signedUrl)throw new Error('O modelo personalizado não está disponível. Nenhum documento foi gerado.')
   return data.signedUrl
@@ -47,8 +53,8 @@ export function renderContractPdf(paragraphs: ContractParagraph[]) {
   return pdf
 }
 
-export async function downloadContractPdf(template: string, data: Record<string, string>, filename: string) {
-  const response = await fetch(await activeTemplate(template))
+export async function downloadContractPdf(template: string, data: Record<string, string>, filename: string, scope: 'drop_off' | 'last_mile' = 'drop_off') {
+  const response = await fetch(await activeTemplate(template, scope))
   if (!response.ok) throw new Error('Modelo do documento não encontrado.')
   const docx = new Docxtemplater(new PizZip(await response.arrayBuffer()), { paragraphLoop: true, linebreaks: true })
   docx.render(data)

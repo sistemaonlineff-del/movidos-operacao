@@ -40,10 +40,10 @@ test('contract template changes require an active administrator even on direct A
   const originalFetch = globalThis.fetch
   let profile = { role: 'admin', is_active: true }, invalidToken = false, writes = 0
   const configs = new Map()
-  const invoke = async (body = { serviceTemplatePath: 'contract-templates/service/modelo.docx' }, authorization = 'Bearer test-only', method = 'POST') => {
+  const invoke = async (body = { serviceTemplatePath: 'contract-templates/service/modelo.docx' }, authorization = 'Bearer test-only', method = 'POST', scope = 'drop_off') => {
     let result
     const response = { setHeader() {}, status(status) { this.statusCode = status; return this }, json(value) { result = { status: this.statusCode, body: value }; return this } }
-    await handler({ method, headers: { authorization }, body }, response)
+    await handler({ method, headers: { authorization }, body, query: { scope } }, response)
     return result
   }
   try {
@@ -53,7 +53,7 @@ test('contract template changes require an active administrator even on direct A
       assert.equal(url.origin, 'https://template-test.supabase.co')
       if (url.pathname === '/auth/v1/user') return Response.json(invalidToken ? { message: 'Invalid' } : { id: '11111111-1111-4111-8111-111111111111' }, { status: invalidToken ? 401 : 200 })
       if (url.pathname === '/rest/v1/user_profiles') return Response.json(profile ? [profile] : [])
-      assert.match(url.pathname,/\/movidos-documents\/contract-templates\/(config|termination-config)\.json$/)
+      assert.match(url.pathname,/\/movidos-documents\/contract-templates\/(last-mile\/)?(config|termination-config)\.json$/)
       if (init?.method === 'POST') { writes++; const file=init.body instanceof FormData?[...init.body.values()].find(value=>value instanceof Blob):init.body;configs.set(url.pathname,JSON.parse(await file.text()));return Response.json({ Key: 'contract-templates/config.json' }) }
       return Response.json(configs.get(url.pathname)??{})
     }
@@ -74,6 +74,11 @@ test('contract template changes require an active administrator even on direct A
     assert.equal((await invoke({ serviceTemplatePath: '' })).status, 200)
     assert.equal((await invoke(undefined,'Bearer test-only','GET')).body.terminationTemplatePath,'contract-templates/termination/distrato.docx')
     assert.equal(writes, 3)
+    assert.equal((await invoke({serviceTemplatePath:'contract-templates/last-mile/service/motoristas.docx'},'Bearer test-only','POST','last_mile')).status,200)
+    assert.equal((await invoke(undefined,'Bearer test-only','GET','last_mile')).body.serviceTemplatePath,'contract-templates/last-mile/service/motoristas.docx')
+    assert.equal((await invoke(undefined,'Bearer test-only','GET')).body.serviceTemplatePath,'')
+    assert.equal((await invoke({serviceTemplatePath:'contract-templates/service/modelo.docx'},'Bearer test-only','POST','last_mile')).status,400)
+    assert.equal((await invoke({serviceTemplatePath:'contract-templates/last-mile/service/motoristas.docx'})).status,400)
   } finally {
     globalThis.fetch = originalFetch
     for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name]

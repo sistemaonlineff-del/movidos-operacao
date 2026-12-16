@@ -78,11 +78,11 @@ export function applyCadastroFilters(query: FilterQuery, filters: CadastroFilter
   }
   const term = literalPattern(filters.query);
   if (term) {
-    const terms = ["name", "partner", "responsible", "address", "municipality", "zone"]
+    const terms = (kind === "last_mile" ? ["name", "vehicle_plate", "municipality"] : ["name", "partner", "responsible", "address", "municipality", "zone"])
       .map((field) => `${field}.ilike.${quoted(`*${term}*`)}`);
     if (/^\d{1,15}$/.test(term)) terms.push(`legacy_id.eq.${Number(term)}`);
     if (/^[\d\s()+./-]+$/.test(filters.query.trim()) && /\d/.test(filters.query)) {
-      for (const field of ["phone", "alternate_phone", "cnpj", "postal_code"]) {
+      for (const field of (kind === "last_mile" ? ["phone", "alternate_phone", "cpf", "cnpj", "postal_code"] : ["phone", "alternate_phone", "cnpj", "postal_code"])) {
         terms.push(`${field}.match.${quoted(numericMaskPattern(filters.query))}`);
       }
     }

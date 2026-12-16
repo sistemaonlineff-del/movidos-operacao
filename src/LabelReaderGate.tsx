@@ -19,9 +19,9 @@ export function useReaderViewport(enabled = true) {
   }, [enabled])
 }
 export default function LabelReaderGate() {
-  const { loading, canReadLabels } = useAccess()
+  const { loading, canReadLabels, canScreen } = useAccess()
   useReaderViewport()
   if (loading) return <section className="card" role="status">Conferindo acesso...</section>
-  if (!canReadLabels) return <section className="card"><h2>Acesso restrito</h2><p>O leitor de etiquetas não está liberado para esta conta. Um administrador pode liberar em Configurações.</p></section>
+  if (!canReadLabels || !canScreen('/leitor-etiquetas')) return <section className="card"><h2>Acesso restrito</h2><p>O leitor de etiquetas não está liberado para esta conta. Um administrador pode liberar em Configurações.</p></section>
   return <Suspense fallback={<section className="card">Carregando leitor...</section>}><LabelReader /></Suspense>
 }

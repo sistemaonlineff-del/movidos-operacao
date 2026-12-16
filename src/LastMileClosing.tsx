@@ -1,8 +1,9 @@
 import { useRef, useState, type ChangeEvent } from "react";
-import { jsPDF } from "jspdf";
 import { supabase } from "./lib/supabase";
 import { downloadOutlookDraft, safeFileName } from "./emailDraft";
-import { closingDate, closingMoney, isSunday, parseLastMileClosing, REGULAR_CENTS, suggestedDriver, SUNDAY_CENTS, type ClosingDriver, type DriverContact } from "./lastMileClosingData";
+import { closingDate, closingMoney, parseLastMileClosing, suggestedDriver, type ClosingDriver, type DriverContact } from "./lastMileClosingData";
+import { driverPdf } from "./lastMileClosingPdf";
+import { useAccess } from "./access";
 import "./mais-envios-financeiro.css";
 
 const validEmail = (email: string | null | undefined): email is string =>
@@ -20,45 +21,18 @@ async function loadContacts() {
   }
 }
 
-function driverPdf(driver: ClosingDriver, days: string[], period: string) {
-  const pdf = new jsPDF();
-  pdf.setFontSize(17);
-  pdf.text("Fechamento quinzenal - Last Mile Várzea", 15, 20);
-  pdf.setFontSize(11);
-  const label = pdf.splitTextToSize(`${driver.name} | Código JMS: ${driver.code}`, 180);
-  pdf.text(label, 15, 30);
-  const start = 32 + label.length * 5;
-  pdf.text(period, 15, start);
-  pdf.setFont("helvetica", "bold");
-  pdf.text("Data", 15, start + 10);
-  pdf.text("Pacotes", 105, start + 10, { align: "right" });
-  pdf.text("Valor por pacote", 150, start + 10, { align: "right" });
-  pdf.text("Subtotal", 195, start + 10, { align: "right" });
-  pdf.setFont("helvetica", "normal");
-  days.forEach((day, index) => {
-    const y = start + 18 + index * 7;
-    const count = driver.days[day] ?? 0;
-    const cents = isSunday(day) ? SUNDAY_CENTS : REGULAR_CENTS;
-    pdf.text(closingDate(day), 15, y);
-    pdf.text(String(count), 105, y, { align: "right" });
-    pdf.text(closingMoney(cents), 150, y, { align: "right" });
-    pdf.text(closingMoney(count * cents), 195, y, { align: "right" });
-  });
-  const end = start + 21 + days.length * 7;
-  pdf.setFont("helvetica", "bold");
-  pdf.text(`Total: ${driver.regular + driver.sunday} pacotes | ${closingMoney(driver.cents)}`, 15, end);
-  pdf.setFont("helvetica", "normal");
-  pdf.text("Calculado pela BASE DE DADOS, sem bônus, ônus, avarias ou PNR.", 15, end + 8);
-  return pdf;
-}
-
 export default function LastMileClosing() {
+  const { can } = useAccess();
   const [result, setResult] = useState<ReturnType<typeof parseLastMileClosing> | null>(null);
   const [contacts, setContacts] = useState<DriverContact[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [fileName, setFileName] = useState("");
+  const [workbook, setWorkbook] = useState<File | null>(null);
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [mailStatus, setMailStatus] = useState<Record<string, string>>({});
   const locked = useRef(false);
   const period = result ? `${closingDate(result.days[0])} a ${closingDate(result.days[result.days.length - 1])}` : "";
   const total = result?.drivers.reduce((sum, driver) => sum + driver.cents, 0) ?? 0;
@@ -74,11 +48,16 @@ export default function LastMileClosing() {
     setFileName("");
     setContacts([]);
     setLinks({});
+    setWorkbook(null); setMailStatus({}); setSubject(""); setBody("");
     try {
       if (!/\.xlsx$/i.test(file.name) || file.size > 8_000_000) throw new Error("Selecione um Excel .xlsx de até 8 MB.");
       const parsed = parseLastMileClosing(await file.arrayBuffer());
       setResult(parsed);
       setFileName(file.name);
+      setWorkbook(file);
+      const label = `${closingDate(parsed.days[0])} a ${closingDate(parsed.days[parsed.days.length - 1])}`;
+      setSubject(`Fechamento Last Mile Várzea - ${label}`);
+      setBody(`Olá, segue em anexo o fechamento Last Mile Várzea de ${label}.`);
       const loaded = await loadContacts();
       setContacts(loaded);
       const suggestions = parsed.drivers.map(driver => [driver.code, suggestedDriver(driver.name, loaded)] as const);
@@ -103,12 +82,41 @@ export default function LastMileClosing() {
       const pdf = driverPdf(driver, result.days, period);
       const filename = `${safeFileName(`fechamento-${result.days[0]}-${driver.name}-${driver.code}`).slice(0, 160)}.pdf`;
       if (draft && validEmail(to)) {
-        downloadOutlookDraft({ to, subject: `Fechamento Last Mile Várzea - ${period}`,
-          body: `Olá, segue em anexo o fechamento Last Mile Várzea de ${period}.`, attachmentName: filename, pdf });
+        if (!subject.trim() || !body.trim()) throw new Error("Preencha o assunto e a mensagem.");
+        downloadOutlookDraft({ to, subject, body, attachmentName: filename, pdf });
       } else pdf.save(filename);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Não foi possível baixar o documento.");
     }
+  }
+
+  async function send(driver: ClosingDriver) {
+    if (locked.current || !workbook || !supabase || !can("financeiro_manage")) return;
+    const contact = contacts.find(entry => entry.id === links[driver.code]);
+    if (!contact || !validEmail(contact.email)) { setError("Selecione um cadastro com e-mail válido."); return; }
+    if (!subject.trim() || !body.trim()) { setError("Preencha o assunto e a mensagem."); return; }
+    if (workbook.size > 3_000_000) { setError("O envio direto aceita planilhas de até 3 MB. Para este arquivo, use o rascunho Outlook."); return; }
+    if (!window.confirm(`Enviar o fechamento de ${driver.name}, ${closingMoney(driver.cents)}, para ${contact.email}? Confira o vínculo e os valores antes de confirmar.`)) return;
+    locked.current = true; setBusy(true); setError("");
+    try {
+      const encoded = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Não foi possível ler a planilha para o envio."));
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.readAsDataURL(workbook);
+      });
+      const { data } = await supabase.auth.getSession();
+      const response = await fetch("/api/financial/last-mile", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+        body: JSON.stringify({ workbook: encoded, driverCode: driver.code, contactId: contact.id, expectedEmail: contact.email.trim(), expectedCents: driver.cents, subject, body }),
+      });
+      if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Servidor indisponível. Não repita o envio antes de conferir a caixa remetente.");
+      const result = await response.json();
+      if (!response.ok || result.status !== "aceito") throw new Error(result.error || "Envio sem confirmação. Confira a caixa remetente antes de tentar novamente.");
+      setMailStatus(current => ({ ...current, [driver.code]: result.duplicate ? "Este envio já foi aceito pelo provedor." : "Aceito pelo provedor. Isso não confirma a entrega na caixa de entrada." }));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Envio sem confirmação. Confira a caixa remetente antes de tentar novamente.");
+    } finally { locked.current = false; setBusy(false); }
   }
 
   return <section className="mais-envios-finance">
@@ -129,8 +137,10 @@ export default function LastMileClosing() {
           <td className="mef-number">{driver.regular + driver.sunday}</td><td className="mef-number">{closingMoney(driver.cents)}</td></tr>)}</tbody>
         <tfoot><tr><th scope="row">Total geral</th>{result.days.map(day => <td className="mef-number" key={day}>{result.drivers.reduce((sum, driver) => sum + (driver.days[day] ?? 0), 0)}</td>)}<td className="mef-number">{result.packageCount}</td><td className="mef-number">{closingMoney(total)}</td></tr></tfoot>
       </table></div>
-      <h2>PDF e rascunho por motorista</h2>
-      <p>Confira o cadastro selecionado antes de baixar o rascunho. Abra o arquivo no Outlook para revisar e enviar. Nada é enviado ou salvo no sistema.</p>
+      <h2>PDF e e-mail por motorista</h2>
+      <p>Confira o cadastro, o assunto e a mensagem. O rascunho abre no Outlook; Enviar e-mail dispara pelo sistema após sua confirmação. O sistema registra cada tentativa para evitar reenvios duplicados.</p>
+      <label>Assunto do e-mail<input maxLength={200} value={subject} disabled={busy} onChange={event => setSubject(event.target.value)} /></label>
+      <label>Mensagem do e-mail<textarea maxLength={6000} value={body} disabled={busy} onChange={event => setBody(event.target.value)} /></label>
       <div className="mef-table-scroll"><table aria-label="Relatórios por motorista">
         <thead><tr><th scope="col">Motorista</th><th scope="col">Cadastro de motoristas</th><th scope="col">Documentos</th></tr></thead>
         <tbody>{result.drivers.map(driver => {
@@ -147,6 +157,8 @@ export default function LastMileClosing() {
             <button type="button" onClick={() => download(driver, false)} disabled={busy} aria-label={`Baixar PDF do motorista ${driver.code}`}>Baixar PDF</button>
             <button type="button" onClick={() => download(driver, true)} disabled={busy || !validEmail(email)}
               aria-label={`Baixar rascunho do motorista ${driver.code}`}>Rascunho Outlook</button>
+            {can("financeiro_manage") && <button type="button" disabled={busy || !validEmail(email) || Boolean(mailStatus[driver.code])} onClick={() => void send(driver)} aria-label={`Enviar e-mail do motorista ${driver.code}`}>Enviar e-mail</button>}
+            {mailStatus[driver.code] && <small role="status">{mailStatus[driver.code]}</small>}
           </div></td></tr>;
         })}</tbody>
       </table></div>
