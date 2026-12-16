@@ -1,14 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
-import { closingDate, parseLastMileClosing } from '../../src/lastMileClosingData.js';
-import { driverPdf } from '../../src/lastMileClosingPdf.js';
-import { configuredMailer, MailError, mailFailureMessage } from '../../server/closing-mail.js';
-import { screenAllowed } from '../../src/screenPermissions.js';
+import { closingDate, parseLastMileClosing } from '../src/lastMileClosingData.js';
+import { driverPdf } from '../src/lastMileClosingPdf.js';
+import { configuredMailer, MailError, mailFailureMessage } from './closing-mail.js';
+import { screenAllowed } from '../src/screenPermissions.js';
 
 const emailPattern = /^[^\s<>@,;:"\\]+@[^\s<>@,;:"\\]+\.[^\s<>@,;:"\\]+$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-export const config = { maxDuration: 60 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store');

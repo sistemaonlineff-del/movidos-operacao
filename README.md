@@ -49,6 +49,9 @@ das tabelas de usuarios, permissoes e Last Mile ja existentes.
   antes de qualquer conciliacao manual. Aceitacao do provedor nao confirma entrega.
   O fechamento continua local no navegador; cada tentativa guarda o retrato do
   motorista, os valores e os dados do envio em `last_mile_closing_mail`.
+  A rota `/api/financial/last-mile` compartilha a funcao `send-closing` por rewrite,
+  mantendo as 12 funcoes permitidas no plano Hobby da Vercel. O handler Last Mile
+  fica em `server/last-mile-closing-mail.ts`, com suas proprias verificacoes de acesso.
 
 Validacao focada: `tests/last-mile-mail.test.mjs`, `tests/screen-permissions.test.mjs`,
 `tests/talita-browser.mjs`, `tests/last-mile-closing-browser.mjs` e os testes existentes

@@ -2,13 +2,30 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { pathToFileURL } from 'node:url'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 import * as XLSX from 'xlsx'
 
-await build({entryPoints:['api/financial/last-mile.ts'],outfile:'tmp/last-mile-tests/mail.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
+const deployment=JSON.parse(await readFile('vercel.json','utf8'))
+const route=deployment.rewrites.find(entry=>entry.source==='/api/financial/last-mile')
+const destination=new URL(route.destination,'https://local.invalid')
+const query=Object.fromEntries(destination.searchParams)
+await build({entryPoints:[`${destination.pathname.slice(1)}.ts`],outfile:'tmp/last-mile-tests/mail.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
 const module = await import(pathToFileURL(`${process.cwd()}/tmp/last-mile-tests/mail.cjs`).href)
 const handler = module.default.default ?? module.default
+
+test('Last Mile rewrite reuses an existing function within the Hobby deployment limit',async()=>{
+  assert.equal(destination.pathname,'/api/financial/send-closing')
+  assert.ok(deployment.rewrites.indexOf(route)<deployment.rewrites.findIndex(entry=>entry.source==='/(.*)'))
+  const functions=(await readdir('api',{recursive:true})).filter(file=>/\.(ts|js|py)$/.test(file))
+  assert.ok(functions.length<=12,`Deployment has ${functions.length} function entry points; Hobby allows 12`)
+  let status
+  const res={setHeader(){},status(value){status=value;return this},json(){return this}}
+  await handler({method:'GET',query,headers:{}},res)
+  assert.equal(status,405)
+  await handler({method:'POST',query,headers:{},body:{}},res)
+  assert.equal(status,401)
+})
 
 test('Last Mile direct mail recalculates PDF, validates access and recipient, and never retries uncertain sends', async () => {
   const originalFetch = globalThis.fetch
@@ -54,7 +71,7 @@ test('Last Mile direct mail recalculates PDF, validates access and recipient, an
   const invoke=async(patch={},auth=true)=>{
     let status,payload
     const res={setHeader(){},status(value){status=value;return this},json(value){payload=value;return this}}
-    await handler({method:'POST',headers:auth?{authorization:'Bearer local'}:{},body:{...body,...patch}},res)
+    await handler({method:'POST',query,headers:auth?{authorization:'Bearer local'}:{},body:{...body,...patch}},res)
     return {status,payload}
   }
   try {

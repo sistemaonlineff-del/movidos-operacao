@@ -59,7 +59,7 @@ export function validPixKey(value: string) {
 export function validateRegistration(input: unknown): RegistrationSnapshot {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Dados do cadastro invalidos.')
   const source = input as Record<string, unknown>
-  if (Object.keys(source).some(field => !Object.hasOwn(REGISTRATION_FIELDS, field) && field !== 'latitude' && field !== 'longitude')) throw new Error('Campo nao permitido no cadastro.')
+  if (Object.keys(source).some(field => !Object.prototype.hasOwnProperty.call(REGISTRATION_FIELDS, field) && field !== 'latitude' && field !== 'longitude')) throw new Error('Campo nao permitido no cadastro.')
   const snapshot = {} as RegistrationSnapshot
   for (const field of Object.keys(REGISTRATION_FIELDS) as RegistrationField[]) {
     if (source[field] != null && typeof source[field] !== 'string') throw new Error(`${REGISTRATION_FIELDS[field]} invalido.`)

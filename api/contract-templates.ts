@@ -40,7 +40,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Método não permitido.' })
     if (!isAdmin) return res.status(403).json({ error: 'Somente a administradora pode alterar o modelo.' })
     const fields = Object.keys(req.body ?? {})
-    if(fields.length!==1 || !Object.hasOwn(configPaths,fields[0])) return res.status(400).json({error:'Informe somente um modelo por alteração.'})
+    if(fields.length!==1 || !Object.prototype.hasOwnProperty.call(configPaths,fields[0])) return res.status(400).json({error:'Informe somente um modelo por alteração.'})
     const field=fields[0] as keyof typeof configPaths
     const path = req.body[field]
     const kind=field==='serviceTemplatePath'?'service':'termination'

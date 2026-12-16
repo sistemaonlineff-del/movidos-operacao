@@ -7,6 +7,9 @@ import { buildDetails, financialPartner, key, type DataRow } from '../../src/fin
 import { createClosingPdf } from '../../src/financialReport.js'
 import { financialTable, type FinancialScope } from '../../src/financialScope.js'
 import { screenAllowed } from '../../src/screenPermissions.js'
+import lastMileHandler from '../../server/last-mile-closing-mail.js'
+
+export const config = { maxDuration: 60 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emailAddress = /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/
@@ -35,6 +38,7 @@ async function deliver(admin: SupabaseClient, res: VercelResponse, record: Recor
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.query?.__lastMileClosing === '1') return lastMileHandler(req, res)
   res.setHeader('Cache-Control', 'no-store')
   if (!['GET', 'POST'].includes(req.method ?? '')) return res.status(405).json({ error: 'Método não permitido.' })
   try {
