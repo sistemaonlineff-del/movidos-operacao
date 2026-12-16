@@ -212,18 +212,40 @@ begin
   return new;
 end;
 $$;
+-- Older deployments may not have the route postal-code audit table.
+create table if not exists public.route_postal_changes(
+  id uuid primary key default gen_random_uuid(),
+  reason text not null,
+  previous_values jsonb not null,
+  created_by uuid references public.user_profiles(id),
+  created_at timestamptz not null default now()
+);
+alter table public.route_postal_changes enable row level security;
+drop policy if exists route_postal_changes_read on public.route_postal_changes;
+create policy route_postal_changes_read on public.route_postal_changes for select to authenticated
+using(public.has_screen_access('/rotas-entrega'));
+grant select on public.route_postal_changes to authenticated;
+
 do $$
-declare name text;
-begin
-  foreach name in array array[
+declare
+  name text;
+  missing text[];
+  required_tables text[] := array[
     'financial_views','financial_periods','financial_drop_items','financial_payment_history','loss_events','email_logs','financial_view_changes',
     'jt_financial_views','jt_financial_periods','jt_financial_drop_items','jt_financial_payment_history','jt_loss_events','jt_email_logs','jt_financial_view_changes',
     'mais_envios_registrations','mais_envios_stage_history','mais_envios_closings','mais_envios_closing_mail','mais_envios_mail_recipients','mais_envios_cnab_links',
     'last_mile_closing_mail','last_mile_tickets','last_mile_ticket_history','last_mile_ticket_templates',
     'employees','employee_dependents','employee_documents','delivery_route_base','route_postal_changes','shared_delivery_routes','delivery_volumes',
     'financial_invoice_requests','financial_invoice_files','financial_invoice_intake','financial_contestations'
-  ] loop
-    if to_regclass('public.' || name) is null then raise exception 'Tabela obrigatoria ausente: %. Aplique as migracoes anteriores.', name; end if;
+  ];
+begin
+  select array_agg(table_name order by table_name) into missing
+    from unnest(required_tables) as required(table_name)
+    where to_regclass('public.' || table_name) is null;
+  if cardinality(missing) > 0 then
+    raise exception 'Tabelas obrigatorias ausentes: %. Nao reaplique migracoes antigas sem conferir as dependencias.', array_to_string(missing,', ');
+  end if;
+  foreach name in array required_tables loop
     execute format('drop policy if exists screen_access_guard on public.%I',name);
     execute format('create policy screen_access_guard on public.%I as restrictive for all to authenticated using(public.screen_table_allowed(%L,false)) with check(public.screen_table_allowed(%L,true))',name,name,name);
     execute format('drop trigger if exists screen_access_write on public.%I',name);

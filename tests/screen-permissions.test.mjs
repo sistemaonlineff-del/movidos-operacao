@@ -37,7 +37,7 @@ const tables=[
 const flags=['cadastros_view','cadastros_create','cadastros_edit','cadastros_delete','financeiro_view','financeiro_manage',
   'funcionarios_view','funcionarios_manage','configuracoes_manage','label_reader_access','delivery_routes_manage','last_mile_tickets_access']
 const owner='11111111-1111-4111-8111-111111111111', formerAdmin='22222222-2222-4222-8222-222222222222', other='33333333-3333-4333-8333-333333333333'
-test('SQL reset is persistent and idempotent; RLS and definer writes respect screens, scope, active status and protected admins',async()=>{
+for(const existingPostalHistory of [false,true]) test(`SQL reset, RLS and definer writes preserve scope and history (existing postal audit: ${existingPostalHistory})`,async()=>{
   const db=new PGlite()
   try {
     await db.exec(`
@@ -66,7 +66,7 @@ test('SQL reset is persistent and idempotent; RLS and definer writes respect scr
       grant all on storage.objects to authenticated;
       insert into storage.objects(bucket_id,name) values('movidos-documents','private-document');
     `)
-    for(const name of tables) await db.exec(`
+    for(const name of tables.filter(name=>name!=='route_postal_changes')) await db.exec(`
       create table ${name}(id uuid primary key default gen_random_uuid(),name text,title text,amount numeric default 123.45,registration_type text,drop_id uuid,key text,created_by uuid);
       alter table ${name} enable row level security;
       create policy legacy_all on ${name} for all to authenticated using(true) with check(true);
@@ -75,8 +75,28 @@ test('SQL reset is persistent and idempotent; RLS and definer writes respect scr
     `)
     await db.exec("insert into drops(name,registration_type) values('Driver','last_mile'); insert into app_notes(key) values('general'); insert into email_templates(key) values('ready-message-test')")
     await db.exec("alter table employees add column access_role text, add column personal_email text")
+    const oldPostalValues=[{id:'55555555-5555-4555-8555-555555555555',postal_code:'08600-000'}]
+    if(existingPostalHistory) {
+      await db.exec(`
+        create table route_postal_changes(id uuid primary key default gen_random_uuid(),reason text not null,previous_values jsonb not null,created_by uuid references user_profiles(id),created_at timestamptz not null default now());
+        alter table route_postal_changes enable row level security;
+        create policy route_postal_changes_read on route_postal_changes for select to authenticated using(true);
+        grant select on route_postal_changes to authenticated;
+      `)
+      await db.query('insert into route_postal_changes(reason,previous_values,created_by) values($1,$2,$3)',['Original correction',JSON.stringify(oldPostalValues),owner])
+    }
     const migration=await readFile('supabase/migrations/20261216170000_screen_permissions_authority.sql','utf8')
+    if(!existingPostalHistory) {
+      await db.exec('alter table shared_delivery_routes rename to held_routes; alter table financial_invoice_intake rename to held_intake')
+      await assert.rejects(db.exec(migration),error=>error.message.includes('financial_invoice_intake')&&error.message.includes('shared_delivery_routes'))
+      await db.exec('rollback')
+      assert.deepEqual((await db.query('select role from user_profiles order by id')).rows.map(row=>row.role),['operador','admin','admin'],'Failed migration must not reset existing roles')
+      assert.deepEqual((await db.query('select screen_access from user_module_permissions where user_id=$1',[formerAdmin])).rows[0].screen_access,{'/':true,'/financeiro':true})
+      assert.equal((await db.query("select to_regclass('public.route_postal_changes') name")).rows[0].name,null)
+      await db.exec('alter table held_routes rename to shared_delivery_routes; alter table held_intake rename to financial_invoice_intake')
+    }
     await db.exec(migration)
+    assert.equal((await db.query('select count(*) from route_postal_changes')).rows[0].count,existingPostalHistory?1:0)
     assert.deepEqual((await db.query('select role from user_profiles order by id')).rows.map(r=>r.role),['admin','operador','operador'])
     const ruleRows=(await db.query('select * from screen_permission_rules()')).rows
     assert.deepEqual(Object.fromEntries(ruleRows.map(row=>[row.screen,row.capabilities])),screenCapabilities,'Browser and database capabilities must agree')
@@ -110,6 +130,14 @@ test('SQL reset is persistent and idempotent; RLS and definer writes respect scr
     await assert.rejects(db.query("update drops set name='Changed'"),/nao permite editar/)
     await grant({'/cadastros/pre-cadastros':true})
     await assert.rejects(db.query("update drops set name='Changed'"),/Sem permissao/)
+    await db.exec(`reset role; create function record_postal_change() returns void language sql security definer as $$insert into public.route_postal_changes(reason,previous_values,created_by) values('New correction','[]',auth.uid())$$; grant execute on function record_postal_change() to authenticated;`)
+    await grant({'/rotas-compartilhadas':true})
+    assert.equal((await db.query('select * from route_postal_changes')).rows.length,0)
+    await assert.rejects(db.query('select record_postal_change()'),/Sem permissao/)
+    await grant({'/rotas-entrega':true})
+    assert.equal((await db.query('select * from route_postal_changes')).rows.length,existingPostalHistory?1:0)
+    await assert.rejects(db.query("insert into route_postal_changes(reason,previous_values) values('Direct write','[]')"),/permission denied|row-level security/)
+    await db.query('select record_postal_change()')
     await account(owner)
     await assert.rejects(db.query("update user_profiles set role='admin' where id=$1",[formerAdmin]),/Somente Fabio/)
     await assert.rejects(db.query("update user_module_permissions set screen_access='{\"/financas\":true}' where user_id=$1",[formerAdmin]),/exclusivos/)
@@ -118,6 +146,8 @@ test('SQL reset is persistent and idempotent; RLS and definer writes respect scr
     assert.deepEqual((await db.query('select key from email_templates')).rows.map(r=>r.key),['ready-message-test'])
     await db.exec("reset role; select set_config('test.user','',false)")
     await db.exec(migration)
+    assert.equal((await db.query('select count(*) from route_postal_changes')).rows[0].count,existingPostalHistory?2:1,'Reapplying must preserve postal audit rows')
+    if(existingPostalHistory) assert.deepEqual((await db.query("select previous_values from route_postal_changes where reason='Original correction'")).rows[0].previous_values,oldPostalValues)
     await account(formerAdmin)
     assert.equal((await db.query("select has_screen_access('/mensagens') allowed")).rows[0].allowed,true,'Reapplying must not clear new grants')
     await db.exec(`reset role; update user_profiles set is_active=false where id='${formerAdmin}';`)
