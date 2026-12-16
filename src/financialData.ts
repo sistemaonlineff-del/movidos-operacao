@@ -140,22 +140,24 @@ export function registrationSnapshot(registration: DataRow = {}) {
     operationEndedAt: text(registration.operation_ended_at),
   };
 }
-export function closingWindow(start: string, end: string, label = '') {
+export function closingWindow(start: string, end: string, label = '', monthly = false) {
   const valid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T12:00:00Z`)) && new Date(`${value}T12:00:00Z`).toISOString().slice(0, 10) === value;
-  if (!valid(start) || !valid(end) || start > end) throw new Error('Informe as datas de inicio e fim da quinzena.');
+  if (!valid(start) || !valid(end) || start > end) throw new Error('Informe datas validas de inicio e fim do fechamento.');
   const firstDay = Number(start.slice(8));
   const lastDay = new Date(Date.UTC(Number(start.slice(0, 4)), Number(start.slice(5, 7)), 0)).getUTCDate();
-  if (start.slice(0, 7) !== end.slice(0, 7) || !((firstDay === 1 && Number(end.slice(8)) === 15) || (firstDay === 16 && Number(end.slice(8)) === lastDay))) throw new Error('Selecione uma quinzena completa: dia 1 a 15 ou dia 16 ao ultimo dia do mes.');
+  if (monthly) {
+    if (start.slice(0, 7) !== end.slice(0, 7) || firstDay !== 1 || Number(end.slice(8)) !== lastDay) throw new Error('Selecione o mes completo: dia 1 ao ultimo dia do mes.');
+  } else if (start.slice(0, 7) !== end.slice(0, 7) || !((firstDay === 1 && Number(end.slice(8)) === 15) || (firstDay === 16 && Number(end.slice(8)) === lastDay))) throw new Error('Selecione uma quinzena completa: dia 1 a 15 ou dia 16 ao ultimo dia do mes.');
   const months = ['JANEIRO','FEVEREIRO','MARCO','ABRIL','MAIO','JUNHO','JULHO','AGOSTO','SETEMBRO','OUTUBRO','NOVEMBRO','DEZEMBRO'];
   const normalized = key(label);
   const namedMonth = months.findIndex(month => new RegExp(`\\b${month}\\b`).test(normalized));
   const namedHalf = normalized.match(/\b([12])\s*Q\b/);
   const namedYear = normalized.match(/\b(20\d{2})\b/);
-  if ((namedMonth >= 0 && namedMonth + 1 !== Number(start.slice(5, 7))) || (namedHalf && Number(namedHalf[1]) !== (firstDay === 1 ? 1 : 2)) || (namedYear && namedYear[1] !== start.slice(0, 4))) throw new Error('As datas da quinzena nao correspondem ao periodo informado no titulo.');
+  if ((namedMonth >= 0 && namedMonth + 1 !== Number(start.slice(5, 7))) || (namedHalf && (monthly || Number(namedHalf[1]) !== (firstDay === 1 ? 1 : 2))) || (namedYear && namedYear[1] !== start.slice(0, 4))) throw new Error('As datas do fechamento nao correspondem ao periodo informado no titulo.');
   return { start, end };
 }
-export function closingOperators(dropName: unknown, partner: unknown, registrations: DataRow[], start: string, end: string, fallbackUnit = 0, options: { useCurrentActive?: boolean } = {}) {
-  closingWindow(start, end);
+export function closingOperators(dropName: unknown, partner: unknown, registrations: DataRow[], start: string, end: string, fallbackUnit = 0, options: { useCurrentActive?: boolean; monthly?: boolean; reviewRates?: boolean } = {}) {
+  closingWindow(start, end, '', options.monthly);
   const candidates = registrations.filter(row => key(row.name) === key(dropName) && (row.is_active !== false || row.operation_started_at || row.operation_ended_at));
   const exact = candidates.filter(row => key(normalizePartner(row.partner)) === key(normalizePartner(text(partner))));
   const matches = exact.length ? exact : candidates.filter(row => !text(row.partner));
@@ -165,7 +167,7 @@ export function closingOperators(dropName: unknown, partner: unknown, registrati
   if (!selected.length && options.useCurrentActive) {
     const active = matches.filter(row => row.is_active !== false && key(row.status) === 'ATIVO');
     if (active.length === 1) {
-      if (active[0].monthly_value == null) throw new Error(`Preencha o valor acordado de ${text(active[0].responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
+      if (active[0].monthly_value == null && !options.reviewRates) throw new Error(`Preencha o valor acordado de ${text(active[0].responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
       selected.push(active[0]);
       resolution = {
         mode: 'current-active-outside-period',
@@ -195,7 +197,7 @@ export function closingOperators(dropName: unknown, partner: unknown, registrati
       if (options.useCurrentActive) {
         const active = selected.filter(row => row.is_active !== false && key(row.status) === 'ATIVO');
         if (active.length === 1) {
-          if (active[0].monthly_value == null) throw new Error(`Preencha o valor acordado de ${text(active[0].responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
+          if (active[0].monthly_value == null && !options.reviewRates) throw new Error(`Preencha o valor acordado de ${text(active[0].responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
           resolution = {
             mode: 'current-active-override',
             warning: conflict,
@@ -210,12 +212,17 @@ export function closingOperators(dropName: unknown, partner: unknown, registrati
     }
   }
   return ordered.map(({ row }) => {
-    if (row.monthly_value == null && (row.operation_started_at || row.operation_ended_at)) throw new Error(`Preencha o valor acordado de ${text(row.responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
+    if (row.monthly_value == null && !options.reviewRates && (row.operation_started_at || row.operation_ended_at)) throw new Error(`Preencha o valor acordado de ${text(row.responsible) || description} no cadastro. A tarifa de outro responsavel nao sera reutilizada.`);
     return {
       registration_snapshot: { ...registrationSnapshot(row), closingStart: start, closingEnd: end, effectiveStart: resolution?.mode === 'current-active-outside-period' ? null : row.operation_started_at && row.operation_started_at > start ? row.operation_started_at : start, effectiveEnd: resolution?.mode === 'current-active-outside-period' ? null : row.operation_ended_at && row.operation_ended_at < end ? row.operation_ended_at : end, ...(resolution ? { registrationResolution: resolution } : {}) },
-      unit_value: row.monthly_value == null ? fallbackUnit : number(row.monthly_value),
+      unit_value: row.monthly_value == null ? options.reviewRates ? null : fallbackUnit : number(row.monthly_value),
     };
   });
+}
+export function reviewedClosingRate(value: unknown) {
+  const literal = text(value).replace(',', '.');
+  if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(literal)) throw new Error('Informe a tarifa por pacote, com até duas casas decimais. Zero deve ser informado explicitamente.');
+  return Number(literal);
 }
 export function allocateClosingPackages(total: unknown, operators: DataRow[], quantities?: unknown[]) {
   const packages = Number(total);

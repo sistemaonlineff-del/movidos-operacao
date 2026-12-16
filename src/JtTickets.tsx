@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { classifyTicket, doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, recipientPhone, ticketFields, ticketMessages, ticketStatuses, withTicketDeadline, type TicketDraft, type TicketKey, type TicketMessageOption } from './jtTicketData'
+import { doubleCheckRemessas, emptyTicket, filterTickets, mergeDuplicateDrafts, recipientPhone, ticketFields, ticketMessages, ticketStatuses, withTicketDeadline, type TicketDraft, type TicketKey, type TicketMessageOption, type TicketTemplates } from './jtTicketData'
 import { useAccess } from './access'
 import JtTicketTemplates from './JtTicketTemplates'
 import { loadTicketDrivers, loadTicketHistory, loadTickets, saveTicket, ticketContent, type TicketDriver, type TicketHistory } from './jtTicketStore'
@@ -31,6 +31,9 @@ export default function JtTickets() {
   const [history, setHistory] = useState<TicketHistory[] | null>(null)
   const [option, setOption] = useState<TicketMessageOption>('initial')
   const [attendant, setAttendant] = useState('')
+  const [sharedTemplates, setSharedTemplates] = useState<TicketTemplates>({})
+  const [editingCustomer, setEditingCustomer] = useState(false)
+  const [editingDriver, setEditingDriver] = useState(false)
   const analysis = useRef<HTMLHeadingElement>(null)
   const isDirty = (draft: TicketDraft) => {
     const original = saved.find(item => item.id === draft.id)
@@ -71,14 +74,14 @@ export default function JtTickets() {
     : false
   const phone = channel === 'customer' ? active?.values.telCliente ?? '' : active?.driverPhone ?? ''
   const normalizedPhone = recipientPhone(phone)
-  const generated = active ? ticketMessages(active.values, option, {}, attendant) : { customer: '', driver: '' }
+  const generated = active ? ticketMessages(active.values, option, sharedTemplates, attendant) : { customer: '', driver: '' }
   const message = active ? (channel === 'customer' ? active.customerMessage || generated.customer : active.driverMessage || generated.driver) : ''
   const canMessage = Boolean(active?.version && !dirty && !busy && normalizedPhone && message.trim() && /^\d{15}$/.test(active.values.remessa) && !duplicate)
   const statusOptions = [...new Set([...ticketStatuses, ...drafts.map(item => item.values.situacao.trim()).filter(Boolean)])]
   const visibleDrafts = filterTickets(drafts, statusFilter).filter(item =>
     !search.trim() || Object.values(item.values).some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
   const checkedRemessas = doubleCheckRemessas(checkInput, drafts)
-  const select = (id: string) => { setSelected(id); setOption('initial'); setHistory(null) }
+  const select = (id: string) => { setSelected(id); setOption('initial'); setHistory(null); setEditingCustomer(false); setEditingDriver(false) }
   const updateDraft = (changes: Partial<TicketDraft>) => {
     setDrafts(previous => previous.map(item => item.id === selected ? { ...item, reviewed: false, ...changes } : item))
     setHistory(null)
@@ -167,12 +170,12 @@ export default function JtTickets() {
   }
   const applyTemplate = (messages: { customer: string; driver: string }) => {
     if (!active) return
-    if ((active.customerMessage || active.driverMessage) && !window.confirm('Substituir os textos deste ticket pelo modelo selecionado?')) return
     if ([messages.customer, messages.driver].some(text => !text.trim() || text.length > 6000)) {
       setError('A mensagem preenchida deve ter entre 1 e 6.000 caracteres. Confira o modelo e os campos do ticket.')
       return
     }
     setError('')
+    setEditingCustomer(false); setEditingDriver(false)
     updateDraft({ customerMessage: messages.customer, driverMessage: messages.driver, customerSent: false, driverSent: false })
   }
   return <section className="jt-tickets">
@@ -214,10 +217,9 @@ export default function JtTickets() {
       <label>Remessas para conferir<textarea value={checkInput} onChange={event => setCheckInput(event.target.value)} /></label>
       {checkInput.trim() && loaded && <p role="status">Já cadastradas: {checkedRemessas.registered.join(', ') || 'nenhuma'} · Novas: {checkedRemessas.newRemessas.join(', ') || 'nenhuma'} · Inválidas: {checkedRemessas.invalid.join(', ') || 'nenhuma'}</p>}
     </div>
-    {active && <div className="jt-ticket-panel">
+    {active && <>
+    <div className="jt-ticket-panel" aria-label="Análise do ticket">
       <h2 tabIndex={-1} ref={analysis}>Análise do ticket {active.values.remessa || 'sem remessa'}</h2>
-      <p>{active.version ? `Salvo · versão ${active.version} · ${active.updatedAt ? new Date(active.updatedAt).toLocaleString('pt-BR') : ''}` : 'Ainda não salvo'}{dirty && ' · existem alterações não salvas'}</p>
-      {active.sources.length > 0 && <p>Origem registrada: {active.sources.map(sourceLabel).join(', ')}</p>}
       {active.warnings.map(warning => <p className="jt-ticket-warning" key={warning}>{warning}</p>)}
       {duplicate && <p role="alert">Já existe outro ticket com esta remessa. Abra o registro existente para conferir; não é permitido sobrescrevê-lo por duplicação.</p>}
       {duplicate && !active.version && <button type="button" disabled={busy} onClick={mergeDuplicate}>Unificar com o outro ticket</button>}
@@ -227,42 +229,42 @@ export default function JtTickets() {
           <option value="" disabled>{driverError ? 'Lista indisponível' : !drivers ? 'Carregando…' : !drivers.length ? 'Nenhum motorista encontrado' : 'Selecionar motorista'}</option>
           {drivers?.map(driver => <option key={driver.id} value={driver.id} disabled={!driver.phone}>{driver.name} · {driver.phone ? `final ${driver.phone.slice(-4)}` : 'sem telefone válido'}</option>)}
         </select></label>}
-      </div>
-      {canReadDrivers && driverError && <p role="alert">{driverError}</p>}
-      {canReadDrivers && drivers?.length === 0 && <p role="status">Nenhum cadastro Last Mile disponível. Cadastre o motorista em Last Mile Várzea → Motoristas e atualize a lista aqui.</p>}
-      {canReadDrivers && <button type="button" disabled={busy || (!drivers && !driverError)} onClick={() => setDriverRefresh(value => value + 1)}>Atualizar motoristas do cadastro</button>}
-      {!canReadDrivers && <p role="status">Para selecionar um motorista cadastrado, peça a liberação de Ver cadastros. O preenchimento manual continua disponível.</p>}
-      <details>
-        <summary>Telefone do motorista: {active.driverPhone || 'não informado'} · editar manualmente</summary>
-        <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
-      </details>
-      <p className="jt-ticket-help" id="jt-ticket-deadline-help">Vencimento = registro + 22 horas. Sem data e horário válidos, não há prazo calculado.</p>
-      <datalist id="ticket-statuses">{ticketStatuses.map(value => <option key={value} value={value} />)}</datalist>
-      <div className="jt-ticket-narrative">
         <label>Reclamação do cliente<textarea rows={3} disabled={busy} value={active.values.reclamacao} onChange={event => update('reclamacao', event.target.value)} /></label>
         <label>Tratativa/observações<textarea rows={3} disabled={busy} value={active.notes ?? ''} onChange={event => updateDraft({ notes: event.target.value })} /></label>
       </div>
-      <p className="jt-ticket-help">Possíveis categorias: {classifyTicket(active.values).join(' · ') || 'nenhuma'}. Confira o número do motorista antes de salvar e enviar.</p>
+      {canReadDrivers && driverError && <p role="alert">{driverError}</p>}
+      {canReadDrivers && drivers?.length === 0 && <p role="status">Nenhum cadastro Last Mile disponível. Cadastre o motorista em Last Mile Várzea → Motoristas e atualize a lista aqui.</p>}
+      {canReadDrivers && driverError && <button type="button" disabled={busy} onClick={() => setDriverRefresh(value => value + 1)}>Tentar carregar motoristas novamente</button>}
+      {!canReadDrivers && <p role="status">Para selecionar um motorista cadastrado, peça a liberação de Ver cadastros. O preenchimento manual continua disponível.</p>}
+        <label>Número do motorista (DDD + número)<input type="tel" disabled={busy} value={active.driverPhone ?? ''} onChange={event => updateDraft({ driverPhone: event.target.value, driverSent: false })} /></label>
+      <span className="sr-only" id="jt-ticket-deadline-help">Vencimento = registro + 22 horas. Sem data e horário válidos, não há prazo calculado.</span>
+      <datalist id="ticket-statuses">{ticketStatuses.map(value => <option key={value} value={value} />)}</datalist>
+    </div>
+    <div className="jt-ticket-panel" aria-label="Mensagens para envio">
       <h2>Mensagens para envio</h2>
       <label>Nome de quem atende (opcional)<input value={attendant} maxLength={100} disabled={busy} onChange={event => setAttendant(event.target.value)} /></label>
-      {active.customerMessage && attendant.trim() && <p className="jt-ticket-help">Aplique o modelo novamente para usar este nome no texto já preenchido.</p>}
-      <JtTicketTemplates values={active.values} option={option} attendant={attendant} onOption={setOption} onApply={applyTemplate} disabled={busy} />
+      {active.customerMessage && attendant.trim() && <p className="jt-ticket-help">Escolha o modelo para usar este nome no texto já preenchido.</p>}
+      <JtTicketTemplates values={active.values} option={option} attendant={attendant} onOption={setOption} onApply={applyTemplate} onLoaded={setSharedTemplates} disabled={busy} />
       <div className="jt-ticket-previews">
-        <label>Mensagem para motorista<textarea disabled={busy} value={active.driverMessage || generated.driver} onChange={event => updateDraft({ driverMessage: event.target.value, driverSent: false })} /></label>
-        <label>Mensagem para cliente<textarea disabled={busy} value={active.customerMessage || generated.customer} onChange={event => updateDraft({ customerMessage: event.target.value, customerSent: false })} /></label>
+        <div><button type="button" disabled={busy} onClick={() => setEditingDriver(value => !value)}>{editingDriver ? 'Concluir edição do motorista' : 'Editar msg para motorista'}</button><label>Mensagem para motorista<textarea disabled={busy} readOnly={!editingDriver} value={active.driverMessage || generated.driver} onChange={event => updateDraft({ driverMessage: event.target.value, driverSent: false })} /></label></div>
+        <div><button type="button" disabled={busy} onClick={() => setEditingCustomer(value => !value)}>{editingCustomer ? 'Concluir edição do cliente' : 'Editar msg para cliente'}</button><label>Mensagem para cliente<textarea disabled={busy} readOnly={!editingCustomer} value={active.customerMessage || generated.customer} onChange={event => updateDraft({ customerMessage: event.target.value, customerSent: false })} /></label></div>
       </div>
-      <button type="button" disabled={busy || duplicate} onClick={() => void saveCurrent()}>Salvar ticket</button>
-      <button type="button" disabled={busy || !dirty} onClick={discard}>{active.version ? 'Descartar edições e carregar versão salva' : 'Descartar rascunho não salvo'}</button>
-      <button type="button" disabled={busy || !active.version} onClick={() => void showHistory()}>Ver histórico</button>
       <fieldset disabled={busy}><legend>Destinatário para enviar pelo WhatsApp</legend>
         <label><input type="radio" name="ticket-recipient" checked={channel === 'customer'} onChange={() => setChannel('customer')} /> Cliente</label>
         <label><input type="radio" name="ticket-recipient" checked={channel === 'driver'} onChange={() => setChannel('driver')} /> Motorista</label>
       </fieldset>
-      <p>Telefone selecionado: {phone || 'não informado'} {phone && !normalizedPhone && '· inválido; confira DDD e número'}</p>
+      {!normalizedPhone && <p role="alert">Informe um telefone válido para o destinatário selecionado.</p>}
       <button type="button" disabled={!canMessage} onClick={openWhatsApp}>Enviar pelo WhatsApp</button>
       <button type="button" disabled={!canMessage} onClick={() => void copy()}>Copiar mensagem selecionada</button>
+      {dirty && <p>Salve o ticket para liberar o WhatsApp.</p>}
+    </div>
+    <div className="jt-ticket-actions"><button type="button" disabled={busy || duplicate} onClick={() => void saveCurrent()}>Salvar ticket</button></div>
+    <details className="jt-ticket-panel"><summary>Histórico e outras opções</summary>
+      <p>{active.version ? `Salvo · versão ${active.version}` : 'Ainda não salvo'}</p>
+      {active.sources.length > 0 && <p>Origem registrada: {active.sources.map(sourceLabel).join(', ')}</p>}
+      <button type="button" disabled={busy || !dirty} onClick={discard}>{active.version ? 'Descartar edições e carregar versão salva' : 'Descartar rascunho não salvo'}</button>
+      <button type="button" disabled={busy || !active.version} onClick={() => void showHistory()}>Ver histórico</button>
       <button type="button" disabled={!canMessage || (channel === 'customer' ? active.customerSent : active.driverSent)} onClick={markSent}>Já enviei · registrar envio</button>
-      <p>Salve o ticket com remessa e telefone válidos. O envio é feito manualmente no WhatsApp.</p>
       {history && <div><h3>Histórico · últimas 50 versões</h3>{history.map(entry => <details key={entry.version}>
         <summary>Versão {entry.version} · {new Date(entry.changed_at).toLocaleString('pt-BR')} · {entry.content.values.situacao || 'Pendente'}</summary>
         <p>Responsável (ID): {entry.changed_by}</p>
@@ -270,6 +272,6 @@ export default function JtTickets() {
         <p>Observações: {entry.content.notes}</p><p>Envio informado · cliente: {entry.content.customerSent ? 'sim' : 'não'} · motorista: {entry.content.driverSent ? 'sim' : 'não'}</p>
         <pre>{entry.content.customerMessage}</pre><pre>{entry.content.driverMessage}</pre>
       </details>)}</div>}
-    </div>}
+    </details></>}
   </section>
 }

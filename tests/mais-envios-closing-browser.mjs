@@ -21,6 +21,9 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,so
     const request=route.request(),url=new URL(request.url())
     const json=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)})
     try{
+      if(url.origin===origin && ['/node_modules/pdfjs-dist/build/pdf.mjs','/node_modules/pdfjs-dist/build/pdf.worker.mjs'].includes(url.pathname)) {
+        return route.fulfill({contentType:'text/javascript',body:await readFile(`node_modules/pdfjs-dist/build/${url.pathname.split('/').at(-1)}`)})
+      }
       if(url.hostname==='hcpvmahmiqipghceylle.supabase.co'){
         if(url.pathname==='/auth/v1/user')return json(user)
         assert.ok(url.pathname.startsWith('/rest/v1/'))

@@ -4,6 +4,7 @@ import { configuredMailer, MailError, mailFailureMessage } from '../../server/cl
 import { assertMaisEnviosClosing, maisEnviosSmartKey, type MaisEnviosClosing } from '../../src/maisEnviosClosing.js'
 import { createMaisEnviosPdf } from '../../src/maisEnviosReport.js'
 import { isMaisEnviosEmail } from '../../src/maisEnviosRecipients.js'
+import { screenAllowed } from '../../src/screenPermissions.js'
 
 export const config = { maxDuration: 60 }
 
@@ -23,9 +24,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (profile.error) throw new MailError(503, 'Nao foi possivel conferir o perfil financeiro.')
     if (profile.data?.is_active !== true) throw new MailError(403, 'Perfil sem acesso financeiro.')
     if (profile.data.role !== 'admin') {
-      const permissions = await admin.from('user_module_permissions').select('financeiro_manage').eq('user_id', user.id).maybeSingle()
+      const permissions = await admin.from('user_module_permissions').select('financeiro_manage,screen_access').eq('user_id', user.id).maybeSingle()
       if (permissions.error) throw new MailError(503, 'Nao foi possivel conferir a permissao financeira.')
       if (permissions.data?.financeiro_manage !== true) throw new MailError(403, 'Requer permissao para gerenciar o financeiro.')
+      if (!screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-total')) throw new MailError(403, 'A tela de pagamento Mais Envios foi desabilitada para esta conta.')
     }
     const input = req.body ?? {}
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.closingId ?? '') || typeof input.smart !== 'string' || !input.smart.trim() || input.smart.length > 200) throw new MailError(400, 'Confira o fechamento e a Smart.')

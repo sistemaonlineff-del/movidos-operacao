@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { canManageDeliveryRoutes } from './routeAccess'
 import { canAccessPrivateFinances } from './financasAccess'
+import { screenAllowed } from './screenPermissions'
 
 const AccessContext = createContext<any>({ loading: true, isAdmin: false, can: () => false, refresh: async () => {} })
 export const permissionLabels: Record<string, string> = {
@@ -40,9 +41,14 @@ export function AccessProvider({ children, revalidateMs = 0 }: any) {
   }, [revalidateMs])
   const isAdmin = state.profile?.role === 'admin' && state.profile?.is_active
   const can = (name: string) => Boolean(state.profile?.is_active && (isAdmin || state.permissions?.[name]))
-  return <AccessContext.Provider value={{ ...state, isAdmin, can, refresh, canAccessFinancas: canAccessPrivateFinances(state.profile?.email, state.profile?.is_active) }}>{children}</AccessContext.Provider>
+  const canScreen = (path: string) => Boolean(state.profile?.is_active && (isAdmin || screenAllowed(state.permissions?.screen_access, path)))
+  return <AccessContext.Provider value={{ ...state, isAdmin, can, canScreen, refresh, canAccessFinancas: canAccessPrivateFinances(state.profile?.email, state.profile?.is_active) }}>{children}</AccessContext.Provider>
 }
 export const useAccess = () => useContext(AccessContext)
+export function ScreenArea({ path, children }: { path: string; children: React.ReactNode }) {
+  const { canScreen } = useAccess()
+  return canScreen(path) ? children : null
+}
 export function Guard({ permission, children }: any) {
   const { loading, can } = useAccess()
   if (loading) return <section className="card">Carregando permissões...</section>

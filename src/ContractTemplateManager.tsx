@@ -2,11 +2,14 @@ import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 
-export default function ContractTemplateManager() {
-  return <><TemplateEditor kind="service" /><TemplateEditor kind="termination" /></>
+export default function ContractTemplateManager({ scope = 'drop_off' }: { scope?: 'drop_off' | 'last_mile' }) {
+  return <><TemplateEditor key={`${scope}-service`} kind="service" scope={scope} /><TemplateEditor key={`${scope}-termination`} kind="termination" scope={scope} /></>
 }
 
-function TemplateEditor({kind}:{kind:'service'|'termination'}) {
+function TemplateEditor({kind,scope}:{kind:'service'|'termination';scope:'drop_off'|'last_mile'}) {
+  const lastMile = scope === 'last_mile'
+  const audience = lastMile ? 'Last Mile' : 'Drop off'
+  const endpoint = `/api/contract-templates?scope=${scope}`
   const original=kind==='service'?'/templates/modelo-contrato-prestacao-servico.docx':'/templates/modelo-distrato-sociedade.docx'
   const field=kind==='service'?'serviceTemplatePath':'terminationTemplatePath'
   const label=kind==='service'?'contrato':'distrato'
@@ -23,7 +26,7 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
     setLoading(true); setLoadError(false); setMessage('')
     try {
       const accessToken = await token()
-      const response = await fetch('/api/contract-templates', { headers: { Authorization: `Bearer ${accessToken}` } })
+      const response = await fetch(endpoint, { headers: { Authorization: `Bearer ${accessToken}` } })
       if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new Error('Não foi possível consultar o modelo ativo.')
       const data = await response.json()
       setPath(data[field] ?? '')
@@ -35,7 +38,7 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
 
   const setActive = async (serviceTemplatePath: string) => {
     const accessToken = await token()
-    const response = await fetch('/api/contract-templates', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ [field]:serviceTemplatePath }) })
+    const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ [field]:serviceTemplatePath }) })
     const data = await response.json()
     if (!response.ok) throw new Error(data.error ?? 'Não foi possível atualizar o modelo.')
     setPath(data[field] ?? '')
@@ -46,13 +49,13 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
     if (!file || !supabase || busy || loading || loadError) return
     if (!file.name.toLowerCase().endsWith('.docx')) return setMessage('Envie um arquivo .docx.')
     if(file.size>5*1024*1024)return setMessage('O modelo deve ter no máximo 5 MB.')
-    if (!window.confirm(`Usar este arquivo como modelo geral de ${label} para os próximos documentos de todos os cadastros? Os documentos já gerados não serão alterados.`)) return
+    if (!window.confirm(`Usar este arquivo como modelo de ${label} de ${audience}? Os documentos já gerados e os modelos de outros tipos de cadastro não serão alterados.`)) return
     setBusy(true); setMessage('Enviando modelo atualizado...')
     try {
       const safeName = file.name.replace(/[^a-z0-9._-]/gi, '_')
       const {default:PizZip}=await import('pizzip')
       if(!new PizZip(await file.arrayBuffer()).file('word/document.xml'))throw new Error('Arquivo DOCX inválido.')
-      const storagePath = `contract-templates/${kind}/${crypto.randomUUID()}-${safeName}`
+      const storagePath = `contract-templates/${lastMile?'last-mile/':''}${kind}/${crypto.randomUUID()}-${safeName}`
       const { error } = await supabase.storage.from('movidos-documents').upload(storagePath, file, { contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
       if (error) throw error
       await setActive(storagePath)
@@ -90,14 +93,14 @@ function TemplateEditor({kind}:{kind:'service'|'termination'}) {
   }
 
   return <section className="form-section document-actions template-editor" aria-label={`Modelo de ${label}`}>
-    <h3>Modelo geral de {label}</h3>
-    <p>Baixe o Word, edite e envie de volta. O modelo vale para os próximos documentos de todos os cadastros, até você trocá-lo novamente. Documentos já gerados e anexos não mudam.</p>
-    <p>{loading ? 'Consultando modelo...' : loadError ? 'Modelo indisponível.' : path ? 'Modelo personalizado ativo.' : 'Modelo padrão ativo.'}</p>
+    <h3>Modelo de {label} · {audience}</h3>
+    <p>Envie o Word próprio de {audience}. O modelo vale somente para os próximos documentos desse tipo de cadastro. Documentos já gerados e anexos não mudam.</p>
+    <p>{loading ? 'Consultando modelo...' : loadError ? 'Modelo indisponível.' : path ? 'Modelo personalizado ativo.' : lastMile ? 'Envie o modelo de Last Mile. O modelo de Drop off não será utilizado.' : 'Modelo padrão ativo.'}</p>
     <div>
-      <button type="button" className="secondary" disabled={busy || loading || loadError} onClick={() => void download()}>1. Baixar modelo para editar (Word)</button>
+      <button type="button" className="secondary" disabled={busy || loading || loadError || (lastMile && !path)} onClick={() => void download()}>1. Baixar modelo para editar (Word)</button>
       <button type="button" className="secondary" disabled={busy || loading || loadError} onClick={() => input.current?.click()}>2. Enviar e usar como modelo geral</button>
       <input ref={input} aria-label={`Alterar modelo do ${label}`} type="file" accept=".docx" onChange={upload} disabled={busy || loading || loadError} hidden />
-      {path && !loading && !loadError && <details>
+      {path && !lastMile && !loading && !loadError && <details>
         <summary>Voltar ao modelo original do sistema</summary>
         <p>Esta opção não recupera a edição anterior. Para usá-la depois, guarde o Word atual antes de trocar o modelo.</p>
         <a className="secondary" href={original} download>Baixar original para conferir (Word)</a>

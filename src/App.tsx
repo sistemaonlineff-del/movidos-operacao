@@ -105,7 +105,7 @@ const times = Array.from(
     `${String(Math.floor((i * 30) / 60)).padStart(2, "0")}:${String((i * 30) % 60).padStart(2, "0")}`,
 );
 const partners = PARTNERS;
-const lastMileFields = ["vehicle_type", "vehicle_plate", "pix_key_type"];
+const lastMileFields = ["vehicle_type", "vehicle_plate", "pix_key_type", "cnh_issued_at", "cnh_registration", "bank_name", "bank_branch", "bank_account", "work_days"];
 const fields = [
   "status",
   "name",
@@ -568,6 +568,13 @@ function ContractButtons({ drop }: { drop: Drop | null }) {
         dataContrato: documentDate(drop.signed_at),
         dataDistrato: documentDate(drop.terminated_at),
         motivoDistrato: String(drop.termination_reason ?? ""),
+        nomeMotorista: String(drop.name ?? ""),
+        cpfMotorista: String(drop.cpf ?? ""),
+        dataEmissaoCNH: documentDate(drop.cnh_issued_at),
+        registroCNH: String(drop.cnh_registration ?? ""),
+        banco: String(drop.bank_name ?? ""),
+        agencia: String(drop.bank_branch ?? ""),
+        conta: String(drop.bank_account ?? ""),
       };
       const safe = drop.name
         .replace(/[^a-z0-9]+/gi, "-")
@@ -581,6 +588,7 @@ function ContractButtons({ drop }: { drop: Drop | null }) {
           : "distrato-sociedade-") +
           safe +
           ".pdf",
+        drop.registration_type === "last_mile" ? "last_mile" : "drop_off",
       );
       setState("PDF gerado e baixado.");
     } catch (error) {
@@ -618,12 +626,13 @@ function ContractButtons({ drop }: { drop: Drop | null }) {
         {state && <p className="form-message">{state}</p>}
       </section>
       <Suspense fallback={null}>
-        <ContractTemplateManager />
+        <ContractTemplateManager scope={drop?.registration_type === "last_mile" ? "last_mile" : "drop_off"} />
       </Suspense>
     </>
   );
 }
 function Cadastro() {
+  const { canScreen } = useAccess();
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const editId = params.get("edit");
@@ -779,6 +788,7 @@ function Cadastro() {
   };
   if (loading)
     return <section className="card">Carregando cadastroâ€¦</section>;
+  if (!canScreen(record?.registration_type === "last_mile" ? "/cadastros/last-mile/novo" : "/cadastros/novo")) return <section className="card"><h2>Sem permissão</h2><p>A edição deste tipo de cadastro foi desabilitada para sua conta.</p></section>;
   return (
     <>
       <form className="cadastro-form" onSubmit={save}>
@@ -792,7 +802,7 @@ function Cadastro() {
               items={statuses}
             />
             <Input
-              label="Nome do Drop"
+              label={record?.registration_type === "last_mile" ? "Nome do motorista" : "Nome do Drop"}
               value={values.name}
               onChange={(v) => put("name", v)}
             />
@@ -800,13 +810,19 @@ function Cadastro() {
               <Select label="Tipo de veículo" value={values.vehicle_type} set={value => put("vehicle_type", value)} items={VEHICLE_TYPES} />
               <Input label="Placa do veículo" value={values.vehicle_plate} onChange={value => put("vehicle_plate", value)} />
               <Select label="Tipo de chave PIX" value={values.pix_key_type} set={value => put("pix_key_type", value)} items={PIX_KEY_TYPES} />
+              <label>Data de emissão da CNH<input type="date" value={values.cnh_issued_at} onChange={event => put("cnh_issued_at", event.target.value)} /></label>
+              <Input label="Número de registro da CNH" value={values.cnh_registration} onChange={value => put("cnh_registration", value)} />
+              <Input label="Banco" value={values.bank_name} onChange={value => put("bank_name", value)} />
+              <Input label="Agência" value={values.bank_branch} onChange={value => put("bank_branch", value)} />
+              <Input label="Número da conta" value={values.bank_account} onChange={value => put("bank_account", value)} />
+              <fieldset className="full"><legend>Dias que vai trabalhar</legend>{["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map(day => <label key={day} className="check"><input type="checkbox" checked={values.work_days.split(", ").includes(day)} onChange={event => put("work_days", (event.target.checked ? [...values.work_days.split(", ").filter(Boolean), day] : values.work_days.split(", ").filter(value => value !== day)).join(", "))} />{day}</label>)}</fieldset>
             </>}
-            <Select
+            {record?.registration_type !== "last_mile" && <Select
               label="Parceiro logÃ­stico"
               value={values.partner}
               set={(v) => put("partner", v)}
               items={partners}
-            />
+            />}
             <Input
               label="ResponsÃ¡vel"
               value={values.responsible}
@@ -836,7 +852,7 @@ function Cadastro() {
               onChange={(v) => put("cpf", v)}
               kind="cpf"
             />
-            <Input
+            {record?.registration_type !== "last_mile" && <><Input
               label="Valor acordado (R$)"
               value={values.monthly_value}
               onChange={(v) => put("monthly_value", v)}
@@ -847,7 +863,7 @@ function Cadastro() {
               value={values.size_sqm}
               onChange={(v) => put("size_sqm", v)}
               kind="area"
-            />
+            /></>}
             <Input
               label="Chave PIX"
               value={values.pix_key}
@@ -1013,12 +1029,12 @@ function Cadastro() {
           <div className="form-grid">
             <label>Data do contrato<input type="date" value={values.signed_at} onChange={(e) => put("signed_at", e.target.value)} /></label>
             <label>Data do distrato<input type="date" value={values.terminated_at} onChange={(e) => put("terminated_at", e.target.value)} /></label>
-            <label>Início da operação<input type="date" value={values.operation_started_at} onChange={(e) => put("operation_started_at", e.target.value)} /></label>
-            <label>Fim da operação<input type="date" min={values.operation_started_at || undefined} value={values.operation_ended_at} onChange={(e) => put("operation_ended_at", e.target.value)} /></label>
+            {record?.registration_type !== "last_mile" && <><label>Início da operação<input type="date" value={values.operation_started_at} onChange={(e) => put("operation_started_at", e.target.value)} /></label>
+            <label>Fim da operação<input type="date" min={values.operation_started_at || undefined} value={values.operation_ended_at} onChange={(e) => put("operation_ended_at", e.target.value)} /></label></>}
             <label className="full">Motivo do distrato<textarea value={values.termination_reason} onChange={(e) => put("termination_reason", e.target.value)} placeholder="Informe o motivo, se houver distrato." /></label>
           </div>
         </section>
-        <DropPhotos dropId={editId || record?.id || null} />
+        {record?.registration_type !== "last_mile" && <DropPhotos dropId={editId || record?.id || null} />}
         <DropDocuments dropId={editId || record?.id || null} />
         {values.status.includes("EXCLU") && <label className="deactivation-reason">Motivo da desativação<textarea aria-label="Motivo da desativação" value={reason || (record?.is_active === false ? record.deactivated_reason || "" : "")} disabled={saving || record?.is_active === false} onChange={event => setReason(event.target.value)} /></label>}
         {message && <p className={saveError ? "error" : "form-message"} role={saveError ? "alert" : "status"}>{message}</p>}
@@ -1217,6 +1233,12 @@ function SecureLayout({
     </AccessProvider>
   );
 }
+function ScreenButton({ to, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { to: string }) {
+  const { canScreen } = useAccess();
+  const navigate = useNavigate();
+  if (!canScreen(to)) return null;
+  return <button type="button" {...props} onClick={() => navigate(to)}>{children}</button>;
+}
 function SecureLayoutInner({
   children,
   onExit,
@@ -1226,9 +1248,8 @@ function SecureLayoutInner({
 }) {
   const nav = useNavigate();
   const loc = useLocation();
-  const { can, isAdmin, loading, permissions, canReadLabels, canManageDeliveryRoutes, canAccessFinancas } = useAccess();
+  const { can, canScreen, isAdmin, loading, permissions, canReadLabels, canManageDeliveryRoutes, canAccessFinancas } = useAccess();
   const [open, setOpen] = useState(loc.pathname.startsWith("/cadastros"));
-  const [newOpen, setNewOpen] = useState(loc.pathname.endsWith("/novo"));
   const lastMileActive = loc.pathname === "/cadastros/last-mile" || loc.pathname.startsWith("/last-mile-varzea") || /^\/financeiro\/jt\/(indicadores|expedicao|monitoramento)$/.test(loc.pathname);
   const [lastMileOpen, setLastMileOpen] = useState(true);
   useEffect(() => {
@@ -1298,12 +1319,12 @@ function SecureLayoutInner({
           </span>
         </div>
         <nav>
-          <button
+          <ScreenButton to="/"
             className={loc.pathname === "/" ? "active" : ""}
             onClick={() => nav("/")}
           >
             Visão geral
-          </button>
+          </ScreenButton>
           {(can("cadastros_view") || can("cadastros_create")) && (
             <>
               <button
@@ -1320,29 +1341,21 @@ function SecureLayoutInner({
               {open && (
                 <div className="nav-submenu">
                   {can("cadastros_view") && (
-                    <button
+                    <ScreenButton to="/cadastros"
                       className={
                         loc.pathname === "/cadastros" ? "sub-active" : ""
                       }
                       onClick={() => nav("/cadastros")}
                     >
                       Drop off
-                    </button>
+                    </ScreenButton>
                   )}
-                  {can("cadastros_view") && <button className={loc.pathname === "/cadastros/mais-envios" ? "sub-active" : ""} onClick={() => nav("/cadastros/mais-envios")}>Mais Envios</button>}
-                  {can("cadastros_create") && can("cadastros_edit") && <button className={loc.pathname === "/cadastros/pre-cadastros" ? "sub-active" : ""} onClick={() => nav("/cadastros/pre-cadastros")}>Pre-cadastros</button>}
+                  {can("cadastros_create") && <div className="nav-company-links"><ScreenButton to="/cadastros/novo">Novo cadastro Drop off</ScreenButton></div>}
+                  {can("cadastros_view") && <ScreenButton to="/cadastros/mais-envios" className={loc.pathname === "/cadastros/mais-envios" ? "sub-active" : ""}>Mais Envios</ScreenButton>}
+                  {can("cadastros_create") && <div className="nav-company-links"><ScreenButton to="/cadastros/mais-envios/novo">Novo cadastro Mais Envios</ScreenButton></div>}
+                  {can("cadastros_create") && can("cadastros_edit") && <ScreenButton to="/cadastros/pre-cadastros" className={loc.pathname === "/cadastros/pre-cadastros" ? "sub-active" : ""}>Pre-cadastros</ScreenButton>}
                 </div>
               )}
-              {can("cadastros_create") && <>
-                <button type="button" className="nav-parent" aria-expanded={newOpen} onClick={() => setNewOpen(value => !value)}>
-                  Novo cadastro <ChevronRight size={17} aria-hidden="true" className={newOpen ? "nav-chevron-open" : ""} />
-                </button>
-                {newOpen && <div className="nav-submenu">
-                  <button className={loc.pathname === "/cadastros/novo" ? "sub-active" : ""} onClick={() => nav("/cadastros/novo")}>Drop off</button>
-                  <button className={loc.pathname === "/cadastros/last-mile/novo" ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile/novo")}>Last Mile</button>
-                  <button className={loc.pathname === "/cadastros/mais-envios/novo" ? "sub-active" : ""} onClick={() => nav("/cadastros/mais-envios/novo")}>Mais Envios</button>
-                </div>}
-              </>}
             </>
           )}
           {(can("last_mile_tickets_access") || can("financeiro_view") || can("cadastros_view")) && (
@@ -1351,13 +1364,13 @@ function SecureLayoutInner({
                 Last Mile Várzea <ChevronRight size={17} aria-hidden="true" className={lastMileOpen ? "nav-chevron-open" : ""} />
               </button>
               {lastMileOpen && <div className="nav-submenu" role="group" aria-label="Last Mile Várzea">
-                {can("cadastros_view") && <button type="button" className={["/cadastros/last-mile", "/last-mile-varzea/importar-motoristas"].includes(loc.pathname) ? "sub-active" : ""} onClick={() => nav("/cadastros/last-mile")}>Motoristas</button>}
-                {can("financeiro_view") && can("cadastros_view") && <button type="button" className={loc.pathname === "/last-mile-varzea/fechamento-quinzenal" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/fechamento-quinzenal")}>Fechamento quinzenal</button>}
-                {can("last_mile_tickets_access") && <button type="button" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""} onClick={() => nav("/last-mile-varzea/tickets")}>Tickets</button>}
+                {can("cadastros_view") && <ScreenButton to="/cadastros/last-mile" className={["/cadastros/last-mile", "/last-mile-varzea/importar-motoristas"].includes(loc.pathname) ? "sub-active" : ""}>Motoristas</ScreenButton>}
+                {can("financeiro_view") && can("cadastros_view") && <ScreenButton to="/last-mile-varzea/fechamento-quinzenal" className={loc.pathname === "/last-mile-varzea/fechamento-quinzenal" ? "sub-active" : ""}>Fechamento quinzenal</ScreenButton>}
+                {can("last_mile_tickets_access") && <ScreenButton to="/last-mile-varzea/tickets" className={loc.pathname === "/last-mile-varzea/tickets" ? "sub-active" : ""}>Tickets</ScreenButton>}
                 {can("financeiro_view") && <>
-                  <button type="button" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/indicadores")}>Indicadores SLA</button>
-                  <button type="button" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/expedicao")}>Fim de expedição</button>
-                  <button type="button" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/monitoramento")}>Monitoramento de entregas</button>
+                  <ScreenButton to="/financeiro/jt/indicadores" className={loc.pathname === "/financeiro/jt/indicadores" ? "sub-active" : ""}>Indicadores SLA</ScreenButton>
+                  <ScreenButton to="/financeiro/jt/expedicao" className={loc.pathname === "/financeiro/jt/expedicao" ? "sub-active" : ""}>Fim de expedição</ScreenButton>
+                  <ScreenButton to="/financeiro/jt/monitoramento" className={loc.pathname === "/financeiro/jt/monitoramento" ? "sub-active" : ""}>Monitoramento de entregas</ScreenButton>
                 </>}
               </div>}
             </>
@@ -1381,16 +1394,16 @@ function SecureLayoutInner({
                 <div className="nav-submenu nav-closing-companies" id="closing-navigation">
                   <button type="button" className="nav-company" aria-label="iMile" aria-expanded={financeCompany === "imile"} aria-controls="closing-imile" onClick={() => setFinanceCompany(value => value === "imile" ? null : "imile")}>iMile<ChevronRight size={16} aria-hidden="true" className={financeCompany === "imile" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "imile" && <div className="nav-company-links" id="closing-imile" role="group" aria-label="Fechamento iMile">
-                  <button
+                  <ScreenButton to="/financeiro"
                     className={
                       loc.pathname === "/financeiro" && loc.hash !== "#reembolso" ? "sub-active" : ""
                     }
                     onClick={() => nav("/financeiro")}
                   >
                     Importar base
-                  </button>
-                  <button className={loc.pathname === "/financeiro" && loc.hash === "#reembolso" ? "sub-active" : ""} onClick={() => nav("/financeiro#reembolso")}>Reembolso iMile</button>
-                  <button
+                  </ScreenButton>
+                  <ScreenButton to="/financeiro#reembolso" className={loc.pathname === "/financeiro" && loc.hash === "#reembolso" ? "sub-active" : ""}>Reembolso iMile</ScreenButton>
+                  <ScreenButton to="/financeiro/pagamento-total"
                     className={
                       loc.pathname === "/financeiro/pagamento-total"
                         ? "sub-active"
@@ -1399,8 +1412,8 @@ function SecureLayoutInner({
                     onClick={() => nav("/financeiro/pagamento-total")}
                   >
                     Pagamento Total
-                  </button>
-                  <button
+                  </ScreenButton>
+                  <ScreenButton to="/financeiro/pagamento-detalhes"
                     className={
                       loc.pathname === "/financeiro/pagamento-detalhes"
                         ? "sub-active"
@@ -1409,79 +1422,80 @@ function SecureLayoutInner({
                     onClick={() => nav("/financeiro/pagamento-detalhes")}
                   >
                     Pagamento Detalhes
-                  </button>
-                  <button
+                  </ScreenButton>
+                  <ScreenButton to="/financeiro/extravios"
                     className={loc.pathname === "/financeiro/extravios" ? "sub-active" : ""}
                     onClick={() => nav("/financeiro/extravios")}
                   >
                     Extravios
-                  </button>
-                  <button
+                  </ScreenButton>
+                  <ScreenButton to="/financeiro/cnab"
                     className={loc.pathname === "/financeiro/cnab" ? "sub-active" : ""}
                     onClick={() => nav("/financeiro/cnab")}
                   >
                     Gerar CNAB
-                  </button>
+                  </ScreenButton>
                   </div>}
                   <button type="button" className="nav-company" aria-label="J&T Express" aria-expanded={financeCompany === "jt"} aria-controls="closing-jt" onClick={() => setFinanceCompany(value => value === "jt" ? null : "jt")}>J&amp;T Express<ChevronRight size={16} aria-hidden="true" className={financeCompany === "jt" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "jt" && <div className="nav-company-links" id="closing-jt" role="group" aria-label="Fechamento J&T Express">
-                    <button type="button" className={loc.pathname === "/financeiro/jt/pagamento-total" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/pagamento-total")}>Pagamento total</button>
-                    <button type="button" className={loc.pathname === "/financeiro/jt/pagamento-detalhes" ? "sub-active" : ""} onClick={() => nav("/financeiro/jt/pagamento-detalhes")}>Pagamento detalhes</button>
+                    <ScreenButton to="/financeiro/jt/fechamento">Importar base mensal</ScreenButton>
+                    <ScreenButton to="/financeiro/jt/pagamento-total" className={loc.pathname === "/financeiro/jt/pagamento-total" ? "sub-active" : ""}>Pagamento total</ScreenButton>
+                    <ScreenButton to="/financeiro/jt/pagamento-detalhes" className={loc.pathname === "/financeiro/jt/pagamento-detalhes" ? "sub-active" : ""}>Pagamento detalhes</ScreenButton>
                   </div>}
                   <button type="button" className="nav-company" aria-label="Mais Envios" aria-expanded={financeCompany === "mais-envios"} aria-controls="closing-mais-envios" onClick={() => setFinanceCompany(value => value === "mais-envios" ? null : "mais-envios")}>Mais Envios<ChevronRight size={16} aria-hidden="true" className={financeCompany === "mais-envios" ? "nav-chevron-open" : ""} /></button>
                   {financeCompany === "mais-envios" && <div className="nav-company-links" id="closing-mais-envios" role="group" aria-label="Fechamento Mais Envios">
-                    <button type="button" className={loc.pathname === "/financeiro/mais-envios/pagamento-total" ? "sub-active" : ""} onClick={() => nav("/financeiro/mais-envios/pagamento-total")}>Pagamento total</button>
-                    <button type="button" className={loc.pathname === "/financeiro/mais-envios/pagamento-detalhes" ? "sub-active" : ""} onClick={() => nav("/financeiro/mais-envios/pagamento-detalhes")}>Pagamento detalhes</button>
+                    <ScreenButton to="/financeiro/mais-envios/pagamento-total" className={loc.pathname === "/financeiro/mais-envios/pagamento-total" ? "sub-active" : ""}>Pagamento total</ScreenButton>
+                    <ScreenButton to="/financeiro/mais-envios/pagamento-detalhes" className={loc.pathname === "/financeiro/mais-envios/pagamento-detalhes" ? "sub-active" : ""}>Pagamento detalhes</ScreenButton>
                   </div>}
-                  <button className={loc.pathname === '/financeiro/notas-fiscais' ? 'sub-active' : ''} onClick={() => nav('/financeiro/notas-fiscais')}>Notas Fiscais Drops</button>
-                  <button className={loc.pathname === '/financeiro/contestacoes' ? 'sub-active' : ''} onClick={() => nav('/financeiro/contestacoes')}>Contestações</button>
+                  <ScreenButton to="/financeiro/notas-fiscais" className={loc.pathname === '/financeiro/notas-fiscais' ? 'sub-active' : ''}>Notas Fiscais Drops</ScreenButton>
+                  <ScreenButton to="/financeiro/contestacoes" className={loc.pathname === '/financeiro/contestacoes' ? 'sub-active' : ''}>Contestações</ScreenButton>
                 </div>
               )}
             </>
           )}
-          {canAccessFinancas && <button className={loc.pathname.startsWith("/financas") ? "active" : ""} onClick={() => nav("/financas")}>Financeiro</button>}
+          {canAccessFinancas && <ScreenButton to="/financas" className={loc.pathname.startsWith("/financas") ? "active" : ""}>Financeiro</ScreenButton>}
           {can("funcionarios_view") && (
-            <button
+            <ScreenButton to="/funcionarios"
               className={loc.pathname === "/funcionarios" ? "active" : ""}
               onClick={() => nav("/funcionarios")}
             >
               Funcionários
-            </button>
+            </ScreenButton>
           )}
           {(isAdmin || can("configuracoes_manage")) && (
-            <button
+            <ScreenButton to="/configuracoes"
               className={`${loc.pathname === "/configuracoes" ? "active" : ""} nav-settings`}
               onClick={() => nav("/configuracoes")}
             >
               Configurações
-            </button>
+            </ScreenButton>
           )}
           {canReadLabels && (
-            <button
+            <ScreenButton to="/leitor-etiquetas"
               className={`${loc.pathname === "/leitor-etiquetas" ? "active" : ""} nav-label-reader`}
               onClick={() => nav("/leitor-etiquetas")}
             >
               Leitor de etiquetas
-            </button>
+            </ScreenButton>
           )}
           {canManageDeliveryRoutes && (
-            <button className={`${loc.pathname === "/rotas-compartilhadas" ? "active" : ""} nav-routes`} onClick={() => nav("/rotas-compartilhadas")}>Importar roteiro</button>
+            <ScreenButton to="/rotas-compartilhadas" className={`${loc.pathname === "/rotas-compartilhadas" ? "active" : ""} nav-routes`}>Importar roteiro</ScreenButton>
           )}
           {canManageDeliveryRoutes && (
-            <button
+            <ScreenButton to="/rotas-entrega"
               className={`${loc.pathname === "/rotas-entrega" ? "active" : ""} nav-routes`}
               onClick={() => nav("/rotas-entrega")}
             >
               Rotas de entrega
-            </button>
+            </ScreenButton>
           )}
-          <button
+          <ScreenButton to="/mensagens"
             className={`${loc.pathname === "/mensagens" ? "active" : ""} nav-messages`}
             onClick={() => nav("/mensagens")}
           >
             Mensagens prontas
-          </button>
-          <button className={`nav-documents ${loc.pathname === "/documentos" ? "active" : ""}`} onClick={() => nav("/documentos")}>Documentos</button>
+          </ScreenButton>
+          <ScreenButton to="/documentos" className={`nav-documents ${loc.pathname === "/documentos" ? "active" : ""}`}>Documentos</ScreenButton>
         </nav>
         <div className="side-bottom">
           <button className="link-button" onClick={onExit}>
@@ -1503,7 +1517,7 @@ function SecureLayoutInner({
             </section>
           }
         >
-          {children}
+          {(loc.pathname === "/cadastros/novo" && new URLSearchParams(loc.search).has("edit") ? canScreen("/cadastros/novo") || canScreen("/cadastros/last-mile/novo") : canScreen(loc.pathname + loc.hash)) ? children : <section className="card employee-locked"><h2>Sem permissão</h2><p>Esta tela foi desabilitada para sua conta. Peça a um administrador para conferir suas permissões.</p></section>}
         </Suspense>
       </main>
     </div>

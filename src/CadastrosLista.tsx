@@ -21,9 +21,12 @@ type DropRow = OperationDatesRow & {
   zone: string | null;
   is_active: boolean;
   deactivated_reason: string | null;
+  cpf: string | null;
+  vehicle_plate: string | null;
+  municipality: string | null;
 };
 const PAGE_SIZE = 50;
-const columns = "id,legacy_id,status,name,partner,responsible,phone,address,zone,is_active,deactivated_reason,operation_started_at,operation_ended_at,updated_at";
+const columns = "id,legacy_id,status,name,partner,responsible,phone,address,zone,is_active,deactivated_reason,operation_started_at,operation_ended_at,updated_at,cpf,vehicle_plate,municipality";
 const requests = new Map<string, Promise<{ rows: DropRow[]; count: number }>>();
 
 function readPage(filters: CadastroFilters, kind: RegistrationKind) {
@@ -311,7 +314,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
               ))}
             </select>
           </label>
-          <label>
+          {kind === "drop_off" && <label>
             Parceiro
             <select
               aria-label="Parceiro"
@@ -323,12 +326,12 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
                 <option key={partner}>{partner}</option>
               ))}
             </select>
-          </label>
-          {CADASTRO_TEXT_FILTERS.map((entry) => (
+          </label>}
+          {CADASTRO_TEXT_FILTERS.filter(entry => kind === "drop_off" || ["name", "phone", "municipality"].includes(entry.field)).map((entry) => (
             <label key={entry.field}>
-              {entry.label}
+              {kind === "last_mile" && entry.field === "name" ? "Nome do motorista" : entry.label}
               <input
-                aria-label={entry.label}
+                aria-label={kind === "last_mile" && entry.field === "name" ? "Nome do motorista" : entry.label}
                 inputMode={"numeric" in entry ? "numeric" : "text"}
                 maxLength={entry.field === "state" ? 2 : undefined}
                 value={draft[entry.field]}
@@ -336,7 +339,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
               />
             </label>
           ))}
-          <label>
+          {kind === "drop_off" && <label>
             Zona
             <select
               aria-label="Zona"
@@ -348,7 +351,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
                 <option key={zone}>{zone}</option>
               ))}
             </select>
-          </label>
+          </label>}
         </div>
       </section>
       {(error || optionsError) && (
@@ -405,7 +408,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
           <table aria-busy={busy}>
             <thead>
               <tr>
-                {[
+                {(kind === "last_mile" ? ["ID", "Status", "Motorista", "CPF", "Telefone", "Placa", "Cidade"] : [
                   "ID",
                   "Status",
                   "Drop",
@@ -415,7 +418,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
                   "Zona",
                   "Início da operação",
                   "Fim da operação",
-                ].map((title) => (
+                ]).map((title) => (
                   <th key={title}>{title}</th>
                 ))}
                 {kind === "drop_off" && can("cadastros_edit") && <th><input type="checkbox" aria-label="Selecionar todos desta página" disabled={busy || !rows.length} checked={rows.length > 0 && selected.length === rows.length} onChange={event => setSelected(event.target.checked ? rows.map(row => row.id) : [])} /></th>}
@@ -435,14 +438,14 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
                     <strong>{drop.name}</strong>
                     {drop.is_active === false && <small className="table-subtitle">Motivo: {drop.deactivated_reason || "Não informado"}</small>}
                   </td>
-                  <td>{drop.partner || "—"}</td>
-                  <td>{drop.responsible || "—"}</td>
+                  {kind === "last_mile" ? <td>{drop.cpf || "—"}</td> : <><td>{drop.partner || "—"}</td>
+                  <td>{drop.responsible || "—"}</td></>}
                   <td>
                     <Phone value={drop.phone} />
                   </td>
-                  <td>{drop.zone || "—"}</td>
+                  {kind === "last_mile" ? <><td>{drop.vehicle_plate || "—"}</td><td>{drop.municipality || "—"}</td></> : <><td>{drop.zone || "—"}</td>
                   <td>{drop.operation_started_at?.split("-").reverse().join("/") || "—"}</td>
-                  <td>{drop.operation_ended_at?.split("-").reverse().join("/") || "—"}</td>
+                  <td>{drop.operation_ended_at?.split("-").reverse().join("/") || "—"}</td></>}
                   {kind === "drop_off" && can("cadastros_edit") && <td onClick={event => event.stopPropagation()}><input type="checkbox" aria-label={`Selecionar cadastro ${drop.legacy_id ?? drop.id}`} disabled={busy} checked={selected.includes(drop.id)} onChange={event => setSelected(current => event.target.checked ? [...current, drop.id] : current.filter(id => id !== drop.id))} /></td>}
                   <td>
                     <button
@@ -460,7 +463,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={kind === "drop_off" && can("cadastros_edit") ? 11 : 10} className="empty">
+                  <td colSpan={kind === "last_mile" ? 8 : can("cadastros_edit") ? 11 : 10} className="empty">
                     {busy
                       ? "Carregando cadastros…"
                       : error
