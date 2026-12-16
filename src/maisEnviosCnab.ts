@@ -6,9 +6,10 @@ export const pixTypes = { CPF: '03', CNPJ: '03', 'E-mail': '02', Telefone: '01',
 type PixType = keyof typeof pixTypes
 export type Beneficiary = { key: string; type: PixType | ''; holder: string; document: string }
 export type SmartPix = { pix_key: string; pix_key_type: string; pix_holder_name: string; pix_holder_document: string }
-export type SmartRegistration = { id: string; smart: string; cnpj: string | null } & Partial<SmartPix>
+export type SmartRegistration = { id: string; smart: string; cnpj: string | null; responsavel?: string } & Partial<SmartPix>
+export type SmartCnabLink = { smart_key: string; registration_id: string }
 export type DropPix = { cnpj: string | null; cpf: string | null; pix_key: string | null; pix_holder_name: string | null; pix_key_type: string | null; is_active: boolean | null }
-export type CnabRow = { smart: string; cents: number; beneficiary: Beneficiary; source: string }
+export type CnabRow = { smart: string; cents: number; beneficiary: Beneficiary; source: string; registrationId?: string; registrationName?: string; linkRegistrationId?: string }
 
 const blank = (): Beneficiary => ({ key: '', type: '', holder: '', document: '' })
 const docNumber = (value: string | null) => /^[\d.\/\s-]+$/.test(value ?? '') ? value!.replace(/\D/g, '') : ''
@@ -31,15 +32,16 @@ function validDocument(number: string) {
   return digit(12) === Number(number[12]) && digit(13) === Number(number[13])
 }
 
-export function cnabTargets(closing: MaisEnviosClosing, registrations: SmartRegistration[]) {
+export function cnabTargets(closing: MaisEnviosClosing, registrations: SmartRegistration[], links: SmartCnabLink[] = []) {
   return maisEnviosSummaries(closing.rows, closing.period)
     .filter(row => row.direction === '+Envios paga para Smart' && row.resultCents > 0)
     .map(row => {
-      const storedId = closing.contacts.find(contact => maisEnviosSmartKey(contact.smart) === maisEnviosSmartKey(row.smart))?.registrationId
+      const link = links.find(item => item.smart_key === maisEnviosSmartKey(row.smart))
+      const storedId = link?.registration_id ?? closing.contacts.find(contact => maisEnviosSmartKey(contact.smart) === maisEnviosSmartKey(row.smart))?.registrationId
       const matches = registrations.filter(reg => storedId ? reg.id === storedId : smartName(reg.smart) === smartName(row.smart))
       const registration = matches.length === 1 ? matches[0] : undefined
       const cnpj = docNumber(registration?.cnpj ?? null)
-      return { smart: row.smart, cents: row.resultCents, cnpj: cnpj.length === 14 ? cnpj : '', ambiguous: matches.length > 1, registration }
+      return { smart: row.smart, cents: row.resultCents, cnpj: cnpj.length === 14 ? cnpj : '', ambiguous: matches.length > 1, registration, linkRegistrationId: link?.registration_id }
     })
 }
 
@@ -85,8 +87,8 @@ export function fallbackDropCnabDocuments(targets: ReturnType<typeof cnabTargets
 }
 
 export function prepareSmartCnab(targets: ReturnType<typeof cnabTargets>, drops: DropPix[]): CnabRow[] {
-  return targets.map(({ smart, cents, cnpj, ambiguous, registration }) => {
-    const row = { smart, cents, beneficiary: blank() }
+  return targets.map(({ smart, cents, cnpj, ambiguous, registration, linkRegistrationId }) => {
+    const row = { smart, cents, beneficiary: blank(), registrationId: registration?.id, registrationName: registration?.smart, linkRegistrationId }
     const pix = readSmartPix(registration)
     if (pix) return { ...row, beneficiary: pix, source: 'Pix do cadastro Mais Envios' }
     if (!cnpj) return { ...row, source: ambiguous ? 'Mais de um cadastro Smart encontrado' : 'Smart sem cadastro vinculado com CNPJ' }
@@ -105,12 +107,19 @@ export function prepareSmartCnab(targets: ReturnType<typeof cnabTargets>, drops:
 export async function loadSmartCnab(db: SupabaseClient, closing: MaisEnviosClosing) {
   const registrations: SmartRegistration[] = []
   for (let offset = 0; ; offset += 100) {
-    const { data, error } = await db.from('mais_envios_registrations').select('id,smart,cnpj,pix_key,pix_key_type,pix_holder_name,pix_holder_document').order('id').range(offset, offset + 99)
+    const { data, error } = await db.from('mais_envios_registrations').select('id,smart,cnpj,responsavel,pix_key,pix_key_type,pix_holder_name,pix_holder_document').order('id').range(offset, offset + 99)
     if (error) throw error
     registrations.push(...data)
     if (data.length < 100) break
   }
-  const targets = cnabTargets(closing, registrations)
+  const links: SmartCnabLink[] = []
+  for (let offset = 0; ; offset += 100) {
+    const { data, error } = await db.from('mais_envios_cnab_links').select('smart_key,registration_id').eq('closing_id', closing.id).order('smart_key').range(offset, offset + 99)
+    if (error) throw error
+    links.push(...data)
+    if (data.length < 100) break
+  }
+  const targets = cnabTargets(closing, registrations, links)
   const docs = fallbackDropCnabDocuments(targets)
   const drops: DropPix[] = []
   for (let start = 0; start < docs.length; start += 5) {
@@ -123,7 +132,7 @@ export async function loadSmartCnab(db: SupabaseClient, closing: MaisEnviosClosi
       if (data.length < 100) break
     }
   }
-  return prepareSmartCnab(targets, drops)
+  return { rows: prepareSmartCnab(targets, drops), registrations }
 }
 
 function beneficiaryProblem({ key, type, holder, document }: Beneficiary): { field: keyof SmartPix; message: string } | undefined {

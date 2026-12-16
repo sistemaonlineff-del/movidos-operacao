@@ -44,6 +44,27 @@ test('Mais Envios code rules match VBA M_Inserir_Fechamento instead of the audio
   assert.equal(domain.maisEnviosPostingValidity('Em transito'),'pending')
 })
 
+test('explicit CNAB link uses existing Pix despite different PDV and closing names without guessing the holder',()=>{
+  const smart='LICENCA SMART CLIENTE DE CARVAL\u041d\u041e 186'
+  const registration={id:'registered-pdv',smart:'PDV SMART MAIS ENVIO 186 ABC',responsavel:'Cliente de Carvalho',cnpj:null,
+    pix_key:'(11) 99999-0000',pix_key_type:'Telefone',pix_holder_name:'Titular autorizado',pix_holder_document:'52998224725'}
+  const closing={id:'closing',period:'Novembro',contacts:[{smart,registrationId:null}],
+    rows:[{kind:'marketplace',smart,period:'Novembro',validity:'valid',valueCents:0}]}
+  const original=structuredClone(closing),originalRegistration=structuredClone(registration)
+  const unlinked=cnab.prepareSmartCnab(cnab.cnabTargets(closing,[registration]),[])
+  assert.equal(unlinked[0].beneficiary.key,'')
+  const links=[{smart_key:domain.maisEnviosSmartKey(smart),registration_id:registration.id}]
+  const linked=cnab.prepareSmartCnab(cnab.cnabTargets(closing,[registration],links),[])
+  assert.equal(linked[0].registrationId,registration.id)
+  assert.equal(linked[0].linkRegistrationId,registration.id)
+  assert.equal(cnab.beneficiaryIssue(linked[0].beneficiary),'')
+  assert.deepEqual(cnab.smartCnabPayments(linked,'2026-12-17').map(({value,pix,pixType})=>({value,pix,pixType})),
+    [{value:0.50,pix:'+5511999990000',pixType:'01'}])
+  const missing=cnab.prepareSmartCnab(cnab.cnabTargets(closing,[{...registration,id:'other',smart}],links),[])
+  assert.equal(missing[0].beneficiary.key,'','A missing explicit ID must not fall back to another payee by name')
+  assert.deepEqual(closing,original);assert.deepEqual(registration,originalRegistration)
+})
+
 test('one distinct postal code is extracted across newlines, repeated copies are not multiple candidates',()=>{
   assert.equal(domain.extractMaisEnviosCode('label ab12345\r\n6789br AB123456789BR'),'AB123456789BR')
   assert.equal(domain.maisEnviosCodeValidity('label AB123456789BR AB123456789BR'),'valid')
@@ -161,9 +182,38 @@ test('Mais Envios migration is isolated, repeatable, financial-only, immutable a
     await assert.rejects(save('other@example.invalid','new@example.invalid'),/tentativa de envio/)
     assert.equal((await db.query('select recipient from mais_envios_mail_recipients')).rows[0].recipient,'new@example.invalid')
     assert.deepEqual((await db.query('select * from mais_envios_closings')).rows,snapshot)
+    await db.exec(`reset role;
+      create table mais_envios_registrations(id uuid primary key);
+      insert into mais_envios_registrations values('33333333-3333-4333-8333-333333333333'),('44444444-4444-4444-8444-444444444444');
+      alter table user_module_permissions add column cadastros_view boolean default true;
+      create function has_module_permission(permission text) returns boolean language sql security definer set search_path=public
+        as $$select exists(select 1 from user_module_permissions where user_id=auth.uid() and cadastros_view and permission='cadastros_view')$$;`)
+    const linkSql=await readFile('supabase/migrations/20261216130000_mais_envios_cnab_links.sql','utf8')
+    await db.exec(linkSql);await db.exec(linkSql)
+    const first='33333333-3333-4333-8333-333333333333',second='44444444-4444-4444-8444-444444444444'
+    const link=(registration=first,expected=null,smart='smart a')=>db.query('select save_mais_envios_cnab_link($1,$2,$3,$4)',[closingId,smart,registration,expected])
+    await db.exec('set role anon');await assert.rejects(link(),/permission denied/)
+    await db.exec('reset role;update user_module_permissions set financeiro_manage=false;set role authenticated')
+    await assert.rejects(link(),/Sem permissao/)
+    await db.exec('reset role;update user_module_permissions set financeiro_manage=true,cadastros_view=false;set role authenticated')
+    await assert.rejects(link(),/Sem permissao/)
+    await db.exec('reset role;update user_module_permissions set cadastros_view=true;set role authenticated')
+    await assert.rejects(link(first,null,'other smart'),/Smart nao encontrada/)
+    await assert.rejects(link('55555555-5555-4555-8555-555555555555'),/Cadastro Mais Envios nao encontrado/)
+    await assert.rejects(db.query('insert into mais_envios_cnab_links(closing_id,smart_key,registration_id,updated_by) values($1,$2,$3,$4)',[closingId,'smart a',first,id]),/permission denied/)
+    await link()
+    assert.deepEqual((await db.query('select registration_id from mais_envios_cnab_links')).rows,[{registration_id:first}])
+    await assert.rejects(link(second),/vinculo mudou/)
+    await link(second,first)
+    await assert.rejects(db.exec("update mais_envios_cnab_links set smart_key='forjado'"),/permission denied/)
+    await db.exec('reset role;set role service_role')
+    assert.deepEqual((await db.query('select registration_id from mais_envios_cnab_links')).rows,[{registration_id:second}])
+    assert.deepEqual((await db.query('select * from mais_envios_closings')).rows,snapshot)
     await db.exec("reset role;update user_profiles set is_active=false;set role authenticated")
     assert.equal((await db.query('select count(*) from mais_envios_closings')).rows[0].count,0)
     assert.equal((await db.query('select count(*) from mais_envios_mail_recipients')).rows[0].count,0)
+    assert.equal((await db.query('select count(*) from mais_envios_cnab_links')).rows[0].count,0)
+    await assert.rejects(link(first,second),/Sem permissao/)
   }finally{await db.close()}
 })
 
