@@ -14,7 +14,7 @@ const deleteProtection = softDeleteMigration.slice(
 )
 const actor = '11111111-1111-4111-8111-111111111111'
 
-async function withDatabase(run, { applyMigration = true } = {}) {
+async function withDatabase(run, { applyMigration = true, legacyExcluded = false } = {}) {
   const database = new PGlite()
   try {
     await database.exec(`
@@ -28,6 +28,7 @@ async function withDatabase(run, { applyMigration = true } = {}) {
       create table public.drops (
         id uuid primary key default gen_random_uuid(),
         name text not null,
+        status text not null default 'ATIVO',
         partner text not null,
         municipality text not null,
         registration_type text,
@@ -103,6 +104,13 @@ async function withDatabase(run, { applyMigration = true } = {}) {
         for each row execute function public.fixture_audit_drop_change();
       select set_config('test.actor','${actor}',false);
     `)
+    if(legacyExcluded) await database.exec(`
+      insert into drops(name,status,partner,municipality,responsible,is_active,operation_started_at,operation_ended_at) values
+      ('Ponto substituido','EXCLUÍDO','IMILE','Suzano','Legado inconsistente',true,null,null),
+      ('Ponto substituido','EXCLUÍDO','IMILE','Suzano','Anterior encerrado',false,'2026-02-24','2026-12-15');
+      insert into financial_drop_items select 2,id,99.50,'{"name":"Ponto substituido","responsible":"Anterior"}' from drops where responsible='Anterior encerrado';
+      insert into financial_payment_history select 2,id,99.50,'Historico anterior preservado' from drops where responsible='Anterior encerrado';
+    `)
     assert.ok(deleteProtection.includes('create trigger prevent_drops_delete'))
     await database.exec(deleteProtection)
     await database.exec(successorsMigration)
@@ -114,6 +122,39 @@ async function withDatabase(run, { applyMigration = true } = {}) {
     await database.close()
   }
 }
+
+test('excluded-but-active legacy flag is repaired without touching historical dates or finances; a dated successor is allowed',async()=>{
+  await withDatabase(async db=>{
+    const correction=await readFile('supabase/migrations/20261216191000_excluded_drop_consistency.sql','utf8')
+    const before=await snapshot(db)
+    const insert=(start='2026-12-16')=>db.query("insert into drops(name,partner,municipality,responsible,operation_started_at) values('Ponto substituido','IMILE','Suzano','Novo responsavel',$1)",[start])
+    await assert.rejects(insert(),error=>error.code==='23505')
+    await db.exec("select set_config('test.actor','',false)")
+    await db.exec(correction)
+    const repaired=await snapshot(db)
+    assert.deepEqual(repaired.financial,before.financial);assert.deepEqual(repaired.history,before.history)
+    assert.deepEqual(repaired.policies,before.policies);assert.deepEqual(repaired.grants,before.grants)
+    const legacy=repaired.drops.find(row=>row.responsible==='Legado inconsistente')
+    assert.equal(legacy.is_active,false);assert.equal(legacy.operation_started_at,null);assert.equal(legacy.operation_ended_at,null)
+    assert.match(legacy.deactivated_reason,/Correcao de consistencia/)
+    assert.deepEqual(repaired.drops.find(row=>row.responsible==='Anterior encerrado'),before.drops.find(row=>row.responsible==='Anterior encerrado'))
+    await db.exec(correction)
+    assert.deepEqual((await snapshot(db)).drops,repaired.drops)
+    assert.deepEqual((await snapshot(db)).audit,repaired.audit)
+    await db.exec(`select set_config('test.actor','${actor}',false);select set_config('test.can_manage','yes',false);set role authenticated`)
+    await assert.rejects(insert(null),error=>error.code==='23505')
+    await assert.rejects(insert('2026-12-15'),error=>error.code==='23505')
+    await insert()
+    await assert.rejects(insert('2026-12-17'),error=>error.code==='23505')
+    await assert.rejects(db.query("update drops set status='ATIVO',is_active=true where id=$1",[legacy.id]),error=>error.code==='23505')
+    await db.exec("update drops set status='EXCLUÍDO',deactivated_reason='Encerramento confirmado' where responsible='Novo responsavel'")
+    assert.equal((await db.query("select is_active from drops where responsible='Novo responsavel'")).rows[0].is_active,false)
+    await db.exec("insert into drops(name,status,partner,municipality) values('Outro excluido','EXCLUÍDO','IMILE','Suzano')")
+    assert.equal((await db.query("select is_active from drops where name='Outro excluido'")).rows[0].is_active,false)
+    assert.deepEqual((await db.query('select * from financial_drop_items order by id')).rows,before.financial)
+    assert.deepEqual((await db.query('select * from financial_payment_history order by id')).rows,before.history)
+  },{legacyExcluded:true})
+})
 
 async function snapshot(database) {
   return {

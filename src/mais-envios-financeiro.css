@@ -1,4 +1,12 @@
 .mais-envios-finance{contain:inline-size;min-width:0;color:var(--text,#20332f)}
+.mef-quantity-modal{border:0;max-width:min(740px,calc(100vw - 32px));max-height:90vh;overflow-y:auto;text-align:left;font-size:14px;overflow-wrap:anywhere}
+.mef-quantity-modal::backdrop{background:rgba(0,0,0,.45)}
+.mef-quantity-modal label{display:grid;gap:6px;margin:12px 0;font-weight:600}
+.mef-quantity-modal input,.mef-quantity-modal textarea{width:100%;max-width:100%;min-width:0}
+.mef-quantity-modal textarea{min-height:85px;resize:vertical;font:inherit;padding:12px;border:1px solid var(--border,#d5e0de);border-radius:12px}
+.mef-quantity-modal li{margin:10px 0}
+.mef-table-scroll .mef-actions{flex-wrap:wrap}
+.mef-table-scroll .mef-actions button{max-width:100%;white-space:normal}
 .app:has(.mais-envios-finance)>.content{min-width:0;margin:0 auto;align-self:start}
 .mef-heading,.mef-actions,.mef-toolbar,.mef-import,.mef-pagination{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .mef-heading{justify-content:space-between;margin-bottom:16px}.mef-heading h1{font-size:26px;margin:0;letter-spacing:0}

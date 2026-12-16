@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 import * as XLSX from 'xlsx'
 import PizZip from 'pizzip'
 import { buildSync } from 'esbuild'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 const permissionsCode=buildSync({entryPoints:['src/screenPermissions.ts'],bundle:true,format:'esm',platform:'node',write:false}).outputFiles[0].text
 const {screenLabels,reservedScreens}=await import(`data:text/javascript;base64,${Buffer.from(permissionsCode).toString('base64')}`)
@@ -23,6 +24,7 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],reviews:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
   state.templates={};state.mailActions=[];state.failSmart='';state.failTemplate=false;state.testRecipient=null;state.cnabLinks=[];state.linkWrites=0;state.failLink=false
+  state.quantityHistory=[];state.failQuantity=false;state.failQuantityHistory=false;state.staleSend=false
   await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user:fixtureUser,jwt})
   await context.routeWebSocket('**/*',socket=>{if(new URL(socket.url()).origin===origin.replace('http:','ws:'))socket.connectToServer();else socket.close()})
   await context.route('**/*',async route=>{
@@ -73,6 +75,23 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
           return json(state.drops??[])
         }
         if(table==='mais_envios_closing_mail')return json(state.logs)
+        if(table==='mais_envios_quantity_history'){
+          if(state.failQuantityHistory)return json({message:'Historico indisponivel'},503)
+          return json(state.quantityHistory.filter(item=>`eq.${item.smart_key}`===url.searchParams.get('smart_key')).slice().reverse())
+        }
+        if(table==='correct_mais_envios_quantity'){
+          assert.ok(manage)
+          const body=request.postDataJSON(),closing=state.records.find(item=>item.id===body.p_closing_id)
+          assert.ok(closing);assert.equal(body.p_expected_revision,closing.quantity_revision??0)
+          assert.ok(Number.isInteger(body.p_packages)&&body.p_packages>=0&&body.p_reason.length>=5)
+          if(state.failQuantity)return json({message:'O fechamento mudou. Atualize antes de corrigir.',code:'40001'},409)
+          const previous=closing.quantity_adjustments?.find(item=>item.smart_key===body.p_smart_key)
+          const original=closing.rows.filter(item=>item.smart.toLowerCase()===body.p_smart_key&&item.kind==='marketplace'&&item.validity==='valid').length
+          closing.quantity_revision=(closing.quantity_revision??0)+1
+          state.quantityHistory.push({closing_id:closing.id,smart_key:body.p_smart_key,revision:closing.quantity_revision,original_packages:original,previous_packages:previous?.packages??original,packages:body.p_packages,reason:body.p_reason,created_by:user.id,created_at:'2026-12-16T12:00:00Z'})
+          closing.quantity_adjustments=[...(closing.quantity_adjustments??[]).filter(item=>item.smart_key!==body.p_smart_key),{smart_key:body.p_smart_key,packages:body.p_packages,reason:body.p_reason,revision:closing.quantity_revision}]
+          return json(closing)
+        }
         if(table==='mais_envios_mail_recipients')return json(state.recipients)
         if(table==='save_mais_envios_mail_recipient'){
           const body=request.postDataJSON()
@@ -125,12 +144,14 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
         const key=payload.smart.toLowerCase(),contact=closing.contacts.find(contact=>contact.smart===payload.smart)
         assert.ok(contact);assert.ok(payload.subject&&payload.body)
         assert.equal(payload.expectedRecipient,state.recipients.find(row=>row.smart_key===key)?.recipient??contact.email)
+        assert.equal(payload.expectedQuantityRevision,closing.quantity_adjustments?.find(item=>item.smart_key===key)?.revision??0)
+        if(state.staleSend)return json({status:'not_sent',error:'A quantidade mudou. Atualize o fechamento. Nenhum e-mail disparado.'},409)
         state.sends.push(payload)
         if(state.failSmart===payload.smart){
-          state.logs.push({smart_key:key,status:'incerto',error_message:'Conexao interrompida. Confira a caixa remetente.'})
+          state.logs.push({smart_key:key,quantity_revision:payload.expectedQuantityRevision,status:'incerto',error_message:'Conexao interrompida. Confira a caixa remetente.'})
           return json({status:'incerto',error:'Conexao interrompida. Confira a caixa remetente.'},502)
         }
-        state.logs.push({smart_key:key,status:'aceito'})
+        state.logs.push({smart_key:key,quantity_revision:payload.expectedQuantityRevision,status:'aceito'})
         return json({status:'aceito',duplicate:false})
       }
       assert.ok(!url.pathname.startsWith('/api/'),`Unmocked API ${url.pathname}`)
@@ -343,6 +364,89 @@ try{
   assert.equal(review.state.writes.length,0);assert.equal(review.state.sends.length,0)
   assert.deepEqual(review.state.errors,[]);assert.deepEqual(review.state.records,[stored])
   await review.context.close()
+  for(const mobile of [false,true]){
+    const quantityClosing=structuredClone(stored),base=stored.rows.find(row=>row.kind==='marketplace'&&row.validity==='valid')
+    quantityClosing.contacts=quantityClosing.contacts.map(contact=>({...contact,email:contact.smart==='Smart A'?'a@example.invalid':'b@example.invalid'}))
+    quantityClosing.rows=Array.from({length:63},(_,index)=>{
+      const row=structuredClone(base),smart=index===62?'Smart B':'Smart A',code=String(1000000000+index)
+      Object.assign(row,{id:crypto.randomUUID(),smart,code,originalCode:code})
+      row.values[4]=smart;row.values[5]=code
+      return row
+    })
+    const q=await fixture({mobile,source:[quantityClosing]}),p=q.page
+    q.state.logs=[{smart_key:'smart a',status:'aceito',quantity_revision:0},{smart_key:'smart b',status:'aceito',quantity_revision:0}]
+    q.state.registrations.forEach((row,index)=>Object.assign(row,{cnpj:index?'11444777000161':'11222333000181',pix_key:index?'b@example.invalid':'a@example.invalid'}))
+    await p.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+    await p.getByLabel('Fechamento salvo',{exact:true}).selectOption(quantityClosing.id)
+    const bank=p.getByRole('region',{name:'CNAB Banco Inter'})
+    await bank.getByRole('button',{name:'Preparar CNAB',exact:true}).click()
+    await bank.getByRole('status').filter({hasText:'0 pendência(s)'}).waitFor()
+    const open=p.getByRole('button',{name:'Editar quantidade Smart A',exact:true})
+    await open.click()
+    const dialog=p.getByRole('dialog',{name:'Corrigir quantidade Smart A',exact:true})
+    const save=dialog.getByRole('button',{name:'Salvar correcao',exact:true})
+    await dialog.getByLabel('Quantidade corrigida',{exact:true}).fill('81')
+    assert.equal(await save.isDisabled(),true,'A reason must be mandatory')
+    await dialog.getByLabel('Motivo da correcao',{exact:true}).fill('Conferencia dos comprovantes')
+    await dialog.getByRole('status').filter({hasText:'Novo resultado: R$ 40,50'}).waitFor()
+    const bounds=await dialog.boundingBox()
+    // The app deliberately uses a 980px mobile layout viewport; compare CSS coordinates in that space.
+    const viewport=await p.evaluate(()=>({width:innerWidth,height:innerHeight}))
+    assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=viewport.width+1&&bounds.y+bounds.height<=viewport.height+1,JSON.stringify({mobile,bounds,viewport}))
+    await dialog.screenshot({path:`${output}/screenshots/quantity-${mobile?'mobile':'desktop'}.png`})
+    p.once('dialog',event=>event.dismiss());await save.click()
+    assert.equal(q.state.quantityHistory.length,0);assert.equal(q.state.sends.length,0)
+    q.state.failQuantity=true
+    p.once('dialog',event=>event.accept());await save.click()
+    await dialog.getByRole('alert').filter({hasText:'O fechamento mudou'}).waitFor()
+    assert.equal(q.state.quantityHistory.length,0);assert.deepEqual(q.state.records,[quantityClosing])
+    q.state.failQuantity=false
+    p.once('dialog',event=>{assert.match(event.message(),/de 62 para 81/);return event.accept()});await save.click()
+    await p.getByRole('status').filter({hasText:'Quantidade corrigida e historico salvo'}).waitFor()
+    assert.equal(q.state.quantityHistory.length,1);assert.equal(q.state.sends.length,0)
+    assert.deepEqual(q.state.records[0].rows,quantityClosing.rows)
+    assert.equal(await bank.getByRole('button',{name:'Baixar CNAB Banco Inter',exact:true}).count(),0,'Correction must discard the old bank preview')
+    await p.reload();await p.getByLabel('Fechamento salvo',{exact:true}).selectOption(quantityClosing.id)
+    await p.getByText('Base 62 - revisao 1',{exact:true}).waitFor()
+    assert.equal(await p.getByRole('button',{name:'Enviar e-mail Smart B',exact:true}).isDisabled(),true,'Other Smarts must not become eligible again')
+    await open.click();await dialog.getByText('Historico de alteracoes (ultimas 50)',{exact:true}).click()
+    await dialog.getByText(/Revisao 1: 62 para 81 pacotes/).waitFor()
+    await dialog.getByRole('button',{name:'Cancelar',exact:true}).click()
+    q.state.failQuantityHistory=true;await open.click()
+    await dialog.getByRole('alert').filter({hasText:'Historico indisponivel'}).waitFor()
+    await dialog.getByLabel('Quantidade corrigida',{exact:true}).fill('82')
+    await dialog.getByLabel('Motivo da correcao',{exact:true}).fill('Outra conferencia')
+    assert.equal(await save.isDisabled(),true)
+    await dialog.getByRole('button',{name:'Cancelar',exact:true}).click();q.state.failQuantityHistory=false
+    if(!mobile){
+      const pdf=await download(p,p.getByRole('button',{name:'PDF Smart A',exact:true}))
+      const task=getDocument({data:new Uint8Array(pdf),useSystemFonts:true})
+      try{
+        const document=await task.promise,text=(await(await document.getPage(1)).getTextContent()).items.map(item=>item.str).join(' ')
+        assert.match(text,/81/);assert.match(text,/62/);assert.match(text,/40,50/);assert.match(text,/Conferencia dos comprovantes/)
+      }finally{await task.destroy()}
+      const workbook=XLSX.read(await download(p,p.getByRole('button',{name:'Excel',exact:true})),{type:'buffer'})
+      const summary=XLSX.utils.sheet_to_json(workbook.Sheets['Resumo Final'],{header:1})
+      assert.ok(summary.some(row=>row.includes('Smart A')&&row.includes(81)&&row.includes(62)&&row.includes('Conferencia dos comprovantes')))
+      await bank.getByRole('button',{name:'Preparar CNAB',exact:true}).click()
+      await bank.getByRole('status').filter({hasText:'0 pendência(s)'}).waitFor()
+      await bank.getByLabel('Data de pagamento',{exact:true}).fill('2026-12-17');await bank.getByRole('checkbox').check()
+      const records=(await download(p,bank.getByRole('button',{name:'Baixar CNAB Banco Inter',exact:true}))).toString().split('\r\n')
+      assert.equal(records[2].slice(119,134),'000000000004050')
+    }
+    const resend=p.getByRole('button',{name:'Reenviar correcao Smart A',exact:true})
+    p.once('dialog',event=>event.dismiss());await resend.click();assert.equal(q.state.sends.length,0)
+    q.state.staleSend=true;p.once('dialog',event=>event.accept());await resend.click()
+    await p.getByRole('alert').filter({hasText:'Nenhum e-mail disparado'}).waitFor()
+    assert.equal(q.state.sends.length,0);assert.equal(q.state.logs.length,2)
+    assert.equal(await resend.isEnabled(),true,'A confirmed no-send conflict must not create an uncertain attempt')
+    q.state.staleSend=false;p.once('dialog',event=>{assert.match(event.message(),/versao corrigida/);return event.accept()});await resend.click()
+    await p.getByRole('status').filter({hasText:'E-mail aceito pelo provedor'}).waitFor()
+    assert.equal(q.state.sends.length,1);assert.equal(q.state.sends[0].expectedQuantityRevision,1)
+    assert.equal(q.state.logs.length,3);assert.equal(await resend.isDisabled(),true)
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1))
+    assert.deepEqual(q.state.errors,[]);await q.context.close()
+  }
   const outbound=structuredClone(stored)
   outbound.contacts.find(contact=>contact.smart==='Smart B').email='b@example.invalid'
   const extra=structuredClone(outbound.rows.find(row=>row.kind==='marketplace'&&row.validity==='valid'))

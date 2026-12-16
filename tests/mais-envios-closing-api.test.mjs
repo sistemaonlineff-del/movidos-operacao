@@ -161,6 +161,20 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     assert.equal((await invoke({...edited,body:'Outra versao para testar.'})).status,200)
     assert.equal(deliveries.length,5)
     assert.deepEqual(closing,before)
+    closing.quantity_revision=2
+    closing.quantity_adjustments=[
+      {smart_key:'smart a',packages:81,reason:'Conferencia Smart A',revision:1},
+      {smart_key:'smart b',packages:81,reason:'Conferencia Smart B',revision:2},
+    ]
+    assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,false)
+    assert.equal(deliveries.length,6)
+    assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,true)
+    closing.quantity_revision=3;closing.quantity_adjustments[1]={...closing.quantity_adjustments[1],packages:82,revision:3}
+    assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,false)
+    closing.quantity_revision=4;closing.quantity_adjustments[1]={...closing.quantity_adjustments[1],packages:81,revision:4}
+    assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,false)
+    assert.equal(deliveries.length,8)
+    delete closing.quantity_revision;delete closing.quantity_adjustments
     logs.length=0;failProvider=true
     assert.equal((await invoke()).status,502);assert.equal((await invoke()).status,409)
     logs.length=0;failProvider=false;failFinish=true
@@ -196,14 +210,14 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
       if(method==='POST'){
         if(race)return Response.json({code:'40001'},{status:500})
         if(reserveError)return Response.json({code:reserveError},{status:400})
-        if(logs.length)return Response.json({code:'23505'},{status:409})
-        logs.push({id:crypto.randomUUID(),...body});return Response.json(logs[0],{status:201})
+        if(logs.some(log=>log.quantity_revision===body.quantity_revision))return Response.json({code:'23505'},{status:409})
+        logs.push({id:crypto.randomUUID(),...body});return Response.json(logs.at(-1),{status:201})
       }
       if(method==='PATCH'){
         if(failFinish)return Response.json({message:'local failure'},{status:503})
-        Object.assign(logs[0],body);return new Response(null,{status:204})
+        Object.assign(logs.find(log=>`eq.${log.id}`===url.searchParams.get('id')),body);return new Response(null,{status:204})
       }
-      return Response.json(logs)
+      return Response.json(logs.filter(log=>`eq.${log.quantity_revision}`===url.searchParams.get('quantity_revision')))
     }
     if(url.origin==='https://login.microsoftonline.com')return Response.json({access_token:'synthetic-only'})
     assert.equal(url.origin,'https://graph.microsoft.com')
@@ -250,6 +264,25 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     assert.deepEqual(closing,before)
     assert.ok(Buffer.from(deliveries[0].attachments[0].contentBytes,'base64').subarray(0,5).equals(Buffer.from('%PDF-')))
     assert.equal((await invoke()).payload.duplicate,true);assert.equal(deliveries.length,1)
+    closing.quantity_revision=1
+    closing.quantity_adjustments=[{smart_key:'smart a',packages:81,reason:'Conferencia dos comprovantes',revision:1}]
+    const stale=await invoke()
+    assert.equal(stale.status,409);assert.equal(stale.payload.status,'not_sent')
+    assert.equal(deliveries.length,1);assert.equal(logs.length,1)
+    const corrected={expectedQuantityRevision:1}
+    assert.equal((await invoke(true,recipient,corrected)).payload.duplicate,false)
+    assert.equal(deliveries.length,2);assert.deepEqual(logs.map(log=>log.quantity_revision),[0,1])
+    assert.ok(logs.every(log=>log.status==='aceito'))
+    assert.equal((await invoke(true,recipient,corrected)).payload.duplicate,true)
+    assert.equal(deliveries.length,2)
+    const loading=getDocument({data:new Uint8Array(Buffer.from(deliveries[1].attachments[0].contentBytes,'base64')),useSystemFonts:true})
+    try {
+      const pdf=await loading.promise
+      const text=(await(await pdf.getPage(1)).getTextContent()).items.map(item=>item.str).join(' ')
+      assert.match(text,/81/);assert.match(text,/40,50/);assert.match(text,/Conferencia dos comprovantes/)
+    }finally{await loading.destroy()}
+    assert.deepEqual(closing.rows,before.rows)
+    delete closing.quantity_revision;delete closing.quantity_adjustments;deliveries.length=1
     logs.length=0;failProvider=true
     assert.equal((await invoke()).status,502);assert.equal(logs[0].status,'incerto')
     assert.equal(logs[0].subject,closing.subject);assert.equal(logs[0].body,closing.body)

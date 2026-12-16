@@ -5,15 +5,16 @@ import PizZip from 'pizzip'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import MaisEnviosCnabPanel from './MaisEnviosCnabPanel'
+import MaisEnviosQuantityEditor from './MaisEnviosQuantityEditor'
 import { isMaisEnviosEmail, maisEnviosTemplateKey, suggestMaisEnviosEmail, validateMaisEnviosMailText } from './maisEnviosRecipients'
 import { createOutlookDraft, downloadOutlookDraft, safeFileName } from './emailDraft'
-import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosPostingValidity, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
+import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosPostingValidity, maisEnviosQuantityRevision, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
   type MaisEnviosClosing, type MaisEnviosClosingContact, type MaisEnviosClosingRow } from './maisEnviosClosing'
 import { createMaisEnviosPdf, maisEnviosMarketHeaders, maisEnviosMoney, maisEnviosPostingHeaders, maisEnviosValidityLabel } from './maisEnviosReport'
 import './mais-envios-financeiro.css'
 
 type Registration = { id: string; smart: string; email: string; responsavel: string }
-type MailLog = { smart_key: string; status: string; error_message?: string }
+type MailLog = { smart_key: string; status: string; quantity_revision?: number; error_message?: string }
 const BASE = '/financeiro/mais-envios'
 const message = (error: unknown) => error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Nao foi possivel concluir a operacao.'
 const defaultBody = (period: string) => `Boa tarde!\n\nSegue em anexo o fechamento da Mais Envios referente ao periodo ${period}. O Resultado final mostra se ha valores a pagar ou a receber.\n\nEm caso de duvidas, estou a disposicao.\n\nAtenciosamente,`
@@ -55,12 +56,14 @@ export default function MaisEnviosFinanceiro() {
   const recipientFor = (contact: MaisEnviosClosingContact) =>
     (recipientsReady ? recipients?.values[maisEnviosSmartKey(contact.smart)] : undefined) ?? contact.email
   const mailReady = Boolean(saved && current && mailContent?.id === current.id && recipientsReady && !loading && !loadFailed)
+  const currentMailLog = (smart: string) => mailLogs.find(log => log.smart_key === maisEnviosSmartKey(smart) &&
+    (log.quantity_revision ?? 0) === (current ? maisEnviosQuantityRevision(current, smart) : 0))
   const eligibleContacts = current?.contacts.filter(contact => {
     const key = maisEnviosSmartKey(contact.smart)
-    return mailReady && isMaisEnviosEmail(recipientFor(contact)) && recipientEdits[key] === undefined && !mailLogs.some(log => log.smart_key === key)
+    return mailReady && isMaisEnviosEmail(recipientFor(contact)) && recipientEdits[key] === undefined && !currentMailLog(contact.smart)
   }) ?? []
   const historyRows = history.flatMap(closing => closing.rows)
-  const summaries = current ? maisEnviosSummaries(current.rows, current.period) : []
+  const summaries = current ? maisEnviosSummaries(current.rows, current.period, current.quantity_adjustments) : []
   const pending = current?.rows.filter(row => row.validity === 'pending' || !row.smart.trim()).length ?? 0
   const smartNames = [...new Set([...registrations.map(row => row.smart), ...(current?.rows.map(row => row.smart) ?? [])].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'))
   const visible = current?.rows.filter(row => row.kind === kind && (!smart || maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart)) && (!validity || row.validity === validity)) ?? []
@@ -84,7 +87,7 @@ export default function MaisEnviosFinanceiro() {
     let active = true
     setMailLogs([]); setRecipients(null); setRecipientEdits({})
     if (savedId && !draft && supabase) void Promise.all([
-      supabase.from('mais_envios_closing_mail').select('smart_key,status,error_message').eq('closing_id', savedId),
+      supabase.from('mais_envios_closing_mail').select('smart_key,status,error_message,quantity_revision').eq('closing_id', savedId),
       supabase.from('mais_envios_mail_recipients').select('smart_key,recipient').eq('closing_id', savedId),
     ]).then(([logs, corrections]) => {
       if (!active) return
@@ -127,18 +130,19 @@ export default function MaisEnviosFinanceiro() {
   const sendOne = async (contact: MaisEnviosClosingContact) => {
     if (!current || !mailReady) throw new Error('Atualize o fechamento antes de enviar.')
     const key = maisEnviosSmartKey(contact.smart), content = mailText()
+    const revision = maisEnviosQuantityRevision(current, contact.smart)
     const record = (status: string, error_message?: string) => {
-      setMailLogs(value => [...value.filter(log => log.smart_key !== key), { smart_key: key, status, error_message }])
+      setMailLogs(value => [...value.filter(log => log.smart_key !== key || (log.quantity_revision ?? 0) !== revision), { smart_key: key, quantity_revision: revision, status, error_message }])
       setSelectedMail(value => value.filter(item => item !== key))
     }
     let result
-    try { result = await requestMail({ closingId: current.id, smart: contact.smart, expectedRecipient: recipientFor(contact), ...content }) }
+    try { result = await requestMail({ closingId: current.id, smart: contact.smart, expectedRecipient: recipientFor(contact), expectedQuantityRevision: revision, ...content }) }
     catch (failure) {
       record('incerto', message(failure))
       throw new Error(`${message(failure)} Lote interrompido; confira a caixa remetente e atualize os envios antes de tentar novamente.`)
     }
     if (!result.ok || result.status !== 'aceito') {
-      if (result.status === 'incerto' || result.status === 'enviando' || result.httpStatus === 409 || (result.httpStatus >= 500 && result.httpStatus !== 503) || result.ok) record('incerto', result.error)
+      if (result.status === 'incerto' || result.status === 'enviando' || (result.httpStatus === 409 && result.status !== 'not_sent') || (result.httpStatus >= 500 && result.httpStatus !== 503) || result.ok) record('incerto', result.error)
       throw new Error(result.error || 'Envio sem confirmacao. Confira a caixa remetente; nao repita.')
     }
     record('aceito')
@@ -184,7 +188,7 @@ export default function MaisEnviosFinanceiro() {
           const config = await requestMail({ mode: 'configuration' })
           if (!config.ok || config.configured !== true || !config.from) throw new Error(config.error || 'Envio nao configurado. Nenhum e-mail enviado.')
           if (config.testRecipient && contacts.some(contact => recipientFor(contact).toLowerCase() !== String(config.testRecipient).toLowerCase())) throw new Error('Modo de teste MAIL_TEST_RECIPIENT ativo. O envio para clientes esta bloqueado.')
-          if (!window.confirm(`Enviar ${contacts.length} fechamento(s) de ${current.period}?\nRemetente: ${config.from}\nAssunto: ${content.subject}\n\n${contacts.map(contact => `${contact.smart}: ${recipientFor(contact)}`).join('\n')}\n\nApenas os selecionados receberao seu proprio PDF. Se ja enviou manualmente pelo Outlook, nao repita aqui.`)) return
+          if (!window.confirm(`Enviar ${contacts.length} fechamento(s) de ${current.period}?\nRemetente: ${config.from}\nAssunto: ${content.subject}\n\n${contacts.map(contact => `${contact.smart}: ${recipientFor(contact)}${maisEnviosQuantityRevision(current, contact.smart) ? ' (quantidade corrigida - novo PDF)' : ''}`).join('\n')}\n\nApenas os selecionados receberao seu proprio PDF. Se ja enviou manualmente pelo Outlook, nao repita aqui.`)) return
           for (const contact of contacts) {
             if (!alive.current) return
             setNotice(`Enviando ${accepted + 1} de ${contacts.length}: ${contact.smart}...`)
@@ -287,7 +291,8 @@ export default function MaisEnviosFinanceiro() {
         if (action === 'draft') { downloadOutlookDraft({ to: recipient, ...mailText(), attachmentName: filename, pdf: createMaisEnviosPdf(current, name, true) }); setNotice('Rascunho baixado com PDF anexo. Nenhum envio realizado pelo aplicativo.') }
         else {
           if (!saved || !manage || !contact) throw new Error('Confirme o fechamento antes de enviar.')
-          if (!window.confirm(`Enviar o PDF de ${name} para ${recipient}? Se ja enviou o rascunho manualmente, nao repita o envio aqui.`)) return
+          const corrected = maisEnviosQuantityRevision(current, name) > 0
+          if (!window.confirm(`${corrected ? 'Enviar a versao corrigida' : 'Enviar o PDF'} de ${name} para ${recipient}?${corrected ? '\nO destinatario recebera os valores corrigidos. O envio anterior permanece no historico.' : ''}\nSe ja enviou o rascunho manualmente, nao repita o envio aqui.`)) return
           const result = await sendOne(contact)
           setNotice(result.duplicate ? 'O provedor ja havia aceitado este envio. Nenhum novo disparo.' : 'E-mail aceito pelo provedor. A entrega na caixa do destinatario nao e confirmada pelo aplicativo.')
         }
@@ -305,7 +310,7 @@ export default function MaisEnviosFinanceiro() {
         const postings = current.rows.filter(row => row.kind === 'posting').map(row => [row.period, row.code, ...row.values.slice(1, 8), row.valueCents / 100, maisEnviosValidityLabel[row.validity], row.smart])
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([maisEnviosMarketHeaders, ...marketplace]), 'Marketplace')
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([maisEnviosPostingHeaders, ...postings]), 'Postagens')
-        XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao'], ...summaries.map(row => [row.smart, row.packages, row.marketplaceCents / 100, row.postingCents / 100, row.smartShareCents / 100, row.companyShareCents / 100, row.resultCents / 100, row.direction])]), 'Resumo Final')
+        XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Pacotes originais', 'Ajuste de pacotes', 'Motivo', 'Revisao'], ...summaries.map(row => [row.smart, row.packages, row.marketplaceCents / 100, row.postingCents / 100, row.smartShareCents / 100, row.companyShareCents / 100, row.resultCents / 100, row.direction, row.originalPackages, row.packages - row.originalPackages, row.adjustment?.reason ?? '', row.adjustment?.revision ?? 0])]), 'Resumo Final')
         XLSX.writeFile(workbook, `${safeFileName(current.period)}-mais-envios.xlsx`)
       } else {
         const zip = new PizZip()
@@ -329,15 +334,22 @@ export default function MaisEnviosFinanceiro() {
     {draft && <section className="mef-import"><label>Periodo<input aria-label="Periodo Mais Envios" maxLength={100} value={draft.period} disabled={busy || draft.rows.length > 0} onChange={event => { const period = event.target.value; setDraft({ ...draft, period, subject: `Fechamento Mais Envios - ${period}`, body: defaultBody(period) }) }}/></label><label>Smart das postagens<input aria-label="Smart das postagens" list="mef-smarts" maxLength={200} value={postingSmart} disabled={busy} onChange={event => setPostingSmart(event.target.value)}/></label><label className={`mef-upload ${busy || !draft.period.trim() ? 'mef-disabled' : ''}`}><Upload size={18}/> Importar CSVs<input aria-label="Importar CSVs Mais Envios" type="file" accept=".csv,text/csv" multiple disabled={busy || !draft.period.trim()} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; void importFiles(files) }}/></label><button type="button" className="primary compact" disabled={busy || pending > 0 || !draft.rows.length} onClick={() => void confirm()}><Save size={18}/> Confirmar fechamento</button></section>}
     <datalist id="mef-smarts">{smartNames.map(name => <option key={name} value={name}/>)}</datalist>
     {draft && <details className="ui-help"><summary>Ajuda com a importacao</summary><p>Se o CSV de postagem tiver a coluna Smart preenchida, pode importar varios arquivos juntos. Use Smart das postagens so para linhas sem Smart.</p></details>}
-    {current && saved && !loading && !loadFailed && manage && access.can('cadastros_view') && <MaisEnviosCnabPanel key={current.id} closing={current}/>}
+    {current && saved && !loading && !loadFailed && manage && access.can('cadastros_view') && <MaisEnviosCnabPanel key={`${current.id}:${current.quantity_revision ?? 0}`} closing={current}/>}
     {current && <>
       {!details ? <div className="mef-table-scroll"><table><thead><tr>{['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Documentos'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{summaries.map(row => {
-        const log = mailLogs.find(item => item.smart_key === maisEnviosSmartKey(row.smart))
+        const log = currentMailLog(row.smart)
         const unresolved = current.rows.some(item => maisEnviosSmartKey(item.smart) === maisEnviosSmartKey(row.smart) && item.validity === 'pending')
         const key = maisEnviosSmartKey(row.smart)
         const contact = current.contacts.find(item => maisEnviosSmartKey(item.smart) === key)
         const recipientReady = !saved || Boolean(mailReady && contact && isMaisEnviosEmail(recipientFor(contact)) && recipientEdits[key] === undefined)
-        return <tr key={row.smart}><th scope="row">{row.smart}</th><td>{row.packages}</td>{[row.marketplaceCents, row.postingCents, row.smartShareCents, row.companyShareCents, row.resultCents].map((value, index) => <td className="mef-number" key={index}>{maisEnviosMoney(value)}</td>)}<td>{row.direction}{log && <small>{log.status === 'aceito' ? 'E-mail aceito pelo provedor' : 'Envio sem confirmacao'}</small>}{saved && manage && recipientsReady && !log && contact && !isMaisEnviosEmail(recipientFor(contact)) && <small>E-mail pendente</small>}</td><td><div className="mef-actions"><button type="button" title={`PDF ${row.smart}`} aria-label={`PDF ${row.smart}`} disabled={busy || unresolved} onClick={() => void output('pdf', row.smart)}><FileDown size={17}/></button><button type="button" title={`Rascunho ${row.smart}`} aria-label={`Rascunho ${row.smart}`} disabled={busy || unresolved || !manage || !recipientReady} onClick={() => void output('draft', row.smart)}><Mail size={17}/></button>{saved && manage && <button type="button" title={`Enviar e-mail ${row.smart}`} aria-label={`Enviar e-mail ${row.smart}`} disabled={busy || Boolean(log) || !recipientReady} onClick={() => void output('send', row.smart)}><Send size={17}/></button>}</div></td></tr>
+        const revision = row.adjustment?.revision ?? 0
+        const resend = mailLogs.some(item => item.smart_key === key && item.status === 'aceito' && (item.quantity_revision ?? 0) < revision)
+        const sendLabel = `${resend ? 'Reenviar correcao' : 'Enviar e-mail'} ${row.smart}`
+        return <tr key={row.smart}><th scope="row">{row.smart}</th><td>{row.packages}{row.adjustment && <small>Base {row.originalPackages} - revisao {row.adjustment.revision}</small>}
+          {saved && manage && <MaisEnviosQuantityEditor closing={current} current={row} disabled={busy || loading || loadFailed || !recipientsReady || mailLogs.some(item => item.smart_key === key && item.status !== 'aceito')} onSaved={updated => {
+            setHistory(values => values.map(item => item.id === updated.id ? updated : item)); setError(''); setNotice('Quantidade corrigida e historico salvo. Confira o PDF e gere novamente o CNAB. O reenvio depende da sua confirmacao.')
+          }}/>}
+        </td>{[row.marketplaceCents, row.postingCents, row.smartShareCents, row.companyShareCents, row.resultCents].map((value, index) => <td className="mef-number" key={index}>{maisEnviosMoney(value)}</td>)}<td>{row.direction}{log && <small>{log.status === 'aceito' ? 'E-mail aceito pelo provedor' : 'Envio sem confirmacao'}</small>}{resend && !log && <small>Versao anterior enviada. Correcao aguardando reenvio.</small>}{saved && manage && recipientsReady && !log && contact && !isMaisEnviosEmail(recipientFor(contact)) && <small>E-mail pendente</small>}</td><td><div className="mef-actions"><button type="button" title={`PDF ${row.smart}`} aria-label={`PDF ${row.smart}`} disabled={busy || unresolved} onClick={() => void output('pdf', row.smart)}><FileDown size={17}/></button><button type="button" title={`Rascunho ${row.smart}`} aria-label={`Rascunho ${row.smart}`} disabled={busy || unresolved || !manage || !recipientReady} onClick={() => void output('draft', row.smart)}><Mail size={17}/></button>{saved && manage && <button type="button" title={sendLabel} aria-label={sendLabel} disabled={busy || Boolean(log) || !recipientReady} onClick={() => void output('send', row.smart)}><Send size={17}/>{resend && 'Reenviar correcao'}</button>}</div></td></tr>
       })}</tbody></table></div> : <>
         <div className="mef-toolbar"><label>Tipo<select aria-label="Tipo" value={kind} onChange={event => { setKind(event.target.value as typeof kind); setPage(0) }}><option value="marketplace">Objetos Marketplace</option><option value="posting">Postagens pagas</option></select></label><label>Smart<select aria-label="Smart" value={smart} onChange={event => { setSmart(event.target.value); setPage(0) }}><option value="">Todas</option>{smartNames.map(name => <option key={name}>{name}</option>)}</select></label><label>Validacao<select aria-label="Validacao" value={validity} onChange={event => { setValidity(event.target.value); setPage(0) }}><option value="">Todas</option>{Object.entries(maisEnviosValidityLabel).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label></div>
         <div className="mef-table-scroll"><table><thead><tr>{(kind === 'marketplace' ? maisEnviosMarketHeaders : maisEnviosPostingHeaders).map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{visible.slice(actualPage * 50, (actualPage + 1) * 50).map(row => {
@@ -363,7 +375,7 @@ export default function MaisEnviosFinanceiro() {
         <button type="button" disabled={busy} onClick={() => { if (contactsPanel.current) { contactsPanel.current.open = true; contactsPanel.current.scrollIntoView({ block: 'start', behavior: 'smooth' }) } }}>Conferir destinatarios</button>
         <label className="mef-mail-choice"><input type="checkbox" checked={eligibleContacts.length > 0 && eligibleContacts.every(contact => selectedMail.includes(maisEnviosSmartKey(contact.smart)))} disabled={busy || !eligibleContacts.length} onChange={event => setSelectedMail(event.target.checked ? eligibleContacts.map(contact => maisEnviosSmartKey(contact.smart)) : [])}/> Selecionar todos os aptos</label>
         <div className="mef-contact-grid">{current.contacts.map(contact => {
-          const key = maisEnviosSmartKey(contact.smart), log = mailLogs.find(row => row.smart_key === key)
+          const key = maisEnviosSmartKey(contact.smart), log = currentMailLog(contact.smart)
           const eligible = eligibleContacts.some(row => maisEnviosSmartKey(row.smart) === key)
           return <div key={key}><label className="mef-mail-choice"><input type="checkbox" aria-label={`Selecionar e-mail ${contact.smart}`} checked={selectedMail.includes(key)} disabled={busy || !eligible} onChange={event => setSelectedMail(value => event.target.checked ? [...value, key] : value.filter(item => item !== key))}/><span>{contact.smart}<br/>{recipientFor(contact) || 'E-mail pendente'}</span></label><small>{log ? log.status === 'aceito' ? 'Aceito pelo provedor; nao sera reenviado.' : `Envio sem confirmacao. ${log.error_message || 'Confira a caixa remetente antes de repetir.'}` : eligible ? 'Pronto para selecionar' : 'Confira e salve o destinatario antes de enviar.'}</small></div>
         })}</div>
