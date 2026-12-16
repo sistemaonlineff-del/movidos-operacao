@@ -1,3 +1,20 @@
+## Correcao de quantidade Mais Envios e substituicao de ponto (16/12/2026)
+
+Na base ja atualizada, fazer backup e executar **somente os dois SQLs novos**, nesta ordem, antes do deploy:
+
+1. [20261216190000_mais_envios_quantity_corrections.sql](migrations/20261216190000_mais_envios_quantity_corrections.sql): quantidade efetiva, historico imutavel e controle de envio por versao. Requer o fechamento Mais Envios e as migracoes existentes de destinatarios e texto de e-mail.
+2. [20261216191000_excluded_drop_consistency.sql](migrations/20261216191000_excluded_drop_consistency.sql): corrige cadastros EXCLUIDOS com flag ativo inconsistente e impede novas inconsistencias. Preserva IDs, datas operacionais, motivos existentes e vinculos financeiros. Quando falta motivo, registra explicitamente a correcao tecnica; a data desse reparo nao e uma data operacional.
+
+**Nao reaplicar o reset de acessos, schema ou importacoes antigas.** Ambos os SQLs sao transacionais e podem ser repetidos sem apagar correcoes ou historico. O assistente nao os executou em producao.
+
+Talita: **Mais Envios > Fechamentos > Pagamento total > selecionar fechamento > Editar quantidade** na Smart. Conferir a quantidade, informar o motivo e confirmar **Salvar correcao**. O sistema preserva as linhas importadas e registra original, anterior, novo, motivo, usuario e data. PDF, Excel e nova previa CNAB usam o valor corrigido. Salvar **nao envia e-mail nem pagamento**. Conferir o PDF e clicar em **Reenviar correcao** (ou Enviar e-mail, se nunca enviado), confirmando o destinatario. A mesma versao nao e reenviada automaticamente e as outras Smarts continuam protegidas contra duplicacao.
+
+A correcao exige a permissao financeira existente. Tentativas de e-mail em andamento ou sem confirmacao bloqueiam novas correcoes daquela Smart ate serem conferidas/resolvidas; nao apagar logs para forcar outro envio. Edicoes concorrentes exigem atualizar a tela. A previa CNAB anterior e descartada, mas um arquivo ja baixado/enviado ao banco nao pode ser cancelado pelo aplicativo: conferir o pagamento antes de gerar/submeter outro.
+
+Para substituir um Drop, criar **outro cadastro**, com a mesma sigla quando necessario e a data real de inicio posterior ao fim do anterior. EXCLUIDO sem datas e incorretamente ativo deixa de bloquear indefinidamente, mas um historico datado continua protegido contra sobreposicao. Exemplo: encerramento em 15/12 permite inicio a partir de 16/12, se forem as datas reais. Nenhum inicio/fim e inventado e nenhum historico financeiro e transferido.
+
+A divergencia relatada de 62 para 81 nao foi presumida como correta nem alterada em producao. Esses numeros foram usados somente em testes sinteticos. A operadora deve conferir os comprovantes antes de salvar. Testes de envio interceptam o provedor; nao demonstram entrega real na caixa de entrada.
+
 ## Permissoes por tela, Pix da empresa e Feishu (16/12/2026)
 
 **Esta atualizacao zera os acessos existentes, inclusive de outros administradores. Somente Fabio e Talita mantem administracao e Financeiro privado.** Fazer backup e combinar a janela de implantacao. SQL preparado/testado localmente nao significa aplicado em producao.

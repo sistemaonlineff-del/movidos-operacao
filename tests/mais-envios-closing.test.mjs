@@ -234,6 +234,100 @@ test('Mais Envios migration is isolated, repeatable, financial-only, immutable a
   }finally{await db.close()}
 })
 
+test('quantity correction preserves the imported rows and recalculates totals and corporate CNAB targets',()=>{
+  const rows=domain.validateMaisEnviosRows(domain.importMaisEnviosCsv(market+Array.from({length:62},(_,i)=>`${i};;;;Smart A;${1000000000+i};Loja;01/10/2026`).join('\n'),'Outubro',[]).rows)
+  const original=structuredClone(rows)
+  const adjustment={smart_key:'smart a',packages:81,reason:'Conferencia dos comprovantes',revision:1}
+  const [summary]=domain.maisEnviosSummaries(rows,'Outubro',[adjustment])
+  assert.equal(summary.originalPackages,62);assert.equal(summary.packages,81)
+  assert.equal(summary.marketplaceCents,4050);assert.equal(summary.resultCents,4050)
+  assert.equal(summary.direction,'+Envios paga para Smart')
+  assert.deepEqual(rows,original)
+  assert.equal(domain.maisEnviosSummaries(rows,'Outubro')[0].packages,62)
+  const closing={id:'closing',period:'Outubro',rows,contacts:[{smart:'Smart A',registrationId:'company'}],quantity_revision:1,quantity_adjustments:[adjustment]}
+  const bankRows=cnab.prepareSmartCnab(cnab.cnabTargets(closing,[{id:'company',smart:'Smart A',cnpj:'11222333000181',pix_key:'pix@example.invalid'}]),[])
+  assert.equal(cnab.smartCnabPayments(bankRows,'2026-12-17')[0].value,40.5)
+  for(const packages of [-1,1.5,NaN,2147483648])assert.throws(()=>domain.maisEnviosSummaries(rows,'Outubro',[{...adjustment,packages}]),/invalido/)
+  assert.throws(()=>domain.maisEnviosSummaries(rows,'Outubro',[adjustment,adjustment]),/invalido/)
+  assert.throws(()=>domain.maisEnviosSummaries(rows,'Outubro',[{...adjustment,smart_key:'other'}]),/invalido/)
+  assert.throws(()=>domain.maisEnviosSummaries(rows,'Outubro',[null]),/invalido/)
+})
+
+test('audited quantity revisions preserve snapshots, prevent stale edits and allow only one explicit mail per corrected version',async()=>{
+  const db=new PGlite(),id='11111111-1111-4111-8111-111111111111',closingId='22222222-2222-4222-8222-222222222222'
+  try {
+    await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;
+      create function auth.uid() returns uuid language sql as $$select '${id}'::uuid$$;
+      create table user_profiles(id uuid primary key,role text,is_active boolean);
+      create table user_module_permissions(user_id uuid,financeiro_view boolean,financeiro_manage boolean);
+      insert into user_profiles values('${id}','operador',true);
+      insert into user_module_permissions values('${id}',true,true);`)
+    for(const name of ['20261109130000_mais_envios_closings.sql','20261215210000_mais_envios_mail_recipients.sql'])
+      await db.exec(await readFile(`supabase/migrations/${name}`,'utf8'))
+    const migration=await readFile('supabase/migrations/20261216190000_mais_envios_quantity_corrections.sql','utf8')
+    await db.exec(migration)
+    const rows=domain.validateMaisEnviosRows(domain.importMaisEnviosCsv(market+Array.from({length:62},(_,i)=>`${i};;;;Smart A;${1000000000+i};Loja;01/10/2026`).join('\n'),'Outubro',[]).rows)
+    const contacts=[{smart:'Smart A',email:'test@example.invalid',responsible:'Teste',registrationId:null}]
+    rows.push(...domain.validateMaisEnviosRows(domain.importMaisEnviosCsv(market+'B;;;;Smart B;1999999999;Loja;01/10/2026','Outubro',[]).rows))
+    contacts.push({...contacts[0],smart:'Smart B'})
+    await db.exec('set role authenticated')
+    await db.query("insert into mais_envios_closings(id,period,rows,contacts,subject,body,created_by) values($1,'Outubro',$2,$3,'Fechamento','Texto',$4)",[closingId,JSON.stringify(rows),JSON.stringify(contacts),id])
+    const snapshot=await db.query('select rows,contacts,subject,body,created_by,created_at from mais_envios_closings')
+    const correct=(packages=81,revision=0,reason='Conferencia dos comprovantes',smart='smart a')=>
+      db.query('select correct_mais_envios_quantity($1,$2,$3,$4,$5) result',[closingId,smart,packages,reason,revision])
+    const send=(revision,status='aceito',smart='smart a')=>db.query("insert into mais_envios_closing_mail(closing_id,smart_key,quantity_revision,recipient,status,created_by) values($1,$5,$2,'test@example.invalid',$3,$4)",[closingId,revision,status,id,smart])
+    await db.exec('reset role;set role anon');await assert.rejects(correct(),/permission denied/)
+    await db.exec('reset role;update user_module_permissions set financeiro_manage=false;set role authenticated')
+    await assert.rejects(correct(),/Sem permissao/)
+    await db.exec('reset role;update user_module_permissions set financeiro_manage=true;set role authenticated')
+    await assert.rejects(correct(-1),/quantidade inteira/)
+    await assert.rejects(correct(81,0,'x'),/motivo/)
+    await assert.rejects(correct(81,0,'Conferencia','other'),/Smart nao encontrada/)
+    await assert.rejects(correct(62),/ja e a atual/)
+    await db.exec('reset role;set role service_role');await send(0);await send(0,'aceito','smart b')
+    await db.exec('reset role;set role authenticated')
+    const updated=(await correct()).rows[0].result
+    assert.equal(updated.quantity_revision,1)
+    assert.deepEqual(updated.quantity_adjustments,[{smart_key:'smart a',packages:81,reason:'Conferencia dos comprovantes',revision:1}])
+    domain.assertMaisEnviosClosing(updated)
+    assert.equal(domain.maisEnviosSummaries(updated.rows,updated.period,updated.quantity_adjustments)[0].resultCents,4050)
+    assert.equal(domain.maisEnviosQuantityRevision(updated,' SMART A '),1)
+    assert.equal(domain.maisEnviosQuantityRevision(updated,'other'),0)
+    assert.deepEqual((await db.query('select original_packages,previous_packages,packages,created_by from mais_envios_quantity_history')).rows,[{original_packages:62,previous_packages:62,packages:81,created_by:id}])
+    await assert.rejects(correct(82),error=>error.code==='40001')
+    await assert.rejects(db.exec("update mais_envios_closings set subject='Forged'"),/permission denied/)
+    await assert.rejects(db.exec("delete from mais_envios_quantity_history"),/permission denied/)
+    await db.exec('reset role')
+    await assert.rejects(db.exec("update mais_envios_quantity_history set reason='Forged reason'"),/imutavel/)
+    await assert.rejects(db.exec("update mais_envios_closings set rows='[]',quantity_revision=2"),/Preserve/)
+    await db.exec('set role service_role')
+    await assert.rejects(send(0),error=>error.code==='40001')
+    await send(1)
+    await assert.rejects(send(0,'aceito','smart b'),error=>error.code==='23505')
+    await assert.rejects(send(1,'aceito','smart b'),error=>error.code==='40001')
+    await assert.rejects(send(1),error=>error.code==='23505')
+    await assert.rejects(db.exec('update mais_envios_closing_mail set quantity_revision=9'),/versao/)
+    await db.exec('reset role;set role authenticated')
+    await correct(82,1)
+    await db.exec('reset role;set role service_role');await send(2,'enviando')
+    await db.exec('reset role;set role authenticated')
+    await assert.rejects(correct(83,2),/envio em andamento/)
+    await db.exec("reset role;set role service_role;update mais_envios_closing_mail set status='incerto' where quantity_revision=2;reset role;set role authenticated")
+    await assert.rejects(correct(83,2),/sem confirmacao/)
+    await db.exec("reset role;set role service_role;update mais_envios_closing_mail set status='aceito' where quantity_revision=2;reset role;set role authenticated")
+    const zero=(await correct(0,2)).rows[0].result
+    assert.equal(domain.maisEnviosSummaries(zero.rows,zero.period,zero.quantity_adjustments)[0].resultCents,0)
+    assert.deepEqual((await db.query('select rows,contacts,subject,body,created_by,created_at from mais_envios_closings')).rows,snapshot.rows)
+    await db.exec('reset role');await db.exec(migration)
+    assert.equal((await db.query('select quantity_revision from mais_envios_closings')).rows[0].quantity_revision,3)
+    assert.equal((await db.query('select count(*) from mais_envios_quantity_history')).rows[0].count,3)
+    assert.deepEqual((await db.query('select quantity_revision from mais_envios_closing_mail order by quantity_revision')).rows,[{quantity_revision:0},{quantity_revision:0},{quantity_revision:1},{quantity_revision:2}])
+    await db.exec('update user_profiles set is_active=false;set role authenticated')
+    await assert.rejects(correct(84,3),/Sem permissao/)
+    assert.equal((await db.query('select count(*) from mais_envios_quantity_history')).rows[0].count,0)
+  } finally {await db.close()}
+})
+
 test('provided private XLSM cached summary agrees with the port without importing its records',{skip:!process.env.MAIS_ENVIOS_WORKBOOK},async()=>{
   const XLSX=await import('xlsx')
   const workbook=XLSX.read(await readFile(process.env.MAIS_ENVIOS_WORKBOOK),{type:'buffer',cellDates:true})

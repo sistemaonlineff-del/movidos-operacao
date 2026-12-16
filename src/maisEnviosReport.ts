@@ -7,7 +7,7 @@ export const maisEnviosMarketHeaders = ['Periodo', 'Id', 'Cliente', 'Telefone', 
 export const maisEnviosPostingHeaders = ['Periodo', 'Etiqueta', 'Status', 'Remetente', 'Destinatario', 'Data Criacao', 'Data Postagem', 'Peso', 'Servico', 'Valor', 'Valido?', 'Smart']
 
 export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, compress = false) {
-  const summary = maisEnviosSummaries(closing.rows, closing.period).find(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
+  const summary = maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments).find(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (!summary) throw new Error('Smart nao encontrada neste fechamento.')
   const rows = closing.rows.filter(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (rows.some(row => row.validity === 'pending')) throw new Error('Resolva a validacao da Smart antes de gerar o PDF.')
@@ -41,6 +41,15 @@ export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, c
     ...(summary.postingCents ? [maisEnviosMoney(summary.companyShareCents), '-', maisEnviosMoney(summary.marketplaceCents), '='] : ['', '', '', '']),
     maisEnviosMoney(summary.resultCents), summary.direction], summaryWidths, false, 12)
   y += 7
+  if (summary.adjustment) {
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
+    const text = `Quantidade corrigida - revisao ${summary.adjustment.revision}\nBase original: ${summary.originalPackages} pacotes. Quantidade aprovada: ${summary.packages}.\nMotivo: ${summary.adjustment.reason}\nAs linhas originais abaixo foram preservadas.`
+    for (const line of doc.splitTextToSize(text, 192) as string[]) {
+      if (y > 275) page()
+      doc.text(line, 8, y); y += 4
+    }
+    y += 4
+  }
   const table = (title: string, headers: string[], data: string[][], weights: number[]) => {
     const widths = weights.map(weight => weight * 196 / weights.reduce((sum, item) => sum + item, 0))
     const draw = (values: string[], header = false) => {

@@ -7,8 +7,11 @@ export type MaisEnviosClosingRow = {
   valueCents: number; validity: MaisEnviosValidity; manual: 'valid' | 'invalid' | null;
 }
 export type MaisEnviosClosingContact = { smart: string; email: string; responsible: string; registrationId: string | null }
-export type MaisEnviosClosing = { id: string; period: string; rows: MaisEnviosClosingRow[]; contacts: MaisEnviosClosingContact[]; subject: string; body: string }
+export type MaisEnviosQuantityAdjustment = { smart_key: string; packages: number; reason: string; revision: number }
+export type MaisEnviosClosing = { id: string; period: string; rows: MaisEnviosClosingRow[]; contacts: MaisEnviosClosingContact[]; subject: string; body: string; quantity_revision?: number; quantity_adjustments?: MaisEnviosQuantityAdjustment[] }
 export const maisEnviosSmartKey = (name: string) => name.trim().toLocaleLowerCase('pt-BR')
+export const maisEnviosQuantityRevision = (closing: MaisEnviosClosing, smart: string) =>
+  closing.quantity_adjustments?.find(item => item.smart_key === maisEnviosSmartKey(smart))?.revision ?? 0
 const headerKey = (value: string) => value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
 export function maisEnviosCents(value: string): number {
@@ -121,7 +124,7 @@ export function matchMaisEnviosPostingSmarts(rows: MaisEnviosClosingRow[]): Mais
   })
 }
 
-export function maisEnviosSummaries(rows: MaisEnviosClosingRow[], period: string) {
+export function maisEnviosSummaries(rows: MaisEnviosClosingRow[], period: string, adjustments: MaisEnviosQuantityAdjustment[] = []) {
   const groups = new Map<string, { smart: string; packages: number; postingCents: number }>()
   for (const row of rows) {
     if (maisEnviosSmartKey(row.period) !== maisEnviosSmartKey(period) || !row.smart.trim()) continue
@@ -135,15 +138,25 @@ export function maisEnviosSummaries(rows: MaisEnviosClosingRow[], period: string
     groups.set(key, group)
   }
   const rounded = (numerator: bigint) => Number((numerator < 0n ? -1n : 1n) * ((numerator < 0n ? -numerator : numerator) + 50n) / 100n)
+  if (!Array.isArray(adjustments) || adjustments.some(item => !item || !groups.has(item.smart_key) || !Number.isInteger(item.packages) || item.packages < 0 || item.packages > 2147483647) ||
+    new Set(adjustments.map(item => item.smart_key)).size !== adjustments.length) {
+    throw new Error('Ajuste de quantidade invalido. Atualize o fechamento.')
+  }
   return [...groups.values()].map(group => {
-    const marketplaceCents = group.packages * 50
+    const adjustment = adjustments.find(item => item.smart_key === maisEnviosSmartKey(group.smart))
+    const packages = adjustment?.packages ?? group.packages
+    const marketplaceCents = packages * 50
     const net = BigInt(group.postingCents) * 85n - BigInt(marketplaceCents) * 100n
-    return { ...group, marketplaceCents, smartShareCents: rounded(BigInt(group.postingCents) * 15n), companyShareCents: rounded(BigInt(group.postingCents) * 85n),
+    return { ...group, packages, originalPackages: group.packages, adjustment, marketplaceCents, smartShareCents: rounded(BigInt(group.postingCents) * 15n), companyShareCents: rounded(BigInt(group.postingCents) * 85n),
       resultCents: Math.abs(rounded(net)), direction: net > 0n ? 'Smart paga para +Envios' : net < 0n ? '+Envios paga para Smart' : 'Quitado' }
   }).sort((left, right) => left.smart.localeCompare(right.smart, 'pt-BR'))
 }
 
 export function assertMaisEnviosClosing(closing: MaisEnviosClosing) {
+  const revision = closing.quantity_revision ?? 0
+  if (!Number.isInteger(revision) || revision < 0 || !Array.isArray(closing.quantity_adjustments ?? []) ||
+    (closing.quantity_adjustments ?? []).some(item => !item || typeof item.reason !== 'string' || item.reason.trim().length < 5 || item.reason.length > 1000 ||
+      !Number.isInteger(item.revision) || item.revision < 1 || item.revision > revision)) throw new Error('Historico de quantidades invalido.')
   if (!closing.period.trim() || closing.period.length > 100 || !closing.rows.length || closing.rows.length > 20000) throw new Error('Confira o periodo e as linhas do fechamento.')
   if (!closing.subject.trim() || closing.subject.length > 200 || /[\r\n]/.test(closing.subject) || !closing.body.trim() || closing.body.length > 30000) throw new Error('Confira o assunto e o texto do e-mail.')
   if (closing.rows.some(row => row.period !== closing.period || row.validity === 'pending' || !row.code.trim() || !row.smart.trim() || row.smart.length > 200)) throw new Error('Resolva todas as validacoes pendentes e informe a Smart de cada linha.')
@@ -153,7 +166,7 @@ export function assertMaisEnviosClosing(closing: MaisEnviosClosing) {
     if (row.valueCents !== (row.kind === 'posting' ? maisEnviosCents(row.values[8]) : 0)) throw new Error('Valor de postagem diferente da linha original.')
   }
   if (new Set(closing.rows.map(row => row.id)).size !== closing.rows.length) throw new Error('Identificadores de linha repetidos.')
-  for (const summary of maisEnviosSummaries(closing.rows, closing.period)) {
+  for (const summary of maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments)) {
     const contacts = closing.contacts.filter(contact => maisEnviosSmartKey(contact.smart) === maisEnviosSmartKey(summary.smart))
     if (contacts.length !== 1) throw new Error('Confira o contato de cada Smart antes de salvar o snapshot.')
     if (contacts[0].email && !/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(contacts[0].email)) throw new Error('E-mail da Smart invalido.')

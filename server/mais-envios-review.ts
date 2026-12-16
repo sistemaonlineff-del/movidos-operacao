@@ -20,7 +20,8 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
     const smartKey = maisEnviosSmartKey(options.sampleSmart)
     const rows = closing.rows.filter(row => maisEnviosSmartKey(row.smart) === smartKey)
     if (!rows.length) throw new MailError(400, 'Smart da amostra nao encontrada no fechamento salvo.')
-    closing = { ...closing, rows, contacts: closing.contacts.filter(contact => maisEnviosSmartKey(contact.smart) === smartKey) }
+    closing = { ...closing, rows, contacts: closing.contacts.filter(contact => maisEnviosSmartKey(contact.smart) === smartKey),
+      quantity_adjustments: closing.quantity_adjustments?.filter(item => item.smart_key === smartKey) }
   }
   const restricted = process.env.MAIL_TEST_RECIPIENT?.trim().toLowerCase()
   if (restricted && restricted !== recipient.toLowerCase()) throw new MailError(403, 'O destinatario de revisao difere do destinatario de teste autorizado no servidor.')
@@ -28,7 +29,7 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
   try { rows = (await loadSmartCnab(admin, closing)).rows }
   catch { throw new MailError(503, 'Nao foi possivel conferir os cadastros Pix. Nenhum documento foi enviado.') }
   if (!rows.length) throw new MailError(400, 'Nenhuma Smart a pagar neste fechamento.')
-  const summaries = maisEnviosSummaries(closing.rows, closing.period)
+  const summaries = maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments)
   const draft = Buffer.from(reviewCnab(rows), 'utf8')
   const files = summaries.map((summary, index) => ({
     name: `fechamento-mais-envios-${index + 1}.pdf`,
@@ -55,6 +56,7 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
   const send = configuredMailer()
   const identity: unknown[] = ['mais-envios-review-v1', closing.id, recipient.toLowerCase(), closing.rows, rows.map(({ smart, cents, beneficiary, source }) => ({ smart, cents, beneficiary, source }))]
   if (options.mailText) identity.push(options.mailText)
+  if (closing.quantity_adjustments?.length) identity.push(closing.quantity_adjustments)
   const deliveryKey = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
   const reserved = await admin.from('email_logs').insert({
     delivery_key: deliveryKey, recipient_email: mail.to, subject, attachment_name: mail.attachmentName,

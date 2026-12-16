@@ -33,7 +33,7 @@ function validDocument(number: string) {
 }
 
 export function cnabTargets(closing: MaisEnviosClosing, registrations: SmartRegistration[], links: SmartCnabLink[] = []) {
-  return maisEnviosSummaries(closing.rows, closing.period)
+  return maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments)
     .filter(row => row.direction === '+Envios paga para Smart' && row.resultCents > 0)
     .map(row => {
       const link = links.find(item => item.smart_key === maisEnviosSmartKey(row.smart))
