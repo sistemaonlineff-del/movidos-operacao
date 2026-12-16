@@ -22,6 +22,15 @@ para o mesmo fechamento e os mesmos dados Pix; falhas incertas nao sao reenviada
 Nao exige SQL novo nem funcao Vercel adicional. Aceitacao do provedor nao comprova
 recebimento. Confira a caixa de entrada antes de encerrar a revisao.
 
+Para conferencia assistida, o mesmo `POST /api/financial/mais-envios` com
+`mode: "review"` e `confirmReview: true` aceita `sampleSmart` (nome de uma Smart
+do fechamento) e `reviewerId` (UUID de um administrador ativo). O servidor busca
+o e-mail desse perfil; nao aceita um endereco livre. Sem esses campos, mantem
+o envio completo ao destinatario administrativo fixo. A amostra inclui somente
+o PDF e o rascunho daquela Smart, que precisa ter saldo a pagar para compor o CNAB.
+Cada destinatario tem reserva propria; confirmar uma amostra nao dispara
+documentos para clientes nem altera seus contatos.
+
 Antes de publicar esta versao, aplicar nesta ordem:
 
 1. [Campos de CNH e banco do motorista](supabase/migrations/20261216090000_last_mile_driver_fields.sql).

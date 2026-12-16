@@ -4,9 +4,9 @@ import type { VercelResponse } from '@vercel/node'
 import { configuredMailer, MailError, mailFailureMessage, type ClosingMail } from './closing-mail.js'
 import { createCnabInter } from '../src/cnabInter.js'
 import { beneficiaryIssue, loadSmartCnab, smartCnabPayments, type CnabRow } from '../src/maisEnviosCnab.js'
-import { maisEnviosSummaries, type MaisEnviosClosing } from '../src/maisEnviosClosing.js'
+import { maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from '../src/maisEnviosClosing.js'
 import { createMaisEnviosPdf, maisEnviosMoney } from '../src/maisEnviosReport.js'
-import { mailReviewRecipient } from '../src/maisEnviosRecipients.js'
+import { isMaisEnviosEmail, mailReviewRecipient } from '../src/maisEnviosRecipients.js'
 
 export function reviewCnab(rows: CnabRow[], generatedAt = new Date()) {
   if (!rows.length) throw new MailError(400, 'Nenhuma Smart a pagar neste fechamento.')
@@ -34,9 +34,22 @@ export function reviewCnab(rows: CnabRow[], generatedAt = new Date()) {
   ].join('\r\n')
 }
 
-export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string, closing: MaisEnviosClosing, res: VercelResponse) {
+export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string, closing: MaisEnviosClosing, res: VercelResponse, options: { sampleSmart?: string; reviewerId?: string } = {}) {
+  let recipient = mailReviewRecipient
+  if (options.reviewerId) {
+    const reviewer = await admin.from('user_profiles').select('email,role,is_active').eq('id', options.reviewerId).maybeSingle()
+    if (reviewer.error) throw new MailError(503, 'Nao foi possivel conferir o administrador destinatario.')
+    if (reviewer.data?.role !== 'admin' || reviewer.data.is_active !== true || typeof reviewer.data.email !== 'string' || !isMaisEnviosEmail(reviewer.data.email.trim())) throw new MailError(403, 'O destinatario da revisao deve ser um administrador ativo com e-mail valido no cadastro.')
+    recipient = reviewer.data.email.trim()
+  }
+  if (options.sampleSmart) {
+    const smartKey = maisEnviosSmartKey(options.sampleSmart)
+    const rows = closing.rows.filter(row => maisEnviosSmartKey(row.smart) === smartKey)
+    if (!rows.length) throw new MailError(400, 'Smart da amostra nao encontrada no fechamento salvo.')
+    closing = { ...closing, rows, contacts: closing.contacts.filter(contact => maisEnviosSmartKey(contact.smart) === smartKey) }
+  }
   const restricted = process.env.MAIL_TEST_RECIPIENT?.trim().toLowerCase()
-  if (restricted && restricted !== mailReviewRecipient) throw new MailError(403, 'O destinatario de revisao difere do destinatario de teste autorizado no servidor.')
+  if (restricted && restricted !== recipient.toLowerCase()) throw new MailError(403, 'O destinatario de revisao difere do destinatario de teste autorizado no servidor.')
   let rows: CnabRow[]
   try { rows = await loadSmartCnab(admin, closing) }
   catch { throw new MailError(503, 'Nao foi possivel conferir os cadastros Pix. Nenhum documento foi enviado.') }
@@ -49,10 +62,10 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
   }))
   if (!files.length) throw new MailError(400, 'Fechamento sem documentos.')
   if (files.reduce((sum, file) => sum + file.content.length, draft.length) > 2_000_000) throw new MailError(413, 'Os documentos excedem 2 MB. Baixe os PDFs e encaminhe manualmente.')
-  const subject = `MOVIDOS - Revisao Mais Envios - ${closing.period.replace(/[\r\n]/g, ' ')}`.slice(0, 200)
+  const subject = `MOVIDOS - ${options.sampleSmart ? 'AMOSTRA REAL' : 'Revisao'} Mais Envios - ${closing.period.replace(/[\r\n]/g, ' ')}`.slice(0, 200)
   const missing = rows.filter(row => beneficiaryIssue(row.beneficiary))
   const body = [
-    `Fabio, seguem os ${files.length} PDFs reais do fechamento ${closing.period} e o rascunho CNAB para conferencia.`,
+    `Seguem os ${files.length} PDFs reais ${options.sampleSmart ? 'da Smart selecionada' : ''} do fechamento ${closing.period} e o rascunho CNAB para conferencia.`,
     `O rascunho inclui ${rows.length} Smarts a pagar, total ${maisEnviosMoney(rows.reduce((sum, row) => sum + row.cents, 0))}.`,
     'NAO IMPORTAR O RASCUNHO NO BANCO. Ele tem aviso fora do layout bancario, datas em branco e nao autoriza pagamento.',
     `${missing.length} beneficiario(s) pendente(s). Os respectivos campos ficaram em branco, sem excluir valores ou inventar Pix.`,
@@ -60,11 +73,11 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
     'Envio somente para revisao administrativa. Nenhum destinatario das Smarts foi alterado e nenhum envio a cliente foi registrado.',
   ].join('\n\n')
   const mail: ClosingMail = {
-    to: mailReviewRecipient, subject, body, attachmentName: files[0].name, pdf: files[0].content,
+    to: recipient, subject, body, attachmentName: files[0].name, pdf: files[0].content,
     additionalAttachments: [...files.slice(1), { name: 'RASCUNHO_CNAB_NAO_IMPORTAR_NO_BANCO.txt', content: draft, contentType: 'text/plain' }],
   }
   const send = configuredMailer()
-  const deliveryKey = createHash('sha256').update(JSON.stringify(['mais-envios-review-v1', closing.id, mailReviewRecipient, closing.rows, rows])).digest('hex')
+  const deliveryKey = createHash('sha256').update(JSON.stringify(['mais-envios-review-v1', closing.id, recipient.toLowerCase(), closing.rows, rows])).digest('hex')
   const reserved = await admin.from('email_logs').insert({
     delivery_key: deliveryKey, recipient_email: mail.to, subject, attachment_name: mail.attachmentName,
     drop_name_snapshot: 'REVISAO MAIS ENVIOS', status: 'enviando', created_by: actor,

@@ -41,13 +41,15 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     {...market('Smart C','P1'),kind:'posting',valueCents:10000,values:['P1','Entregue','Origem','Destino','2026-11-01','2026-11-01','1','Servico','100,00']},
   ],contacts:['Smart A','Smart B','Smart C'].map(smart=>({smart,email:'',responsible:'',registrationId:null}))}
   const before=structuredClone(closing),logs=[],deliveries=[]
+  const reviewerId='33333333-3333-4333-8333-333333333333'
+  let reviewer={email:'reviewer@example.invalid',role:'admin',is_active:true}
   let role='admin',active=true,failProvider=false,failFinish=false,failRead=false
   globalThis.fetch=async(input,init)=>{
     const url=new URL(typeof input==='string'?input:input.url??String(input)),method=init?.method??input.method??'GET'
     const body=init?.body&&typeof init.body==='string'?JSON.parse(init.body):null
     if(url.origin==='https://review.supabase.co'){
       if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
-      if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role,is_active:active}])
+      if(url.pathname==='/rest/v1/user_profiles')return Response.json(url.searchParams.get('id')===`eq.${reviewerId}`?[reviewer]:url.searchParams.get('id')==='eq.11111111-1111-4111-8111-111111111111'?[{role,is_active:active}]:[])
       if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:true}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
       if(url.pathname==='/rest/v1/mais_envios_registrations'){
@@ -83,8 +85,17 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     active=false;assert.equal((await invoke()).status,403);active=true
     assert.equal((await invoke({confirmReview:false})).status,400)
     assert.equal((await invoke({mode:'other'})).status,400)
+    assert.equal((await invoke({sampleSmart:''})).status,400)
+    assert.equal((await invoke({sampleSmart:'Unknown Smart'})).status,400)
+    assert.equal((await invoke({sampleSmart:'Smart C'})).status,400)
+    assert.equal((await invoke({reviewerId:'not-an-id'})).status,400)
+    assert.equal((await invoke({reviewerId:'44444444-4444-4444-8444-444444444444'})).status,403)
+    reviewer.is_active=false;assert.equal((await invoke({reviewerId})).status,403);reviewer.is_active=true
+    reviewer.role='operador';assert.equal((await invoke({reviewerId})).status,403);reviewer.role='admin'
+    reviewer.email='invalid';assert.equal((await invoke({reviewerId})).status,403);reviewer.email='reviewer@example.invalid'
     failRead=true;assert.equal((await invoke()).status,503);failRead=false
     process.env.MAIL_TEST_RECIPIENT='other@example.invalid';assert.equal((await invoke()).status,403);delete process.env.MAIL_TEST_RECIPIENT
+    process.env.MAIL_TEST_RECIPIENT='fabioaf9@gmail.com';assert.equal((await invoke({reviewerId})).status,403);delete process.env.MAIL_TEST_RECIPIENT
     assert.equal(logs.length,0);assert.equal(deliveries.length,0)
     const attempts=await Promise.all([invoke(),invoke()])
     assert.ok(attempts.every(result=>[200,409].includes(result.status)))
@@ -112,6 +123,28 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     assert.equal(records[5].slice(127,226),' '.repeat(99));assert.equal(records[5].slice(14,32),' '.repeat(18))
     assert.equal(Number(records[6].slice(29,47)),150)
     assert.equal((await invoke()).payload.duplicate,true);assert.equal(deliveries.length,1)
+    const sample={sampleSmart:'Smart B'}
+    assert.equal((await invoke(sample)).status,200)
+    assert.equal(deliveries.length,2)
+    assert.equal(deliveries[1].toRecipients[0].emailAddress.address,'fabioaf9@gmail.com')
+    const sampleResult=await invoke({...sample,reviewerId})
+    assert.equal(sampleResult.status,200);assert.equal(sampleResult.payload.pdfs,1)
+    assert.equal(deliveries.length,3)
+    assert.equal(deliveries[2].toRecipients[0].emailAddress.address,reviewer.email)
+    assert.match(deliveries[2].subject,/AMOSTRA REAL/)
+    assert.equal(deliveries[2].attachments.length,2)
+    const sampleDraft=Buffer.from(deliveries[2].attachments[1].contentBytes,'base64').toString('utf8')
+    assert.ok(sampleDraft.includes('Smart B'));assert.ok(!sampleDraft.includes('Smart A'));assert.ok(!sampleDraft.includes('Smart C'))
+    const pdfTask=getDocument({data:new Uint8Array(Buffer.from(deliveries[2].attachments[0].contentBytes,'base64')),useSystemFonts:true})
+    try{
+      const pdf=await pdfTask.promise
+      const text=(await(await pdf.getPage(1)).getTextContent()).items.map(item=>item.str).join(' ')
+      assert.ok(text.includes('Smart B'));assert.ok(!text.includes('Smart A'))
+    }finally{await pdfTask.destroy()}
+    assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,true);assert.equal(deliveries.length,3)
+    reviewer.email='REVIEWER@example.invalid'
+    assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,true);assert.equal(deliveries.length,3)
+    assert.equal((await invoke(sample)).payload.duplicate,true);assert.equal(deliveries.length,3)
     assert.deepEqual(closing,before)
     logs.length=0;failProvider=true
     assert.equal((await invoke()).status,502);assert.equal((await invoke()).status,409)
