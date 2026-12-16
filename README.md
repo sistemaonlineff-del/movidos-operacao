@@ -4,6 +4,53 @@ Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e S
 
 ## Ajustes de cadastros, permissoes e fechamentos (dezembro)
 
+### Envio operacional de Mais Envios (16/12)
+
+Em **Pagamento total** ou **Pagamento detalhes**, selecione o fechamento confirmado.
+O painel **Enviar fechamento por e-mail** permite editar assunto/texto, **Salvar
+modelo**, selecionar destinatarios e **Enviar e-mails**. O modelo e exclusivo de
+Mais Envios (`email_templates`, chave `mais_envios_closing`), compartilhado entre
+operadores autorizados e independente do snapshot financeiro. Use `{periodo}` no
+modelo para substituir pelo periodo selecionado. Salvar nao envia nada; e possivel
+enviar o texto editado sem salvar o modelo para os proximos fechamentos.
+
+Sugestoes de e-mail continuam exigindo conferencia e **Salvar e-mail**. O painel
+mostra pendencias e tentativas anteriores; **Conferir destinatarios** abre as
+correcoes. Apenas os destinatarios selecionados entram na confirmacao, que mostra
+remetente, periodo, assunto e enderecos. Cada um recebe seu proprio PDF gerado no
+servidor. Assunto/texto efetivamente enviados ficam registrados na reserva, sem
+mudar o fechamento. O lote para na primeira falha, informa quantos foram aceitos
+e nao repete tentativas incertas. `MAIL_TEST_RECIPIENT` continua bloqueando clientes.
+Os atalhos individuais e os rascunhos Outlook usam o mesmo texto editado.
+**Baixar rascunhos Outlook** gera um ZIP de arquivos EML com PDF; nao envia nem
+salva rascunhos na caixa postal. Nao envie novamente no sistema se ja enviou no Outlook.
+
+Administradores tambem podem **Verificar conexao** (autenticacao SMTP sem enviar)
+e **Enviar teste**: amostra real com o texto editado, PDF e rascunho CNAB para o
+e-mail cadastrado do administrador conectado, confirmado antes do envio. Usa uma
+Smart selecionada com saldo a pagar, ou a primeira nessa condicao, sempre nomeada
+na confirmacao. Nao marca clientes como enviados. Repetir o mesmo teste nao
+reenvia; mudar o texto cria uma nova amostra explicitamente confirmada.
+
+**CNAB Banco Inter > Preparar CNAB** disponibiliza **Baixar rascunho CNAB (nao
+bancario)** mesmo com Pix pendente. Mantem todos os valores a pagar, deixa campos
+incompletos/datas em branco e avisa **NAO IMPORTAR NO BANCO**. O botao **Baixar CNAB
+Banco Inter** continua exigindo todos os Pix, data e conferencia do lote.
+
+Antes do deploy, aplicar somente a nova migracao
+[Conteudo enviado Mais Envios](supabase/migrations/20261216120000_mais_envios_mail_content.sql)
+se as migracoes anteriores ja estiverem aplicadas. Ela e repetivel e mantem
+conteudo historico desconhecido como NULL; nao inventa textos enviados no passado.
+Nao cria nova funcao Vercel. Provedor aceitar um e-mail nao comprova recebimento.
+
+Validacao: `node --test tests/mais-envios-closing.test.mjs tests/mais-envios-closing-api.test.mjs tests/closing-mail.test.mjs tests/last-mile-mail.test.mjs`,
+`npm run build` e `npm run test:mais-envios-closing-browser` contra o preview do
+build, com `MAIS_ENVIOS_BASE_URL`. O navegador cobre edicao no fechamento salvo,
+modelo apos recarga, rascunhos, destinatarios selecionados, cancelamento,
+teste administrativo, interrupcao incerta, modo de teste, permissoes e os dois
+downloads CNAB. Os testes isolam banco/provedor com dados sinteticos; nao enviam
+e-mails reais nem realizam pagamentos.
+
 ### Revisao administrativa de Mais Envios
 
 No fechamento salvo, um administrador pode abrir **CNAB Banco Inter > Enviar
@@ -18,8 +65,8 @@ campos do beneficiario em branco quando ha pendencias; conserva todos os valores
 a pagar. A exportacao de remessa valida continua exigindo todos os Pix, data e revisao.
 Os PDFs de revisao usam compressao sem remover paginas ou alterar o texto.
 Limite agregado dos anexos: 2 MB. A reserva em `email_logs` bloqueia repeticao
-para o mesmo fechamento e os mesmos dados Pix; falhas incertas nao sao reenviadas.
-Nao exige SQL novo nem funcao Vercel adicional. Aceitacao do provedor nao comprova
+para o mesmo fechamento, destinatario, dados Pix e texto de teste; falhas incertas nao sao reenviadas.
+O modo de revisao isolado nao exige SQL novo nem funcao Vercel adicional. Aceitacao do provedor nao comprova
 recebimento. Confira a caixa de entrada antes de encerrar a revisao.
 
 Para conferencia assistida, o mesmo `POST /api/financial/mais-envios` com

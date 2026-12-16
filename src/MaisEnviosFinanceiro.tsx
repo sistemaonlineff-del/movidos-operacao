@@ -5,8 +5,8 @@ import PizZip from 'pizzip'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import MaisEnviosCnabPanel from './MaisEnviosCnabPanel'
-import { isMaisEnviosEmail, suggestMaisEnviosEmail } from './maisEnviosRecipients'
-import { downloadOutlookDraft, safeFileName } from './emailDraft'
+import { isMaisEnviosEmail, maisEnviosTemplateKey, suggestMaisEnviosEmail, validateMaisEnviosMailText } from './maisEnviosRecipients'
+import { createOutlookDraft, downloadOutlookDraft, safeFileName } from './emailDraft'
 import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosPostingValidity, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
   type MaisEnviosClosing, type MaisEnviosClosingContact, type MaisEnviosClosingRow } from './maisEnviosClosing'
 import { createMaisEnviosPdf, maisEnviosMarketHeaders, maisEnviosMoney, maisEnviosPostingHeaders, maisEnviosValidityLabel } from './maisEnviosReport'
@@ -45,12 +45,20 @@ export default function MaisEnviosFinanceiro() {
   const [mailLogs, setMailLogs] = useState<MailLog[]>([])
   const [recipients, setRecipients] = useState<{ id: string; values: Record<string, string> } | null>(null)
   const [recipientEdits, setRecipientEdits] = useState<Record<string, string>>({})
+  const [mailContent, setMailContent] = useState<{ id: string; subject: string; body: string } | null>(null)
+  const [selectedMail, setSelectedMail] = useState<string[]>([])
+  const contactsPanel = useRef<HTMLDetailsElement>(null)
   const lock = useRef(false), alive = useRef(true)
   const current = draft ?? history.find(row => row.id === savedId) ?? null
   const saved = Boolean(current && !draft)
   const recipientsReady = saved && recipients?.id === current?.id
   const recipientFor = (contact: MaisEnviosClosingContact) =>
     (recipientsReady ? recipients?.values[maisEnviosSmartKey(contact.smart)] : undefined) ?? contact.email
+  const mailReady = Boolean(saved && current && mailContent?.id === current.id && recipientsReady && !loading && !loadFailed)
+  const eligibleContacts = current?.contacts.filter(contact => {
+    const key = maisEnviosSmartKey(contact.smart)
+    return mailReady && isMaisEnviosEmail(recipientFor(contact)) && recipientEdits[key] === undefined && !mailLogs.some(log => log.smart_key === key)
+  }) ?? []
   const historyRows = history.flatMap(closing => closing.rows)
   const summaries = current ? maisEnviosSummaries(current.rows, current.period) : []
   const pending = current?.rows.filter(row => row.validity === 'pending' || !row.smart.trim()).length ?? 0
@@ -88,6 +96,108 @@ export default function MaisEnviosFinanceiro() {
     })
     return () => { active = false }
   }, [savedId, Boolean(draft), history])
+  useEffect(() => {
+    let active = true
+    setMailContent(null); setSelectedMail([])
+    if (saved && current && supabase) void supabase.from('email_templates').select('subject,body').eq('key', maisEnviosTemplateKey).maybeSingle().then(({ data, error }) => {
+      if (!active) return
+      if (error) setError('Nao foi possivel carregar o modelo de e-mail. Atualize os fechamentos antes de enviar.')
+      else setMailContent({ id: current.id, subject: data?.subject ?? current.subject, body: data?.body ?? current.body })
+    })
+    return () => { active = false }
+  }, [savedId, saved, history])
+  const mailText = () => {
+    if (!current || (saved && (!mailReady || !mailContent))) throw new Error('Aguarde o carregamento do modelo e dos destinatarios.')
+    const content = saved && mailContent ? mailContent : current
+    return validateMaisEnviosMailText(content.subject.split('{periodo}').join(current.period), content.body.split('{periodo}').join(current.period))
+  }
+  const requestMail = async (payload: Record<string, unknown>) => {
+    const session = await supabase?.auth.getSession()
+    const token = session?.data.session?.access_token
+    if (!token) throw new Error('Entre novamente no sistema.')
+    const response = await fetch('/api/financial/mais-envios', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(60_000),
+    })
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('API de e-mail indisponivel. Nenhum envio confirmado; confira a caixa remetente antes de repetir.')
+    const result = await response.json()
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Resposta de e-mail invalida. Confira a caixa remetente antes de repetir.')
+    return { ...result, ok: response.ok, httpStatus: response.status }
+  }
+  const sendOne = async (contact: MaisEnviosClosingContact) => {
+    if (!current || !mailReady) throw new Error('Atualize o fechamento antes de enviar.')
+    const key = maisEnviosSmartKey(contact.smart), content = mailText()
+    const record = (status: string, error_message?: string) => {
+      setMailLogs(value => [...value.filter(log => log.smart_key !== key), { smart_key: key, status, error_message }])
+      setSelectedMail(value => value.filter(item => item !== key))
+    }
+    let result
+    try { result = await requestMail({ closingId: current.id, smart: contact.smart, expectedRecipient: recipientFor(contact), ...content }) }
+    catch (failure) {
+      record('incerto', message(failure))
+      throw new Error(`${message(failure)} Lote interrompido; confira a caixa remetente e atualize os envios antes de tentar novamente.`)
+    }
+    if (!result.ok || result.status !== 'aceito') {
+      if (result.status === 'incerto' || result.status === 'enviando' || result.httpStatus === 409 || (result.httpStatus >= 500 && result.httpStatus !== 503) || result.ok) record('incerto', result.error)
+      throw new Error(result.error || 'Envio sem confirmacao. Confira a caixa remetente; nao repita.')
+    }
+    record('aceito')
+    return result
+  }
+  const mailAction = async (action: 'save' | 'verify' | 'test' | 'send' | 'drafts') => {
+    if (!current || !saved || !manage || !mailReady || lock.current) return
+    lock.current = true; setBusy(true); setError(''); setNotice('')
+    let accepted = 0
+    try {
+      if (action === 'save') {
+        if (!supabase || !mailContent || !access.profile) throw new Error('Entre novamente no sistema.')
+        const content = validateMaisEnviosMailText(mailContent.subject, mailContent.body)
+        const result = await supabase.from('email_templates').upsert({ key: maisEnviosTemplateKey, ...content, updated_by: access.profile.id })
+        if (result.error) throw result.error
+        setNotice('Modelo Mais Envios salvo. Nenhum e-mail enviado; o fechamento original nao foi alterado.')
+      } else if (action === 'verify') {
+        const result = await requestMail({ mode: 'verify' })
+        if (!result.ok || result.status !== 'verified') throw new Error(result.error || 'Nao foi possivel verificar a conexao. Nenhum e-mail enviado.')
+        setNotice(result.message)
+      } else if (action === 'test') {
+        const payable = summaries.filter(row => row.direction === '+Envios paga para Smart' && row.resultCents > 0)
+        const sample = payable.find(row => selectedMail.includes(maisEnviosSmartKey(row.smart))) ?? payable[0]
+        if (!access.isAdmin || !access.profile?.email || !sample) throw new Error('O teste requer administrador ativo e uma Smart com saldo a pagar.')
+        const content = mailText()
+        if (!window.confirm(`Enviar uma amostra REAL de ${sample.smart} (${current.period}) para ${access.profile.email}? Inclui o texto editado, PDF e rascunho CNAB NAO BANCARIO. Nenhum cliente recebera este teste.`)) return
+        const result = await requestMail({ mode: 'review', closingId: current.id, confirmReview: true, sampleSmart: sample.smart, reviewerId: access.profile.id, ...content })
+        if (!result.ok || result.status !== 'aceito') throw new Error(result.error || 'Teste sem confirmacao. Confira a caixa remetente antes de repetir.')
+        setNotice(result.duplicate ? 'Este teste ja foi aceito pelo provedor; nao foi reenviado.' : `Teste aceito pelo provedor para ${access.profile.email}. Confira a entrada e o spam. Nenhum cliente foi marcado como enviado.`)
+      } else {
+        const contacts = eligibleContacts.filter(contact => selectedMail.includes(maisEnviosSmartKey(contact.smart)))
+        if (!contacts.length || contacts.length !== selectedMail.length) throw new Error('Selecione os destinatarios e confira os e-mails salvos e as tentativas anteriores.')
+        const content = mailText()
+        if (action === 'drafts') {
+          const zip = new PizZip()
+          contacts.forEach((contact, index) => zip.file(`${index + 1}-${safeFileName(contact.smart)}.eml`, createOutlookDraft({
+            to: recipientFor(contact), ...content, attachmentName: `${safeFileName(`${contact.smart} - ${current.period}`)}.pdf`, pdf: createMaisEnviosPdf(current, contact.smart, true),
+          })))
+          const url = URL.createObjectURL(zip.generate({ type: 'blob' })), link = document.createElement('a')
+          link.href = url; link.download = `${safeFileName(current.period)}-rascunhos-outlook.zip`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+          setNotice(`${contacts.length} rascunho(s) Outlook baixado(s) com PDF anexo. Nenhum envio realizado pelo aplicativo.`)
+        } else {
+          const config = await requestMail({ mode: 'configuration' })
+          if (!config.ok || config.configured !== true || !config.from) throw new Error(config.error || 'Envio nao configurado. Nenhum e-mail enviado.')
+          if (config.testRecipient && contacts.some(contact => recipientFor(contact).toLowerCase() !== String(config.testRecipient).toLowerCase())) throw new Error('Modo de teste MAIL_TEST_RECIPIENT ativo. O envio para clientes esta bloqueado.')
+          if (!window.confirm(`Enviar ${contacts.length} fechamento(s) de ${current.period}?\nRemetente: ${config.from}\nAssunto: ${content.subject}\n\n${contacts.map(contact => `${contact.smart}: ${recipientFor(contact)}`).join('\n')}\n\nApenas os selecionados receberao seu proprio PDF. Se ja enviou manualmente pelo Outlook, nao repita aqui.`)) return
+          for (const contact of contacts) {
+            if (!alive.current) return
+            setNotice(`Enviando ${accepted + 1} de ${contacts.length}: ${contact.smart}...`)
+            await sendOne(contact); accepted++
+          }
+          setNotice(`${accepted} e-mail(s) aceito(s) pelo provedor, incluindo os ja aceitos anteriormente. Nenhum duplicado foi reenviado. A entrega na caixa do destinatario ainda precisa ser conferida.`)
+        }
+      }
+    } catch (failure) {
+      setNotice('')
+      setError(`${action === 'send' ? `Lote interrompido: ${accepted} de ${selectedMail.length} aceito(s) pelo provedor. ` : ''}${message(failure)}`)
+    } finally { lock.current = false; setBusy(false) }
+  }
   const saveRecipient = async (contact: MaisEnviosClosingContact, email: string) => {
     if (!supabase || !current || !recipientsReady || !manage || lock.current) return
     const key = maisEnviosSmartKey(contact.smart)
@@ -174,18 +284,11 @@ export default function MaisEnviosFinanceiro() {
       else {
         const recipient = contact ? recipientFor(contact) : ''
         if ((saved && (!recipientsReady || recipientEdits[maisEnviosSmartKey(name)] !== undefined)) || !isMaisEnviosEmail(recipient)) throw new Error('Confira e salve o e-mail da Smart antes de preparar o envio.')
-        if (action === 'draft') { downloadOutlookDraft({ to: recipient, subject: current.subject, body: current.body, attachmentName: filename, pdf: createMaisEnviosPdf(current, name) }); setNotice('Rascunho baixado com PDF anexo. Nenhum envio realizado pelo aplicativo.') }
+        if (action === 'draft') { downloadOutlookDraft({ to: recipient, ...mailText(), attachmentName: filename, pdf: createMaisEnviosPdf(current, name, true) }); setNotice('Rascunho baixado com PDF anexo. Nenhum envio realizado pelo aplicativo.') }
         else {
-          if (!saved || !manage) throw new Error('Confirme o fechamento antes de enviar.')
+          if (!saved || !manage || !contact) throw new Error('Confirme o fechamento antes de enviar.')
           if (!window.confirm(`Enviar o PDF de ${name} para ${recipient}? Se ja enviou o rascunho manualmente, nao repita o envio aqui.`)) return
-          const session = await supabase?.auth.getSession()
-          const token = session?.data.session?.access_token
-          if (!token) throw new Error('Entre novamente no sistema.')
-          const response = await fetch('/api/financial/mais-envios', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ closingId: current.id, smart: name, expectedRecipient: recipient }) })
-          if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('API de e-mail indisponivel neste ambiente. Nenhum envio confirmado.')
-          const result = await response.json()
-          if (!response.ok || result.status !== 'aceito') throw new Error(result.error || 'Envio sem confirmacao. Confira a caixa remetente; nao repita.')
-          setMailLogs(value => [...value.filter(row => row.smart_key !== maisEnviosSmartKey(name)), { smart_key: maisEnviosSmartKey(name), status: 'aceito' }])
+          const result = await sendOne(contact)
           setNotice(result.duplicate ? 'O provedor ja havia aceitado este envio. Nenhum novo disparo.' : 'E-mail aceito pelo provedor. A entrega na caixa do destinatario nao e confirmada pelo aplicativo.')
         }
       }
@@ -226,15 +329,15 @@ export default function MaisEnviosFinanceiro() {
     {draft && <section className="mef-import"><label>Periodo<input aria-label="Periodo Mais Envios" maxLength={100} value={draft.period} disabled={busy || draft.rows.length > 0} onChange={event => { const period = event.target.value; setDraft({ ...draft, period, subject: `Fechamento Mais Envios - ${period}`, body: defaultBody(period) }) }}/></label><label>Smart das postagens<input aria-label="Smart das postagens" list="mef-smarts" maxLength={200} value={postingSmart} disabled={busy} onChange={event => setPostingSmart(event.target.value)}/></label><label className={`mef-upload ${busy || !draft.period.trim() ? 'mef-disabled' : ''}`}><Upload size={18}/> Importar CSVs<input aria-label="Importar CSVs Mais Envios" type="file" accept=".csv,text/csv" multiple disabled={busy || !draft.period.trim()} onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; void importFiles(files) }}/></label><button type="button" className="primary compact" disabled={busy || pending > 0 || !draft.rows.length} onClick={() => void confirm()}><Save size={18}/> Confirmar fechamento</button></section>}
     <datalist id="mef-smarts">{smartNames.map(name => <option key={name} value={name}/>)}</datalist>
     {draft && <p className="mef-empty">Se o CSV de postagem tiver a coluna Smart preenchida, pode importar varios arquivos juntos. Use Smart das postagens so para linhas sem Smart.</p>}
-    {current && saved && !details && !loading && !loadFailed && manage && access.can('cadastros_view') && <MaisEnviosCnabPanel key={current.id} closing={current}/>}
+    {current && saved && !loading && !loadFailed && manage && access.can('cadastros_view') && <MaisEnviosCnabPanel key={current.id} closing={current}/>}
     {current && <>
       {!details ? <div className="mef-table-scroll"><table><thead><tr>{['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Documentos'].map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{summaries.map(row => {
         const log = mailLogs.find(item => item.smart_key === maisEnviosSmartKey(row.smart))
         const unresolved = current.rows.some(item => maisEnviosSmartKey(item.smart) === maisEnviosSmartKey(row.smart) && item.validity === 'pending')
         const key = maisEnviosSmartKey(row.smart)
         const contact = current.contacts.find(item => maisEnviosSmartKey(item.smart) === key)
-        const mailReady = !saved || Boolean(recipientsReady && contact && isMaisEnviosEmail(recipientFor(contact)) && recipientEdits[key] === undefined)
-        return <tr key={row.smart}><th scope="row">{row.smart}</th><td>{row.packages}</td>{[row.marketplaceCents, row.postingCents, row.smartShareCents, row.companyShareCents, row.resultCents].map((value, index) => <td className="mef-number" key={index}>{maisEnviosMoney(value)}</td>)}<td>{row.direction}{log && <small>{log.status === 'aceito' ? 'E-mail aceito pelo provedor' : 'Envio sem confirmacao'}</small>}{saved && manage && recipientsReady && !log && contact && !isMaisEnviosEmail(recipientFor(contact)) && <small>E-mail pendente</small>}</td><td><div className="mef-actions"><button type="button" title={`PDF ${row.smart}`} aria-label={`PDF ${row.smart}`} disabled={busy || unresolved} onClick={() => void output('pdf', row.smart)}><FileDown size={17}/></button><button type="button" title={`Rascunho ${row.smart}`} aria-label={`Rascunho ${row.smart}`} disabled={busy || unresolved || !manage || !mailReady} onClick={() => void output('draft', row.smart)}><Mail size={17}/></button>{saved && manage && <button type="button" title={`Enviar e-mail ${row.smart}`} aria-label={`Enviar e-mail ${row.smart}`} disabled={busy || Boolean(log) || !mailReady} onClick={() => void output('send', row.smart)}><Send size={17}/></button>}</div></td></tr>
+        const recipientReady = !saved || Boolean(mailReady && contact && isMaisEnviosEmail(recipientFor(contact)) && recipientEdits[key] === undefined)
+        return <tr key={row.smart}><th scope="row">{row.smart}</th><td>{row.packages}</td>{[row.marketplaceCents, row.postingCents, row.smartShareCents, row.companyShareCents, row.resultCents].map((value, index) => <td className="mef-number" key={index}>{maisEnviosMoney(value)}</td>)}<td>{row.direction}{log && <small>{log.status === 'aceito' ? 'E-mail aceito pelo provedor' : 'Envio sem confirmacao'}</small>}{saved && manage && recipientsReady && !log && contact && !isMaisEnviosEmail(recipientFor(contact)) && <small>E-mail pendente</small>}</td><td><div className="mef-actions"><button type="button" title={`PDF ${row.smart}`} aria-label={`PDF ${row.smart}`} disabled={busy || unresolved} onClick={() => void output('pdf', row.smart)}><FileDown size={17}/></button><button type="button" title={`Rascunho ${row.smart}`} aria-label={`Rascunho ${row.smart}`} disabled={busy || unresolved || !manage || !recipientReady} onClick={() => void output('draft', row.smart)}><Mail size={17}/></button>{saved && manage && <button type="button" title={`Enviar e-mail ${row.smart}`} aria-label={`Enviar e-mail ${row.smart}`} disabled={busy || Boolean(log) || !recipientReady} onClick={() => void output('send', row.smart)}><Send size={17}/></button>}</div></td></tr>
       })}</tbody></table></div> : <>
         <div className="mef-toolbar"><label>Tipo<select aria-label="Tipo" value={kind} onChange={event => { setKind(event.target.value as typeof kind); setPage(0) }}><option value="marketplace">Objetos Marketplace</option><option value="posting">Postagens pagas</option></select></label><label>Smart<select aria-label="Smart" value={smart} onChange={event => { setSmart(event.target.value); setPage(0) }}><option value="">Todas</option>{smartNames.map(name => <option key={name}>{name}</option>)}</select></label><label>Validacao<select aria-label="Validacao" value={validity} onChange={event => { setValidity(event.target.value); setPage(0) }}><option value="">Todas</option>{Object.entries(maisEnviosValidityLabel).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label></div>
         <div className="mef-table-scroll"><table><thead><tr>{(kind === 'marketplace' ? maisEnviosMarketHeaders : maisEnviosPostingHeaders).map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{visible.slice(actualPage * 50, (actualPage + 1) * 50).map(row => {
@@ -244,7 +347,27 @@ export default function MaisEnviosFinanceiro() {
           return <tr key={row.id} className={row.validity === 'pending' || !row.smart.trim() ? 'mef-pending-row' : ''}>{cells.map((value, index) => <td key={index}>{!saved && manage && index === smartColumn ? <input aria-label={`Smart ${row.id}`} list="mef-smarts" value={row.smart} disabled={busy} maxLength={200} onChange={event => updateRow(row.id, { smart: event.target.value })}/> : !saved && manage && row.kind === 'marketplace' && index === codeColumn ? <input aria-label={`Codigo ${row.id}`} title={`Original: ${row.originalCode}`} value={row.code} disabled={busy} maxLength={2000} onChange={event => updateRow(row.id, { code: event.target.value, manual: null })}/> : !saved && manage && index === validityColumn ? <select aria-label={`Validacao ${row.id}`} value={row.validity} disabled={busy || automatic !== 'pending' || row.validity === 'duplicate'} onChange={event => updateRow(row.id, { manual: event.target.value === 'pending' ? null : event.target.value as 'valid' | 'invalid' })}>{Object.entries(maisEnviosValidityLabel).map(([key, label]) => <option value={key} key={key} disabled={key === 'duplicate'}>{label}</option>)}</select> : value || '-'}</td>)}</tr>
         })}</tbody></table></div><div className="mef-pagination"><span>{visible.length} linha(s) - Pagina {actualPage + 1} de {pages}</span><button type="button" disabled={actualPage === 0} onClick={() => setPage(actualPage - 1)}>Anterior</button><button type="button" disabled={actualPage + 1 >= pages} onClick={() => setPage(actualPage + 1)}>Proxima</button></div>
       </>}
-      <details className="mef-email" open={!saved}><summary>Contatos e e-mail do fechamento</summary>
+      {saved && manage && <section className="card mef-email" aria-label="Enviar fechamento por e-mail">
+        <h2>Enviar fechamento por e-mail</h2>
+        <p>Edite a mensagem e selecione os clientes. Cada Smart recebe somente seu proprio PDF. O modelo e separado do fechamento confirmado; confira o periodo antes de enviar. Use {'{periodo}'} para preencher o periodo selecionado automaticamente.</p>
+        <label>Assunto<input aria-label="Assunto Mais Envios" value={mailContent?.subject ?? ''} maxLength={200} disabled={busy || !mailReady} onChange={event => setMailContent(value => value ? { ...value, subject: event.target.value } : value)}/></label>
+        <label>Texto<textarea aria-label="Texto Mais Envios" value={mailContent?.body ?? ''} maxLength={30000} disabled={busy || !mailReady} onChange={event => setMailContent(value => value ? { ...value, body: event.target.value } : value)}/></label>
+        <div className="mef-toolbar">
+          {access.isAdmin && <><button type="button" disabled={busy || !mailReady} onClick={() => void mailAction('verify')}>Verificar conexao</button><button type="button" disabled={busy || !mailReady || !summaries.some(row => row.direction === '+Envios paga para Smart' && row.resultCents > 0)} onClick={() => void mailAction('test')}>Enviar teste</button></>}
+          <button type="button" disabled={busy || !mailReady} onClick={() => void mailAction('save')}>Salvar modelo</button>
+          <button type="button" disabled={busy || !mailReady || !selectedMail.length} onClick={() => void mailAction('drafts')}>Baixar rascunhos Outlook</button>
+          <button type="button" className="primary compact" disabled={busy || !mailReady || !selectedMail.length} onClick={() => void mailAction('send')}>Enviar e-mails</button>
+        </div>
+        <p>{selectedMail.length} selecionado(s) · {eligibleContacts.length} apto(s) · {current.contacts.length - eligibleContacts.length} com e-mail pendente ou tentativa anterior. Salvar modelo nao dispara e-mails.</p>
+        <button type="button" disabled={busy} onClick={() => { if (contactsPanel.current) { contactsPanel.current.open = true; contactsPanel.current.scrollIntoView({ block: 'start', behavior: 'smooth' }) } }}>Conferir destinatarios</button>
+        <label className="mef-mail-choice"><input type="checkbox" checked={eligibleContacts.length > 0 && eligibleContacts.every(contact => selectedMail.includes(maisEnviosSmartKey(contact.smart)))} disabled={busy || !eligibleContacts.length} onChange={event => setSelectedMail(event.target.checked ? eligibleContacts.map(contact => maisEnviosSmartKey(contact.smart)) : [])}/> Selecionar todos os aptos</label>
+        <div className="mef-contact-grid">{current.contacts.map(contact => {
+          const key = maisEnviosSmartKey(contact.smart), log = mailLogs.find(row => row.smart_key === key)
+          const eligible = eligibleContacts.some(row => maisEnviosSmartKey(row.smart) === key)
+          return <div key={key}><label className="mef-mail-choice"><input type="checkbox" aria-label={`Selecionar e-mail ${contact.smart}`} checked={selectedMail.includes(key)} disabled={busy || !eligible} onChange={event => setSelectedMail(value => event.target.checked ? [...value, key] : value.filter(item => item !== key))}/><span>{contact.smart}<br/>{recipientFor(contact) || 'E-mail pendente'}</span></label><small>{log ? log.status === 'aceito' ? 'Aceito pelo provedor; nao sera reenviado.' : `Envio sem confirmacao. ${log.error_message || 'Confira a caixa remetente antes de repetir.'}` : eligible ? 'Pronto para selecionar' : 'Confira e salve o destinatario antes de enviar.'}</small></div>
+        })}</div>
+      </section>}
+      <details ref={contactsPanel} className="mef-email" open={!saved}><summary>Contatos e e-mail do fechamento</summary>
         {saved && manage && <p>Confira e salve o e-mail de cada Smart antes de enviar. Salvar nao envia o PDF nem altera os valores do fechamento.</p>}
         <div className="mef-contact-grid">{current.contacts.map(contact => {
           const key = maisEnviosSmartKey(contact.smart)
@@ -263,7 +386,7 @@ export default function MaisEnviosFinanceiro() {
             {editable && !suggestion && !isMaisEnviosEmail(recipient) && <p>Pendente: informe o e-mail confirmado da Smart.</p>}
             {editable && <button type="button" disabled={busy || !isMaisEnviosEmail(value.trim()) || value.trim() === recipient} onClick={() => void saveRecipient(contact, value)}>Salvar e-mail</button>}
           </fieldset>
-        })}</div><label>Assunto<input aria-label="Assunto Mais Envios" value={current.subject} maxLength={200} disabled={saved || busy || !manage} onChange={event => setDraft(value => value ? { ...value, subject: event.target.value } : value)}/></label><label>Texto<textarea aria-label="Texto Mais Envios" value={current.body} maxLength={30000} disabled={saved || busy || !manage} onChange={event => setDraft(value => value ? { ...value, body: event.target.value } : value)}/></label></details>
+        })}</div>{(!saved || !manage) && <><label>Assunto<input aria-label="Assunto Mais Envios" value={current.subject} maxLength={200} disabled={saved || busy || !manage} onChange={event => setDraft(value => value ? { ...value, subject: event.target.value } : value)}/></label><label>Texto<textarea aria-label="Texto Mais Envios" value={current.body} maxLength={30000} disabled={saved || busy || !manage} onChange={event => setDraft(value => value ? { ...value, body: event.target.value } : value)}/></label></>}</details>
     </>}
   </section>
 }

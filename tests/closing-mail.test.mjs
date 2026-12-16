@@ -9,6 +9,7 @@ await mkdir('tmp/mail-tests', { recursive: true })
 await build({ entryPoints: ['server/closing-mail.ts'], outfile: 'tmp/mail-tests/mail.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 await build({ entryPoints: ['api/financial/send-closing.ts'], outfile: 'tmp/mail-tests/handler.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 await build({ entryPoints: ['api/financial/send-closing.ts', 'server/last-mile-closing-mail.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/financialReport.ts', 'src/financialScope.ts', 'src/dropOptions.ts', 'src/screenPermissions.ts', 'src/lastMileClosingData.ts', 'src/lastMileClosingPdf.ts', 'src/maisEnviosRecipients.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
+await build({ entryPoints: ['api/financial/mais-envios.ts', 'server/mais-envios-review.ts', 'src/maisEnviosCnabReview.ts', 'src/maisEnviosCnab.ts', 'src/maisEnviosReport.ts', 'src/maisEnviosClosing.ts', 'src/cnabInter.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
 const { configuredMailer, mailFailureMessage, verifyMailConnection } = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/mail.cjs`).href)
 
 test('mail failures explain safe error categories without exposing provider responses or secrets', () => {
@@ -375,9 +376,11 @@ test('reconciled test retry preserves the original and reserves at most once, in
 
 test('mail API loads in native Node ESM without bundler extension resolution', async () => {
   assert.equal(typeof (await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/native/server/last-mile-closing-mail.js`).href)).default,'function')
-  const { default: handler } = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/native/api/financial/send-closing.js`).href)
-  let status
-  const response = { setHeader() {}, status(value) { status = value; return this }, json() { return this } }
-  await handler({ method: 'GET', headers: {} }, response)
-  assert.equal(status, 401)
+  for (const name of ['send-closing', 'mais-envios']) {
+    const { default: handler } = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/native/api/financial/${name}.js`).href)
+    let status
+    const response = { setHeader() {}, status(value) { status = value; return this }, json() { return this } }
+    await handler({ method: 'POST', headers: {} }, response)
+    assert.equal(status, 401)
+  }
 })

@@ -1,9 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient } from '@supabase/supabase-js'
-import { configuredMailer, MailError, mailFailureMessage } from '../../server/closing-mail.js'
+import { configuredMailer, MailError, mailFailureMessage, verifyMailConnection } from '../../server/closing-mail.js'
 import { assertMaisEnviosClosing, maisEnviosSmartKey, type MaisEnviosClosing } from '../../src/maisEnviosClosing.js'
 import { createMaisEnviosPdf } from '../../src/maisEnviosReport.js'
-import { isMaisEnviosEmail } from '../../src/maisEnviosRecipients.js'
+import { isMaisEnviosEmail, validateMaisEnviosMailText } from '../../src/maisEnviosRecipients.js'
 import { screenAllowed } from '../../src/screenPermissions.js'
 import { sendMaisEnviosReview } from '../../server/mais-envios-review.js'
 
@@ -28,9 +28,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const permissions = await admin.from('user_module_permissions').select('financeiro_manage,screen_access').eq('user_id', user.id).maybeSingle()
       if (permissions.error) throw new MailError(503, 'Nao foi possivel conferir a permissao financeira.')
       if (permissions.data?.financeiro_manage !== true) throw new MailError(403, 'Requer permissao para gerenciar o financeiro.')
-      if (!screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-total')) throw new MailError(403, 'A tela de pagamento Mais Envios foi desabilitada para esta conta.')
+      if (!screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-total') && !screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-detalhes')) throw new MailError(403, 'As telas de pagamento Mais Envios foram desabilitadas para esta conta.')
     }
     const input = req.body ?? {}
+    if (input.mode === 'verify') {
+      if (profile.data.role !== 'admin') throw new MailError(403, 'Somente administrador pode verificar a conexao de e-mail.')
+      await verifyMailConnection()
+      return res.status(200).json({ status: 'verified', message: 'Conexao e autenticacao SMTP verificadas. Nenhum e-mail foi enviado; isso nao confirma recebimento.' })
+    }
+    if (input.mode === 'configuration') {
+      configuredMailer()
+      return res.status(200).json({ configured: true, from: process.env.MAIL_FROM?.trim(), testRecipient: process.env.MAIL_TEST_RECIPIENT?.trim() || null })
+    }
     const review = input.mode === 'review'
     if (input.mode != null && !review) throw new MailError(400, 'Modo de envio invalido.')
     if (review && profile.data.role !== 'admin') throw new MailError(403, 'Somente administrador pode enviar documentos para revisao.')
@@ -43,7 +52,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!saved.data) throw new MailError(404, 'Fechamento nao encontrado.')
     const closing = saved.data as MaisEnviosClosing
     assertMaisEnviosClosing(closing)
-    if (review) return await sendMaisEnviosReview(admin, user.id, closing, res, { sampleSmart: input.sampleSmart, reviewerId: input.reviewerId })
+    let mailText: ReturnType<typeof validateMaisEnviosMailText>
+    try { mailText = validateMaisEnviosMailText(input.subject === undefined ? closing.subject : input.subject, input.body === undefined ? closing.body : input.body) }
+    catch (error) { throw new MailError(400, error instanceof Error ? error.message : 'Confira o texto do e-mail.') }
+    if (review) return await sendMaisEnviosReview(admin, user.id, closing, res, { sampleSmart: input.sampleSmart, reviewerId: input.reviewerId, mailText: input.subject !== undefined || input.body !== undefined ? mailText : undefined })
     const smartKey = maisEnviosSmartKey(input.smart)
     const contact = closing.contacts.find(row => maisEnviosSmartKey(row.smart) === smartKey)
     if (!contact) throw new MailError(400, 'Smart nao encontrada neste fechamento.')
@@ -55,18 +67,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const restricted = process.env.MAIL_TEST_RECIPIENT?.trim().toLowerCase()
     if (restricted && recipient.toLowerCase() !== restricted) throw new MailError(403, 'Modo de teste ativo no servidor: envio para este destinatario bloqueado.')
     const send = configuredMailer()
-    const pdf = Buffer.from(createMaisEnviosPdf(closing, contact.smart).output('arraybuffer'))
+    const pdf = Buffer.from(createMaisEnviosPdf(closing, contact.smart, true).output('arraybuffer'))
     if (pdf.length > 2000000) throw new MailError(413, 'PDF maior que 2 MB. Baixe o rascunho para envio manual.')
-    const reserved = await admin.from('mais_envios_closing_mail').insert({ closing_id: closing.id, smart_key: smartKey, recipient, status: 'enviando', created_by: user.id }).select('id').single()
+    const reserved = await admin.from('mais_envios_closing_mail').insert({ closing_id: closing.id, smart_key: smartKey, recipient, subject: mailText.subject, body: mailText.body, status: 'enviando', created_by: user.id }).select('id').single()
     if (reserved.error) {
       if (reserved.error.code === '40001') throw new MailError(409, 'O destinatario mudou. Atualize a tela. Nenhum e-mail disparado.')
+      if (['PGRST204', '42703'].includes(reserved.error.code)) throw new MailError(503, 'Aplique a migracao 20261216120000_mais_envios_mail_content.sql antes de enviar. Nenhum e-mail disparado.')
       if (reserved.error.code !== '23505') throw new MailError(503, 'Nao foi possivel registrar o envio. Nenhum e-mail disparado.')
       const previous = await admin.from('mais_envios_closing_mail').select('status,error_message').eq('closing_id', closing.id).eq('smart_key', smartKey).maybeSingle()
       if (previous.error || !previous.data) throw new MailError(503, 'Nao foi possivel conferir a tentativa anterior. Nao reenvie.')
       if (previous.data.status === 'aceito') return res.status(200).json({ status: 'aceito', duplicate: true })
       throw new MailError(409, 'Envio em andamento ou sem confirmacao. Confira a caixa remetente; nenhum reenvio automatico foi realizado.')
     }
-    try { await send({ to: recipient, subject: closing.subject, body: closing.body, attachmentName: 'fechamento-mais-envios.pdf', pdf }) }
+    try { await send({ to: recipient, ...mailText, attachmentName: 'fechamento-mais-envios.pdf', pdf }) }
     catch (error) {
       const message = `${mailFailureMessage(error)} Confira a caixa remetente antes de qualquer nova acao.`
       await admin.from('mais_envios_closing_mail').update({ status: 'incerto', error_message: message }).eq('id', reserved.data.id)

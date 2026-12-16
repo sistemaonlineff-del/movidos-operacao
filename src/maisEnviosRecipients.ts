@@ -1,6 +1,13 @@
 import type { MaisEnviosClosingContact } from './maisEnviosClosing.js'
 
 export const mailReviewRecipient = 'fabioaf9@gmail.com'
+export const maisEnviosTemplateKey = 'mais_envios_closing'
+
+export function validateMaisEnviosMailText(subject: unknown, body: unknown) {
+  if (typeof subject !== 'string' || !subject.trim() || subject.length > 200 || /[\r\n]/.test(subject) ||
+      typeof body !== 'string' || !body.trim() || body.length > 30000) throw new Error('Confira o assunto (ate 200 caracteres, sem quebra de linha) e o texto do e-mail (ate 30.000 caracteres).')
+  return { subject: subject.trim(), body: body.trim() }
+}
 
 export const isMaisEnviosEmail = (email: string) => email.length <= 254 && /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email)
 
