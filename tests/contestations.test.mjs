@@ -39,7 +39,7 @@ test('public reservation, direct signed uploads, private review and idempotent f
       if (url.pathname.endsWith('/rpc/reserve_financial_contestation')) return Response.json(admitted)
       if (url.pathname === '/auth/v1/user') return Response.json({ id: '33333333-3333-4333-8333-333333333333' })
       if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role: 'operator', is_active: true }])
-      if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ financeiro_view: true, financeiro_manage: manage }])
+      if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ screen_access_version:2,screen_access:{'/financeiro/contestacoes':manage} }])
       if (url.pathname.endsWith('/financial_periods')) {
         const first = { id: period, label: '35. 1Q', financial_view_id: null, partner: 'Private Partner', net_amount: 999999 }
         return Response.json(available ? url.searchParams.has('id') ? [first] : [first, { ...first, id: '55555555-5555-4555-8555-555555555555', partner: 'Another Private Name' }] : [])

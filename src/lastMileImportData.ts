@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { PIX_KEY_TYPES, VEHICLE_TYPES } from "./dropOptions";
 
 export const driverImportColumns = ["Nome", "CPF", "E-mail", "Telefone 1", "Telefone 2"];
 export const driverImportLimit = 500;
@@ -28,32 +29,63 @@ export function driverImportTemplate() {
 
 export function parseDriverImport(data: ArrayBuffer | Uint8Array) {
   const workbook = XLSX.read(data, { type: "array" });
-  const name = workbook.SheetNames.find(sheet => key(sheet) === key(sheetName));
-  if (!name) throw new Error('Não encontrei a aba "Motoristas". Use o modelo da tela.');
+  const candidates = workbook.SheetNames.filter(sheet => [key(sheetName), "cadastro de motoristas"].includes(key(sheet)));
+  if (candidates.length !== 1) throw new Error('Selecione um arquivo com a aba "Motoristas" ou "cadastro de motoristas" do Feishu, sem abas de cadastro duplicadas.');
+  const name = candidates[0];
+  const feishu = key(name) === "cadastro de motoristas";
   const sheet = workbook.Sheets[name];
   const range = XLSX.utils.decode_range(sheet["!ref"] ?? "A1");
   if (range.e.r > driverImportLimit || range.e.c > 49) throw new Error(`O modelo aceita até ${driverImportLimit} motoristas por arquivo.`);
   const matrix = XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: "", blankrows: true, range: { ...range, s: { r: 0, c: 0 } } });
   const headers = (matrix[0] ?? []).map(key);
-  const columns = driverImportColumns.map(header => {
+  const column = (header: string, required = false) => {
     const position = headers.indexOf(key(header));
-    if (position === -1 || position !== headers.lastIndexOf(key(header))) throw new Error(`Confira a coluna "${header}" no modelo.`);
+    if (required && position === -1 || position !== headers.lastIndexOf(key(header))) throw new Error(`Confira a coluna "${header}" no modelo.`);
     return position;
-  });
+  };
+  const columns = (feishu ? ["NOME COMPLETO", "CPF", "EMAIL", "CELULAR"] : driverImportColumns).map(header => column(header, true));
+  const extras = ["CNPJ", "CHAVE PIX", "CHAVE PIX 2", "Tipo de veículo", "DATA DE EMISSÃO DA CNH",
+    "Nº DE REGISTRO DA CNH:", "PLACA DO VEÍCULO", "NOME DO BANCO", "AGÊNCIA",
+    "Cópia de CONTA CORRENTE COM DÍGITO", "Nº DE CONTA CORRENTE"].map(header => feishu ? column(header) : -1);
   const seen = new Set<string>();
   const records = matrix.slice(1).flatMap((row, index) => {
     const cells = columns.map(column => (row[column] ?? "").trim());
     if (!cells.some(Boolean)) return [];
-    const [name, document, email, phone, alternate_phone] = cells;
+    const [name, document, email, phone, alternate_phone = ""] = cells;
     const cpf = document.replace(/[.\s-]/g, "");
     const errors: string[] = [];
+    const warnings: string[] = [];
     if (!name || name.length > 200) errors.push("Nome obrigatório (até 200 caracteres)");
     if (!validCpf(cpf)) errors.push("CPF inválido; preserve os zeros à esquerda");
     else if (seen.has(cpf)) errors.push("CPF repetido nesta planilha");
     if (validCpf(cpf)) seen.add(cpf);
     if (email && (email.length > 254 || !emailFormat.test(email))) errors.push("E-mail inválido");
     if ([phone, alternate_phone].some(number => number && (!/^[0-9()+. -]{8,32}$/.test(number) || number.replace(/\D/g, "").length < 8))) errors.push("Telefone inválido");
-    return [{ line: index + 2, driver: { name, cpf, email, phone, alternate_phone }, errors }];
+    const [cnpjValue, pixLabel, pixKey, vehicle, issuedAt, cnh_registration, vehicle_plate, bank_name, bank_branch, accountCopy, account] =
+      extras.map(position => position < 0 ? "" : (row[position] ?? "").trim());
+    const cnpj = cnpjValue.replace(/[.\s/-]/g, "");
+    if (cnpj && !/^\d{14}$/.test(cnpj)) errors.push("CNPJ deve ter 14 dígitos");
+    const pixNames: Record<string, string> = { cpf: "CPF", cnpj: "CNPJ", email: "E-mail", "e-mail": "E-mail", celular: "Telefone", telefone: "Telefone", aleatoria: "Chave aleatória", "chave aleatoria": "Chave aleatória" };
+    const pix_key_type = pixKey ? pixNames[key(pixLabel)] ?? "" : "";
+    if (pixKey && !PIX_KEY_TYPES.includes(pix_key_type)) errors.push("Tipo de chave Pix não reconhecido no Feishu");
+    const vehicles: Record<string, string> = { "carro de passeio": "Carro", motocicleta: "Moto", fiorino: "Utilitário" };
+    const vehicle_type = vehicles[key(vehicle)] ?? VEHICLE_TYPES.find(type => key(type) === key(vehicle)) ?? (vehicle ? "Outro" : "");
+    const notes = vehicle_type === "Outro" ? `Veículos informados no Feishu: ${vehicle}` : "";
+    if (notes) warnings.push("Veículos mantidos nas anotações; categoria Outro");
+    if (pixKey) warnings.push("Confira a titularidade e a chave Pix no cadastro antes de pagar");
+    let cnh_issued_at = "";
+    if (issuedAt) {
+      const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(issuedAt);
+      cnh_issued_at = match ? `${match[3]}-${match[2]}-${match[1]}` : issuedAt;
+      const parsed = new Date(`${cnh_issued_at}T12:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cnh_issued_at) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== cnh_issued_at)
+        errors.push("Data de emissão da CNH inválida");
+    }
+    if (account && accountCopy && account !== accountCopy) errors.push("As duas colunas de conta bancária divergem");
+    const additional = { cnpj, pix_key: pixKey, pix_key_type, pix_holder_name: pixKey ? name : "", vehicle_type,
+      cnh_issued_at, cnh_registration, vehicle_plate, bank_name, bank_branch, bank_account: account || accountCopy, notes };
+    if (Object.values(additional).some(value => value.length > 300)) errors.push("Dado cadastral acima de 300 caracteres");
+    return [{ line: index + 2, driver: { name, cpf, email, phone, alternate_phone, ...additional }, errors, warnings }];
   });
   if (!records.length) throw new Error("A planilha não tem motoristas preenchidos.");
   return records;

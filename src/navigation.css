@@ -6,6 +6,10 @@
 .app > aside nav .nav-company-links button:disabled { opacity: .5; cursor: not-allowed; }
 .app > aside nav .nav-company-links button:disabled:hover { background: transparent; }
 .app > aside nav .nav-chevron-open { transform: rotate(90deg); }
+.app > aside nav .nav-section { min-width: 0; }
+.app > aside nav .nav-section > button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: .5rem; text-align: left; }
+.app > aside nav .nav-section > .nav-company { display: flex; }
+.app > aside nav[aria-label="Menu principal"] > button { display: block !important; }
 @media (max-width: 850px) {
 	.app > aside nav { flex-wrap: wrap; min-width: 0; }
 	.app > aside nav .nav-submenu { display: flex; flex-wrap: wrap; width: 100%; min-width: 0; }

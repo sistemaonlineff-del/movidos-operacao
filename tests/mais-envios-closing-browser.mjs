@@ -3,6 +3,10 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import * as XLSX from 'xlsx'
 import PizZip from 'pizzip'
+import { buildSync } from 'esbuild'
+
+const permissionsCode=buildSync({entryPoints:['src/screenPermissions.ts'],bundle:true,format:'esm',platform:'node',write:false}).outputFiles[0].text
+const {screenLabels,reservedScreens}=await import(`data:text/javascript;base64,${Buffer.from(permissionsCode).toString('base64')}`)
 
 const origin=process.env.MAIS_ENVIOS_BASE_URL||'http://127.0.0.1:5175'
 const output='tmp/mais-envios-tests'
@@ -14,10 +18,12 @@ const posting='Etiqueta;Status;Remetente;Destinatario;Data Criacao;Data Postagem
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const diagnostics=[]
 async function fixture({mobile=false,manage=true,cadastros=manage,active=true,admin=false,source=[]}={}){
+  const fixtureUser={...user,email:admin?'fabioaf9@gmail.com':user.email}
+  const grants=Object.fromEntries(Object.keys(screenLabels).filter(path=>!reservedScreens.includes(path)).map(path=>[path,manage&&(cadastros||!path.startsWith('/cadastros')&&path!=='/last-mile-varzea/importar-motoristas')]))
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],reviews:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
   state.templates={};state.mailActions=[];state.failSmart='';state.failTemplate=false;state.testRecipient=null;state.cnabLinks=[];state.linkWrites=0;state.failLink=false
-  await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user,jwt})
+  await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user:fixtureUser,jwt})
   await context.routeWebSocket('**/*',socket=>{if(new URL(socket.url()).origin===origin.replace('http:','ws:'))socket.connectToServer();else socket.close()})
   await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url())
@@ -27,11 +33,11 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
         return route.fulfill({contentType:'text/javascript',body:await readFile(`node_modules/pdfjs-dist/build/${url.pathname.split('/').at(-1)}`)})
       }
       if(url.hostname==='hcpvmahmiqipghceylle.supabase.co'){
-        if(url.pathname==='/auth/v1/user')return json(user)
+        if(url.pathname==='/auth/v1/user')return json(fixtureUser)
         assert.ok(url.pathname.startsWith('/rest/v1/'))
         const table=url.pathname.split('/').at(-1)
-        if(table==='user_profiles')return json({...user,role:admin?'admin':'operador',is_active:active})
-        if(table==='user_module_permissions')return json({user_id:user.id,financeiro_view:true,financeiro_manage:manage,cadastros_view:cadastros})
+        if(table==='user_profiles')return json({...fixtureUser,role:admin?'admin':'operador',is_active:active})
+        if(table==='user_module_permissions')return json({user_id:user.id,screen_access_version:2,screen_access:grants})
         assert.ok(active,'Inactive user fetched finance data')
         if(table==='email_templates'){
           if(request.method()==='POST'){
@@ -141,51 +147,55 @@ try{
   const {page,context,state}=await fixture()
   await page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
   const sidebar=page.locator('aside nav')
-  await sidebar.getByRole('button',{name:'Fechamento',exact:true}).waitFor()
+  await sidebar.getByRole('button',{name:'Mais Envios',exact:true}).waitFor()
   assert.equal(await sidebar.locator('.nav-parent[aria-expanded="true"]').count(),1)
   assert.equal(await sidebar.getByRole('button',{name:'Last Mile Várzea',exact:true}).getAttribute('aria-expanded'),'false')
   assert.equal(await page.getByRole('heading',{level:1}).count(),1,'The module must not repeat the shell title')
   await sidebar.getByRole('button',{name:'Last Mile Várzea',exact:true}).click()
-  assert.equal(await sidebar.getByRole('button',{name:'Fechamento',exact:true}).getAttribute('aria-expanded'),'false')
-  await sidebar.getByRole('button',{name:'Cadastros',exact:true}).click()
+  assert.equal(await sidebar.getByRole('button',{name:'Mais Envios',exact:true}).getAttribute('aria-expanded'),'false')
+  await sidebar.getByRole('button',{name:'Drop off',exact:true}).click()
   assert.equal(await sidebar.getByRole('button',{name:'Last Mile Várzea',exact:true}).getAttribute('aria-expanded'),'false')
-  await sidebar.getByRole('button',{name:'Cadastros',exact:true}).press('Enter')
+  await sidebar.getByRole('button',{name:'Drop off',exact:true}).press('Enter')
   assert.equal(await sidebar.locator('.nav-parent[aria-expanded="true"]').count(),0)
   await sidebar.getByRole('button',{name:'Last Mile Várzea',exact:true}).press('Enter')
-  await sidebar.getByRole('button',{name:'Fechamento quinzenal',exact:true}).click()
+  await sidebar.getByRole('group',{name:'Menu Last Mile Várzea',exact:true}).getByRole('button',{name:'Fechamentos',exact:true}).click()
   await page.getByRole('heading',{name:'Fechamento quinzenal',exact:true}).waitFor()
   assert.equal(await page.getByRole('heading',{level:1}).count(),1)
   assert.equal(await sidebar.locator('.nav-parent[aria-expanded="true"]').count(),1)
   await page.reload()
-  await sidebar.getByRole('button',{name:'Fechamento quinzenal',exact:true}).waitFor()
-  assert.equal(await sidebar.getByRole('button',{name:'Fechamento',exact:true}).getAttribute('aria-expanded'),'false')
+  await sidebar.getByRole('group',{name:'Menu Last Mile Várzea',exact:true}).getByRole('button',{name:'Fechamentos',exact:true}).waitFor()
+  assert.equal(await sidebar.getByRole('button',{name:'Mais Envios',exact:true}).getAttribute('aria-expanded'),'false')
   await page.goBack()
   await sidebar.locator('button[aria-label="Mais Envios"][aria-expanded="true"]').waitFor()
   assert.equal(await sidebar.getByRole('button',{name:'Last Mile Várzea',exact:true}).getAttribute('aria-expanded'),'false')
   await page.goForward()
-  await sidebar.getByRole('button',{name:'Fechamento quinzenal',exact:true}).waitFor()
+  await sidebar.getByRole('group',{name:'Menu Last Mile Várzea',exact:true}).getByRole('button',{name:'Fechamentos',exact:true}).waitFor()
   assert.equal(await sidebar.locator('.nav-parent[aria-expanded="true"]').count(),1)
   await page.goBack()
   await sidebar.locator('button[aria-label="Mais Envios"][aria-expanded="true"]').waitFor()
   assert.equal(await sidebar.getByRole('button',{name:'Finanças',exact:true}).count(),0)
   assert.equal(await sidebar.getByRole('button',{name:'Financeiro',exact:true}).count(),0)
   assert.equal(await sidebar.getByRole('button',{name:'Mais Envios',exact:true}).getAttribute('aria-expanded'),'true')
+  await sidebar.getByRole('button',{name:'Drop off',exact:true}).click()
+  await sidebar.getByRole('group',{name:'Menu Drop off',exact:true}).getByRole('button',{name:'Fechamentos',exact:true}).click()
   await sidebar.getByRole('button',{name:'iMile',exact:true}).click()
-  await sidebar.getByRole('group',{name:'Fechamento iMile',exact:true}).getByRole('button',{name:'Importar base',exact:true}).waitFor()
-  assert.equal(await sidebar.getByRole('group',{name:'Fechamento Mais Envios',exact:true}).count(),0)
-  const company=await sidebar.getByRole('button',{name:'iMile',exact:true}).boundingBox(),entry=await sidebar.getByRole('group',{name:'Fechamento iMile',exact:true}).getByRole('button',{name:'Pagamento Total',exact:true}).boundingBox()
+  await sidebar.getByRole('group',{name:'Menu Drop off / Fechamentos / iMile',exact:true}).getByRole('button',{name:'Importar base',exact:true}).waitFor()
+  assert.equal(await sidebar.getByRole('group',{name:'Menu Mais Envios / Fechamentos',exact:true}).count(),0)
+  const company=await sidebar.getByRole('button',{name:'iMile',exact:true}).boundingBox(),entry=await sidebar.getByRole('group',{name:'Menu Drop off / Fechamentos / iMile',exact:true}).getByRole('button',{name:'Pagamento Total',exact:true}).boundingBox()
   assert.ok(entry.x>company.x+10,'Company links must be visibly indented')
   await sidebar.getByRole('button',{name:'J&T Express',exact:true}).click()
-  assert.equal(await sidebar.getByRole('group',{name:'Fechamento J&T Express',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).isEnabled(),true)
+  assert.equal(await sidebar.getByRole('group',{name:'Menu Drop off / Fechamentos / J&T Express',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).isEnabled(),true)
   await sidebar.getByRole('button',{name:'Mais Envios',exact:true}).click()
-  await sidebar.getByRole('group',{name:'Fechamento Mais Envios',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).click()
-  await sidebar.getByRole('group',{name:'Fechamento Mais Envios',exact:true}).getByRole('button',{name:'Pagamento detalhes',exact:true}).click()
+  await sidebar.getByRole('group',{name:'Menu Mais Envios',exact:true}).getByRole('button',{name:'Fechamentos',exact:true}).click()
+  await sidebar.getByRole('group',{name:'Menu Mais Envios / Fechamentos',exact:true}).getByRole('button',{name:'Pagamento total',exact:true}).click()
+  await sidebar.getByRole('group',{name:'Menu Mais Envios / Fechamentos',exact:true}).getByRole('button',{name:'Pagamento detalhes',exact:true}).click()
   await page.waitForURL(url=>url.pathname==='/financeiro/mais-envios/pagamento-detalhes')
-  await sidebar.getByRole('button',{name:'iMile',exact:true}).click()
+  await sidebar.getByRole('button',{name:'Drop off',exact:true}).click()
   await page.goBack()
   await sidebar.locator('button[aria-label="Mais Envios"][aria-expanded="true"]').waitFor()
   await page.reload()
   await sidebar.locator('button[aria-label="Mais Envios"][aria-expanded="true"]').waitFor()
+  await page.getByRole('button',{name:'Novo fechamento',exact:true}).waitFor()
   await page.screenshot({path:`${output}/screenshots/closing-menu-desktop.png`,fullPage:true})
   await page.getByRole('button',{name:'Novo fechamento',exact:true}).click()
   await page.getByLabel('Periodo Mais Envios',{exact:true}).fill('Outubro/2026')
@@ -247,14 +257,14 @@ try{
   state.registrations[0].email='alterado@example.invalid'
   await page.screenshot({path:`${output}/screenshots/summary-desktop.png`,fullPage:true})
   await page.reload();await page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
-  state.registrations[0].cnpj='11222333000181'
-  state.drops=[{cnpj:'11.222.333/0001-81',cpf:null,pix_key:'pix@example.invalid',pix_holder_name:'Titular A',pix_key_type:null,is_active:true}]
+  state.registrations[0].cnpj='11222333000182'
+  state.drops=[{cnpj:'11.222.333/0001-82',cpf:null,pix_key:'pix@example.invalid',pix_holder_name:'Titular A',pix_key_type:null,is_active:true}]
   const cnab=page.getByRole('region',{name:'CNAB Banco Inter'})
   await cnab.getByRole('button',{name:'Preparar CNAB'}).click()
-  await cnab.getByText('Pendente: Informe o CPF ou CNPJ do titular da chave Pix',{exact:true}).waitFor()
+  await cnab.getByText('Pendente: Corrija o CNPJ da empresa contratada no cadastro',{exact:true}).waitFor()
   assert.equal(await cnab.locator('fieldset').count(),1)
   assert.equal(await cnab.getByLabel('Chave Pix',{exact:true}).inputValue(),'pix@example.invalid')
-  assert.equal(await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).inputValue(),'')
+  assert.equal(await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).count(),0)
   const cnabButton=cnab.getByRole('button',{name:'Baixar CNAB Banco Inter'})
   assert.equal(await cnabButton.isDisabled(),true)
   assert.equal(await cnab.getByRole('button',{name:'Baixar rascunho CNAB (nao bancario)',exact:true}).isVisible(),false)
@@ -267,18 +277,18 @@ try{
   assert.equal(draftRecords[2].slice(93,101),' '.repeat(8));assert.equal(draftRecords[3].slice(14,32),' '.repeat(18))
   assert.equal(draftRecords[3].slice(127,226),' '.repeat(99));assert.equal(draftRecords[2].slice(119,134),'000000000000092')
   assert.equal(await cnabButton.isDisabled(),true)
-  await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).fill('52998224725')
-  if (!await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).isVisible()) await cnab.getByText('Dados do beneficiário',{exact:true}).click()
+  state.registrations[0].cnpj='11222333000181';state.drops[0].cnpj='11.222.333/0001-81'
+  await cnab.getByRole('button',{name:'Atualizar dados Pix'}).click()
+  await cnab.getByRole('status').filter({hasText:'0 pendência(s)'}).waitFor()
   await cnab.getByLabel('Data de pagamento',{exact:true}).fill('2026-12-17')
   assert.equal(await cnabButton.isDisabled(),true)
   await cnab.getByRole('checkbox').check()
   const remittance=(await download(page,cnabButton)).toString().trimEnd().split('\r\n')
   assert.equal(remittance.length,6)
   assert.equal(remittance[2].slice(93,101),'17122026')
-  assert.equal(remittance[3].slice(14,32),'02 100052998224725')
+  assert.equal(remittance[3].slice(14,32),'02 211222333000181')
   assert.equal(remittance[2].slice(119,134),'000000000000092')
   Object.assign(state.registrations[0],{pix_key:'smart@example.invalid',pix_key_type:'E-mail',pix_holder_name:'Titular Smart',pix_holder_document:'52998224725'})
-  page.once('dialog',dialog=>dialog.accept())
   await cnab.getByRole('button',{name:'Atualizar dados Pix'}).click()
   await cnab.getByRole('status').filter({hasText:'0 pendência(s)'}).waitFor()
   await cnab.getByText('Dados do beneficiário',{exact:true}).click()
@@ -369,7 +379,7 @@ try{
   editor.page.once('dialog',dialog=>dialog.dismiss())
   await panel.getByRole('button',{name:'Enviar teste',exact:true}).click()
   assert.equal(editor.state.reviews.length,0)
-  editor.page.once('dialog',dialog=>{assert.match(dialog.message(),/financeiro@example.invalid/);assert.match(dialog.message(),/Nenhum cliente/);return dialog.accept()})
+  editor.page.once('dialog',dialog=>{assert.match(dialog.message(),/fabioaf9@gmail.com/);assert.match(dialog.message(),/Nenhum cliente/);return dialog.accept()})
   await panel.getByRole('button',{name:'Enviar teste',exact:true}).click()
   await editor.page.getByRole('status').filter({hasText:'Teste aceito pelo provedor'}).waitFor()
   assert.equal(editor.state.reviews.length,1);assert.equal(editor.state.sends.length,0);assert.equal(editor.state.logs.length,0)
@@ -437,7 +447,7 @@ try{
   await partial.context.close()
   const binding=await fixture({source:[stored]})
   const pdv=binding.state.registrations[0]
-  Object.assign(pdv,{smart:'PDV SMART MAIS ENVIO 186 ABC',responsavel:'Responsavel da Smart A',cnpj:null,
+  Object.assign(pdv,{smart:'PDV SMART MAIS ENVIO 186 ABC',responsavel:'Responsavel da Smart A',cnpj:'11222333000181',
     pix_key:'(11) 99999-0000',pix_key_type:'Telefone',pix_holder_name:'Titular autorizado',pix_holder_document:'52998224725'})
   binding.state.records[0].contacts.find(row=>row.smart==='Smart A').registrationId=null
   const bindingSnapshot=structuredClone(binding.state.records)
@@ -446,7 +456,7 @@ try{
   await binding.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
   const linkedPanel=binding.page.getByRole('region',{name:'CNAB Banco Inter'})
   await linkedPanel.getByRole('button',{name:'Preparar CNAB',exact:true}).click()
-  await linkedPanel.getByText('Pendente: Cadastrar chave Pix',{exact:true}).waitFor()
+  await linkedPanel.getByText('Pendente: Vincule o cadastro da empresa contratada',{exact:true}).waitFor()
   const bankDownload=linkedPanel.getByRole('button',{name:'Baixar CNAB Banco Inter',exact:true})
   assert.equal(await bankDownload.isDisabled(),true)
   const selector=linkedPanel.getByLabel('Cadastro CNAB Smart A',{exact:true})
@@ -493,33 +503,34 @@ try{
   await binding.context.close()
   for(const mobile of[true,false]){
     const viewer=await fixture({mobile,manage:false,source:[stored]})
-    await viewer.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await viewer.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
-    await viewer.page.getByRole('button',{name:'PDF Smart A',exact:true}).waitFor()
+    await viewer.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+    await viewer.page.getByRole('heading',{name:'Sem permissão',exact:true}).waitFor()
     assert.equal(await viewer.page.getByRole('button',{name:'Novo fechamento',exact:true}).count(),0)
     assert.equal(await viewer.page.getByRole('button',{name:'Preparar CNAB',exact:true}).count(),0)
     assert.equal(await viewer.page.getByRole('button',{name:'Enviar e-mail Smart A',exact:true}).count(),0)
     const geometry=await viewer.page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}))
     assert.ok(geometry.scroll<=geometry.width+1,JSON.stringify(geometry))
     await viewer.page.screenshot({path:`${output}/screenshots/viewer-${mobile?'mobile':'desktop'}.png`,fullPage:true})
-    if(!mobile){
-      await viewer.page.setViewportSize({width:800,height:900})
-      assert.equal(await viewer.page.locator('.nav-closing-companies').evaluate(element=>getComputedStyle(element).display),'grid')
-      assert.equal(await viewer.page.locator('.nav-closing-companies > .nav-company').first().evaluate(element=>getComputedStyle(element).display),'flex')
-      const pdfAction=viewer.page.getByRole('button',{name:'PDF Smart A',exact:true})
-      await pdfAction.scrollIntoViewIfNeeded()
-      const menu=await viewer.page.locator('.app > aside').boundingBox(),action=await pdfAction.boundingBox()
-      assert.ok(menu.y+menu.height<=action.y+1,'Narrow-window navigation must scroll away instead of covering content')
-      await viewer.page.locator('.app > aside').screenshot({path:`${output}/screenshots/closing-menu-800.png`})
-    }
-    const financeOnly=await fixture({cadastros:false,source:[stored]})
+    const financeOnly=await fixture({mobile,cadastros:false,source:[stored]})
     await financeOnly.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
     await financeOnly.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
-    assert.equal(await financeOnly.page.getByRole('button',{name:'Preparar CNAB',exact:true}).count(),0)
+    assert.equal(await financeOnly.page.getByRole('button',{name:'Preparar CNAB',exact:true}).count(),1)
+    assert.equal(await financeOnly.page.locator('aside nav').getByRole('button',{name:'Cadastros',exact:true}).count(),0)
+    if(!mobile){
+      await financeOnly.page.setViewportSize({width:800,height:900})
+      assert.equal(await financeOnly.page.locator('.nav-closing-companies').evaluate(element=>getComputedStyle(element).display),'grid')
+      assert.equal(await financeOnly.page.locator('.nav-section > .nav-company').first().evaluate(element=>getComputedStyle(element).display),'flex')
+      const pdfAction=financeOnly.page.getByRole('button',{name:'PDF Smart A',exact:true})
+      await pdfAction.scrollIntoViewIfNeeded()
+      const menu=await financeOnly.page.locator('.app > aside').boundingBox(),action=await pdfAction.boundingBox()
+      assert.ok(menu.y+menu.height<=action.y+1,'Narrow-window navigation must scroll away instead of covering content')
+      await financeOnly.page.locator('.app > aside').screenshot({path:`${output}/screenshots/closing-menu-800.png`})
+    }
     assert.deepEqual(financeOnly.state.errors,[]);await financeOnly.context.close()
     assert.deepEqual(viewer.state.errors,[]);assert.equal(viewer.state.writes.length,0);await viewer.context.close()
   }
   const inactive=await fixture({active:false})
-  await inactive.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await inactive.page.getByRole('heading',{name:'Acesso restrito',exact:true}).waitFor()
+  await inactive.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await inactive.page.getByRole('heading',{name:'Sem permissão',exact:true}).waitFor()
   assert.deepEqual(inactive.state.errors,[]);await inactive.context.close()
   console.log('PASS built App Mais Envios: persisted CNAB registration link across different names, save failure/cancellation, unsaved-link block and bank file with correct Pix/date/value; editable saved closing, model persistence on desktop/mobile, EML/ZIP and selected-client sends, administrative sample, test-recipient restriction, uncertain batch stop, valid/draft CNAB downloads. No real writes, payments or emails.')
 }catch(error){

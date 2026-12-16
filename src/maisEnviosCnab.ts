@@ -9,7 +9,7 @@ export type SmartPix = { pix_key: string; pix_key_type: string; pix_holder_name:
 export type SmartRegistration = { id: string; smart: string; cnpj: string | null; responsavel?: string } & Partial<SmartPix>
 export type SmartCnabLink = { smart_key: string; registration_id: string }
 export type DropPix = { cnpj: string | null; cpf: string | null; pix_key: string | null; pix_holder_name: string | null; pix_key_type: string | null; is_active: boolean | null }
-export type CnabRow = { smart: string; cents: number; beneficiary: Beneficiary; source: string; registrationId?: string; registrationName?: string; linkRegistrationId?: string }
+export type CnabRow = { smart: string; cents: number; beneficiary: Beneficiary; source: string; companyDocument: string; registrationId?: string; registrationName?: string; linkRegistrationId?: string }
 
 const blank = (): Beneficiary => ({ key: '', type: '', holder: '', document: '' })
 const docNumber = (value: string | null) => /^[\d.\/\s-]+$/.test(value ?? '') ? value!.replace(/\D/g, '') : ''
@@ -70,32 +70,51 @@ export function smartPixPayload(row: SmartPix): SmartPix {
   return { pix_key: canonicalKey(pix.key, pix.type), pix_key_type: pix.type, pix_holder_name: pix.holder, pix_holder_document: docNumber(pix.document) }
 }
 
-function suggestion(drop: DropPix): Beneficiary {
-  const key = drop.pix_key?.trim() ?? ''
-  const numeric = docNumber(key)
-  const type = drop.pix_key_type?.trim()
-  const knownCpf = numeric.length === 11 && numeric === docNumber(drop.cpf)
-  const knownCnpj = numeric.length === 14 && numeric === docNumber(drop.cnpj)
-  const inferred = email.test(key) ? 'E-mail' : uuid.test(key) ? 'Chave aleatória' : phone.test(phoneDigits(key)) ? 'Telefone' : knownCnpj ? 'CNPJ' : ''
-  const resolvedType = type && Object.prototype.hasOwnProperty.call(pixTypes, type) ? type as PixType : type ? '' : inferred
-  return { key: canonicalKey(key, resolvedType), type: resolvedType, holder: drop.pix_holder_name?.trim() ?? '',
-    document: (resolvedType === 'CPF' && knownCpf || resolvedType === 'CNPJ' && knownCnpj) && validDocument(numeric) ? numeric : '' }
+export function companySmartPix(row: { smart: string; cnpj: string | null } & Partial<SmartPix>) {
+  const key = row.pix_key?.trim() ?? ''
+  const empty: SmartPix = { pix_key: '', pix_key_type: '', pix_holder_name: '', pix_holder_document: '' }
+  let issue: { field: 'pix_key'; message: string } | undefined
+  if (!key) return { values: empty, issue, bankIssue: '' }
+  const digits = docNumber(key)
+  const formattedCpf = /^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(key)
+  const explicitPhone = row.pix_key_type === 'Telefone' || /^[+(]/.test(key)
+  const type: Beneficiary['type'] = email.test(key) ? 'E-mail' : uuid.test(key) ? 'Chave aleatória' :
+    digits.length === 14 ? 'CNPJ' : formattedCpf || (!explicitPhone && validDocument(digits) && digits.length === 11) ? 'CPF' :
+    phone.test(canonicalKey(key, 'Telefone')) ? 'Telefone' : ''
+  const canonical = canonicalKey(key, type)
+  if (!type || (type === 'CPF' || type === 'CNPJ') && !validDocument(canonical) || type === 'E-mail' && canonical.length > 77) {
+    issue = { field: 'pix_key', message: 'Confira a chave Pix. Use CPF/CNPJ válido, e-mail, chave aleatória ou telefone com DDD e +55' }
+  }
+  const values: SmartPix = { pix_key: canonical, pix_key_type: type, pix_holder_name: row.smart.trim(), pix_holder_document: docNumber(row.cnpj) }
+  const beneficiary: Beneficiary = { key: canonical, type, holder: values.pix_holder_name, document: values.pix_holder_document }
+  const bankIssue = !validDocument(values.pix_holder_document) || values.pix_holder_document.length !== 14
+    ? 'Corrija o CNPJ nos dados da empresa antes de gerar o CNAB. A chave Pix pode ser salva.'
+    : (type === 'CPF' || type === 'CNPJ') && canonical !== values.pix_holder_document
+      ? 'A chave CPF/CNPJ difere do CNPJ da empresa contratada. Confira a chave antes de gerar o CNAB.'
+      : beneficiaryIssue(beneficiary)
+  return { values, issue, bankIssue }
 }
 
 export function fallbackDropCnabDocuments(targets: ReturnType<typeof cnabTargets>) {
-  return [...new Set(targets.filter(target => target.cnpj && !readSmartPix(target.registration)).map(target => target.cnpj))]
+  return [...new Set(targets.filter(target => target.cnpj && !target.registration?.pix_key?.trim()).map(target => target.cnpj))]
 }
 
 export function prepareSmartCnab(targets: ReturnType<typeof cnabTargets>, drops: DropPix[]): CnabRow[] {
   return targets.map(({ smart, cents, cnpj, ambiguous, registration, linkRegistrationId }) => {
-    const row = { smart, cents, beneficiary: blank(), registrationId: registration?.id, registrationName: registration?.smart, linkRegistrationId }
-    const pix = readSmartPix(registration)
+    const company = { holder: registration?.smart.trim() ?? '', document: cnpj }
+    const row = { smart, cents, companyDocument: cnpj, beneficiary: { ...blank(), ...company }, registrationId: registration?.id, registrationName: registration?.smart, linkRegistrationId }
+    const pix = registration?.pix_key?.trim()
+      ? readSmartPix(companySmartPix(registration).values)
+      : undefined
     if (pix) return { ...row, beneficiary: pix, source: 'Pix do cadastro Mais Envios' }
     if (!cnpj) return { ...row, source: ambiguous ? 'Mais de um cadastro Smart encontrado' : 'Smart sem cadastro vinculado com CNPJ' }
     const matches = drops.filter(drop => docNumber(drop.cnpj) === cnpj)
     const active = matches.filter(drop => drop.is_active === true)
     if (!active.length) return { ...row, source: matches.length ? 'Cadastro Drop off desativado' : 'Nenhum Drop off vinculado pelo CNPJ' }
-    const records = active.map(suggestion)
+    const records = active.map(drop => {
+      const values = companySmartPix({ smart: company.holder, cnpj, pix_key: drop.pix_key ?? '', pix_key_type: drop.pix_key_type ?? '' }).values
+      return { ...(readSmartPix(values) ?? blank()), ...company }
+    })
     const first = records[0]
     const agrees = records.every(value => value.key === first.key && value.type === first.type && value.document === first.document &&
       value.holder.normalize('NFC').toLocaleUpperCase('pt-BR') === first.holder.normalize('NFC').toLocaleUpperCase('pt-BR'))
@@ -154,6 +173,14 @@ export function beneficiaryIssue(pix: Beneficiary) {
   return beneficiaryProblem(pix)?.message ?? ''
 }
 
+export function smartCnabRowIssue(row: CnabRow) {
+  if (!row.registrationId) return 'Vincule o cadastro da empresa contratada'
+  if (row.companyDocument.length !== 14 || !validDocument(row.companyDocument)) return 'Corrija o CNPJ da empresa contratada no cadastro'
+  if (docNumber(row.beneficiary.document) !== row.companyDocument || row.beneficiary.holder.trim() !== row.registrationName?.trim())
+    return 'O beneficiário deve ser a empresa contratada, conforme o cadastro'
+  return beneficiaryIssue(row.beneficiary)
+}
+
 export function smartPixIssue(row: SmartPix) {
   const pix = readSmartPix(row)
   return pix && beneficiaryProblem(pix)
@@ -183,7 +210,7 @@ export function smartCnabPayments(rows: CnabRow[], date: string): CnabPayment[] 
   const parsed = new Date(`${date}T12:00:00Z`)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
     throw new Error('Informe uma data de pagamento válida.')
-  if (!rows.length || rows.some(row => !Number.isSafeInteger(row.cents) || row.cents <= 0 || beneficiaryIssue(row.beneficiary)))
+  if (!rows.length || rows.some(row => !Number.isSafeInteger(row.cents) || row.cents <= 0 || smartCnabRowIssue(row)))
     throw new Error('Resolva todas as pendências antes de gerar o lote completo.')
   return rows.map(({ smart, cents, beneficiary }) => ({
     drop: smart, responsible: '', value: cents / 100, paymentDate: date,

@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createHmac, randomUUID } from 'node:crypto'
-import { canReviewDropRegistration, DROP_REGISTRATION_BUCKET, MAX_REQUEST_BYTES, validClientId, validateRegistration, type DropRegistration } from '../src/dropRegistrationShared.js'
+import { canReviewDropRegistration, canReadApprovedRegistrationPhotos, DROP_REGISTRATION_BUCKET, MAX_REQUEST_BYTES, validClientId, validateRegistration, type DropRegistration } from '../src/dropRegistrationShared.js'
 import { registrationFiles, registrationHash, registrationImage } from '../src/dropRegistrationFiles.js'
 
 class RegistrationError extends Error { constructor(public status: number,message: string) {super(message)} }
@@ -13,8 +13,9 @@ async function authorize(admin: SupabaseClient,req: VercelRequest) {
   const auth=await admin.auth.getUser(token)
   if (auth.error || !auth.data.user) return fail(401,'Sessao invalida.')
   const profile=await admin.from('user_profiles').select('role,is_active').eq('id',auth.data.user.id).maybeSingle()
-  const permissions=await admin.from('user_module_permissions').select('cadastros_create,cadastros_edit').eq('user_id',auth.data.user.id).maybeSingle()
-  if (profile.error || permissions.error || !canReviewDropRegistration(profile.data,permissions.data??{})) return fail(403,'Sem permissao para revisar cadastros.')
+  const permissions=await admin.from('user_module_permissions').select('screen_access,screen_access_version').eq('user_id',auth.data.user.id).maybeSingle()
+  const allowed = req.method === 'POST' && req.body?.mode === 'approved-photos' ? canReadApprovedRegistrationPhotos : canReviewDropRegistration
+  if (profile.error || permissions.error || !allowed({ ...profile.data, email: auth.data.user.email },permissions.data??{})) return fail(403,'Sem permissao para revisar cadastros.')
   const actorId=auth.data.user.id
   const check=await admin.rpc('drop_registration_authorize',{actor_id:actorId})
   if (check.error) return fail(403,'Perfil inativo ou permissoes alteradas. Entre novamente.')

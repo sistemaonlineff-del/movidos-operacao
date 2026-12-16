@@ -2,7 +2,7 @@ import { ChangeEvent, useEffect, useRef, useState } from 'react'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import { dropRegistrationRequest } from './dropRegistrationClient'
-import { canReviewDropRegistration } from './dropRegistrationShared'
+import { canReadApprovedRegistrationPhotos } from './dropRegistrationShared'
 
 type Photo = { id: string; file_name: string; storage_path: string; mime_type: string | null; created_at: string; url?: string }
 type RegistrationPhoto = { name: string; caption: string; url: string }
@@ -10,7 +10,7 @@ const bucket = 'movidos-documents'
 
 export default function DropPhotos({ dropId }: { dropId: string | null }) {
   const { profile, permissions } = useAccess()
-  const canReadRegistration = canReviewDropRegistration(profile, permissions)
+  const canReadRegistration = canReadApprovedRegistrationPhotos(profile, permissions)
   const [registrationPhotos, setRegistrationPhotos] = useState<RegistrationPhoto[]>([])
   const [registrationError, setRegistrationError] = useState('')
   const [registrationVersion, setRegistrationVersion] = useState(0)

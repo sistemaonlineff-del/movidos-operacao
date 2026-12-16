@@ -10,11 +10,11 @@ export async function startDropRegistrationHarness() {
   const plugin={name:'isolated-drop-registration',setup(builder){
     builder.onResolve({filter:/^\.\/(access|lib\/supabase)$/},args=>({path:args.path,namespace:'drop-test'}))
     builder.onLoad({filter:/.*/,namespace:'drop-test'},args=>({contents:args.path==='./access'?
-      'export const useAccess=()=>({...globalThis.__dropTest.access,can:name=>globalThis.__dropTest.access.profile?.role==="admin"||Boolean(globalThis.__dropTest.access.permissions?.[name])})':
+      'export const useAccess=()=>({...globalThis.__dropTest.access,canScreen:path=>globalThis.__dropTest.access.profile?.role==="admin"||Boolean(globalThis.__dropTest.access.permissions?.screen_access?.[path]),can:name=>globalThis.__dropTest.access.profile?.role==="admin"||Boolean(globalThis.__dropTest.access.permissions?.[name])})':
       'const query={select:()=>query,eq:()=>query,order:async()=>({data:[],error:null})};export const supabase={from:()=>query,auth:{getSession:async()=>({data:{session:{access_token:"synthetic-user"}}})}}'}))
   }}
   const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import Public from './src/PublicDropRegistration';import Review,{DropRegistrationLinkActions}from './src/DropRegistrationReview';import Photos from './src/DropPhotos';import DropMap from './src/DropMap';
-    globalThis.__dropTest??={access:{profile:{role:'admin',is_active:true},permissions:{},loading:false}};
+    globalThis.__dropTest??={access:{profile:{role:'admin',email:'fabioaf9@gmail.com',is_active:true},permissions:{},loading:false}};
     const root=createRoot(document.getElementById('root'));globalThis.__dropTestUnmount=()=>root.unmount();root.render(location.pathname==='/cadastrar-drop'?<Public/>:location.pathname==='/photos'?<Photos dropId="44444444-4444-4444-8444-444444444444"/>:location.pathname==='/map'?<DropMap drops={[{id:'44444444-4444-4444-8444-444444444444',name:'Drop Browser',status:'INTERESSADO',municipality:'Suzano',state:'SP',latitude:-23.5,longitude:-46.3,is_active:true,registration_type:new URLSearchParams(location.search).get('type')}]}/>:<Review onApproved={id=>globalThis.__approvedDrop=id}/>);`,resolveDir:process.cwd(),loader:'tsx'},
     outfile:'tmp/drop-registration/browser.js',bundle:true,write:false,jsx:'automatic',format:'esm',platform:'browser',loader:{'.woff': 'dataurl','.woff2':'dataurl','.png':'dataurl'},define:{'process.env.NODE_ENV':'"production"'},plugins:[plugin]})
   const script=bundle.outputFiles.find(file=>file.path.endsWith('.js')).contents,css=bundle.outputFiles.find(file=>file.path.endsWith('.css')).contents
@@ -25,9 +25,9 @@ export async function startDropRegistrationHarness() {
     const url=new URL(typeof input==='string'?input:input.url??String(input)),body=typeof init?.body==='string'?JSON.parse(init.body):null
     assert.equal(url.host,'synthetic-drop.supabase.co','No real network allowed')
     state.requests.push({path:url.pathname,method:init?.method??'GET',body})
-    if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
+    if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111',email:'fabioaf9@gmail.com'})
     if(url.pathname.endsWith('/user_profiles'))return Response.json([{role:state.role,is_active:state.active}])
-    if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{cadastros_create:state.allowed,cadastros_edit:state.allowed}])
+    if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{screen_access_version:2,screen_access:{'/cadastros/pre-cadastros':state.allowed}}])
     if(url.pathname.endsWith('/rpc/drop_registration_authorize')){assert.equal(body.actor_id,'11111111-1111-4111-8111-111111111111');return state.active?Response.json(null):Response.json({code:'42501'},{status:403})}
     if(url.pathname.endsWith('/rpc/drop_registration_reserve')){
       state.lastIpKey=body.ip_key

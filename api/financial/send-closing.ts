@@ -6,7 +6,7 @@ import { configuredMailer, MailError, mailFailureMessage, verifyMailConnection, 
 import { buildDetails, financialPartner, key, type DataRow } from '../../src/financialData.js'
 import { createClosingPdf } from '../../src/financialReport.js'
 import { financialTable, type FinancialScope } from '../../src/financialScope.js'
-import { screenAllowed } from '../../src/screenPermissions.js'
+import { hasScreenGrant, isAccessOwner } from '../../src/screenPermissions.js'
 import lastMileHandler from '../../server/last-mile-closing-mail.js'
 import { mailReviewRecipient as testRecipient } from '../../src/maisEnviosRecipients.js'
 
@@ -57,15 +57,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { data: profile, error: profileError } = await admin.from('user_profiles').select('role,is_active').eq('id', auth.user.id).maybeSingle()
     if (profileError) throw new MailError(503, 'Não foi possível conferir o acesso financeiro.')
     if (profile?.is_active !== true) throw new MailError(403, 'Usuário sem permissão de envio.')
-    if (profile.role !== 'admin') {
-      const { data: permission, error } = await admin.from('user_module_permissions').select('financeiro_manage,screen_access').eq('user_id', auth.user.id).maybeSingle()
+    const administrator = profile.role === 'admin' && isAccessOwner(auth.user.email)
+    if (!administrator) {
+      const { data: permission, error } = await admin.from('user_module_permissions').select('screen_access,screen_access_version').eq('user_id', auth.user.id).maybeSingle()
       if (error) throw new MailError(503, 'Não foi possível conferir a permissão financeira.')
-      if (permission?.financeiro_manage !== true) throw new MailError(403, 'É necessária permissão para gerenciar o financeiro.')
       const prefix = scope === 'jt' ? '/financeiro/jt' : '/financeiro'
-      if (!screenAllowed(permission?.screen_access, `${prefix}/pagamento-detalhes`) && !screenAllowed(permission?.screen_access, `${prefix}/pagamento-total`)) throw new MailError(403, 'As telas de pagamento foram desabilitadas para esta conta.')
+      if (!hasScreenGrant(permission, `${prefix}/pagamento-detalhes`) && !hasScreenGrant(permission, `${prefix}/pagamento-total`)) throw new MailError(403, 'As telas de pagamento foram desabilitadas para esta conta.')
     }
     if (req.method === 'POST' && req.body?.mode === 'verify') {
-      if (profile.role !== 'admin') throw new MailError(403, 'Somente administrador pode verificar a conexão de e-mail.')
+      if (!administrator) throw new MailError(403, 'Somente administrador pode verificar a conexão de e-mail.')
       await verifyMailConnection()
       return res.status(200).json({ status: 'verified', message: 'Conexão e autenticação SMTP verificadas. Nenhum e-mail foi enviado. Isso não confirma a entrega da tentativa anterior nem libera seu reenvio.' })
     }
@@ -76,7 +76,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'GET') return res.status(200).json({ configured: true, from: process.env.MAIL_FROM?.trim(), testRecipient: restrictedRecipient })
     const input = req.body ?? {}
     if (input.mode === 'test') {
-      if (profile.role !== 'admin') throw new MailError(403, 'Somente administrador pode enviar o e-mail de teste.')
+      if (!administrator) throw new MailError(403, 'Somente administrador pode enviar o e-mail de teste.')
       if (restrictedRecipient && restrictedRecipient !== testRecipient) throw new MailError(403, 'O destinatário de teste configurado no servidor difere do destinatário autorizado.')
       const subject = 'MOVIDOS - Teste de envio de e-mail'
       let deliveryKey = createHash('sha256').update(`mail-test:${testRecipient}:${new Date().toISOString().slice(0, 10)}`).digest('hex')

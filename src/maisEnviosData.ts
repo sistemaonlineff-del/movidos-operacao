@@ -1,4 +1,4 @@
-import { smartPixPayload, type SmartPix } from './maisEnviosCnab'
+import { companySmartPix, type SmartPix } from './maisEnviosCnab'
 
 export const MAIS_ENVIOS_STAGES = [
   'Dados enviados para gerar contrato',
@@ -40,7 +40,9 @@ export function maisEnviosPayload(values: MaisEnviosValues): MaisEnviosValues {
   if (payload.cep && !/^\d{8}$/.test(payload.cep)) throw new Error('Informe um CEP com 8 digitos.')
   if (payload.uf && !/^[A-Z]{2}$/.test(payload.uf)) throw new Error('Informe a UF com duas letras.')
   if (payload.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) throw new Error('Informe um email valido.')
-  return { ...payload, ...smartPixPayload(values) }
+  const pix = companySmartPix({ ...values, smart: payload.smart, cnpj: payload.cnpj })
+  if (pix.issue) throw new Error(pix.issue.message)
+  return { ...payload, ...pix.values }
 }
 
 export function maisEnviosSearch(search: string): string {

@@ -172,10 +172,10 @@ for (const scope of ['imile', 'jt']) test(`API ${scope} isolates saved recipient
         return new Response(null, { status: 202 })
       }
       assert.equal(url.origin, 'https://mail-test.supabase.co')
-      if (url.pathname === '/auth/v1/user') return Response.json({ id: userId })
+      if (url.pathname === '/auth/v1/user') return Response.json({ id: userId, email: 'fabioaf9@gmail.com' })
       if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role, is_active: active }])
       if (testMode) assert.ok(!['/drops', '/financial_periods', '/financial_drop_items', '/financial_payment_history'].some(path => url.pathname.endsWith(path)))
-      if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ financeiro_manage: manage }])
+      if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ screen_access_version:2, screen_access:{'/financeiro/pagamento-total':manage,'/financeiro/jt/pagamento-total':manage} }])
       const financialTables = ['financial_periods','financial_views','financial_drop_items','financial_payment_history','loss_events','email_logs']
       const requestedTable = url.pathname.split('/').at(-1)
       assert.ok(financialTables.map(name => scope === 'jt' ? `jt_${name}` : name).includes(requestedTable), `Unexpected table for ${scope}: ${requestedTable}`)
@@ -311,7 +311,7 @@ test('reconciled test retry preserves the original and reserves at most once, in
         return new Response(null, { status: 202 })
       }
       assert.equal(url.origin, 'https://mail-test.supabase.co')
-      if (url.pathname === '/auth/v1/user') return Response.json({ id: '11111111-1111-4111-8111-111111111111' })
+      if (url.pathname === '/auth/v1/user') return Response.json({ id: '11111111-1111-4111-8111-111111111111', email:'fabioaf9@gmail.com' })
       if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role, is_active: active }])
       if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ financeiro_manage: true }])
       assert.ok(url.pathname.endsWith('/email_logs'), 'No financial data may be accessed')

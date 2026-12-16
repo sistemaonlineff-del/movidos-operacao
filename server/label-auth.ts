@@ -1,6 +1,6 @@
 import type { VercelRequest } from '@vercel/node'
 import { createClient } from '@supabase/supabase-js'
-import { canManageDeliveryRoutes } from '../src/routeAccess.js'
+import { hasScreenGrant, isAccessOwner } from '../src/screenPermissions.js'
 
 export class LabelApiError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -25,14 +25,14 @@ export async function authorizeLabelReaderContext(req: VercelRequest) {
     .select('role,is_active,full_name').eq('id', auth.user.id).maybeSingle()
   if (profileError) throw new LabelApiError(503, 'Não foi possível conferir o acesso ao leitor.')
   if (profile?.is_active !== true) throw new LabelApiError(403, 'Usuário sem acesso ao leitor.')
-  const context = { admin, user: auth.user, profile, dispatcher: profile.role === 'admin' || canManageDeliveryRoutes(auth.user.email) }
-  if (profile.role === 'admin') return context
+  const context = { admin, user: auth.user, profile, dispatcher: profile.role === 'admin' && isAccessOwner(auth.user.email) }
+  if (context.dispatcher) return context
 
   const { data: permissions, error: permissionsError } = await admin.from('user_module_permissions')
-    .select('label_reader_access').eq('user_id', auth.user.id).maybeSingle()
+    .select('screen_access,screen_access_version').eq('user_id', auth.user.id).maybeSingle()
   if (permissionsError) throw new LabelApiError(503, 'Não foi possível conferir a permissão do leitor.')
-  if (permissions?.label_reader_access !== true) throw new LabelApiError(403, 'O leitor de etiquetas não está liberado para esta conta.')
-  return context
+  if (!hasScreenGrant(permissions, '/leitor-etiquetas')) throw new LabelApiError(403, 'O leitor de etiquetas não está liberado para esta conta.')
+  return { ...context, dispatcher: hasScreenGrant(permissions, '/rotas-entrega') }
 }
 
 export async function authorizeLabelReader(req: VercelRequest) {

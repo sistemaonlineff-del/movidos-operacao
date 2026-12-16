@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { useAccess } from './access'
 import PostalCodeLookup from './PostalCodeLookup'
-import { pixTypes, progressiveSmartPix, type SmartPix } from './maisEnviosCnab'
+import { companySmartPix, type SmartPix } from './maisEnviosCnab'
 import { MAIS_ENVIOS_FIELDS, MAIS_ENVIOS_STAGES, emptyMaisEnvios, maisEnviosError,
   maisEnviosPayload, maisEnviosSearch, type MaisEnviosField, type MaisEnviosRow, type MaisEnviosValues } from './maisEnviosData'
 import './mais-envios.css'
@@ -114,8 +114,7 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
   const [notice, setNotice] = useState('')
   const [uncertain, setUncertain] = useState(false)
   const [validatePix, setValidatePix] = useState(false)
-  const pix = progressiveSmartPix(values)
-  const hasPix = !!values.pix_key.trim()
+  const pix = companySmartPix(values)
   const pixIssue = validatePix ? pix.issue : undefined
   const pixFeedback = (field: keyof SmartPix) => pixIssue?.field === field ? { 'aria-invalid': true, 'aria-describedby': 'me-pix-error' } : {}
   const [history, setHistory] = useState<StageEvent[]>([])
@@ -139,7 +138,7 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
         if (failure) throw failure
         if (!current) return
         if (!data && editId) throw new Error('Cadastro nao encontrado ou sem acesso.')
-        if (data) { setRecord(data as MaisEnviosRow); setValues(maisEnviosPayload(data as MaisEnviosRow)); setValidatePix(false) }
+        if (data) { setRecord(data as MaisEnviosRow); setValues({ ...emptyMaisEnvios(), ...data }); setValidatePix(false) }
         setUncertain(false)
         if (!editId && data) navigate(`${BASE}/novo?edit=${encodeURIComponent(data.id)}`, { replace: true })
       } catch (failure) { if (current) setError(maisEnviosError(failure)) }
@@ -240,17 +239,12 @@ function MaisEnviosForm({ editId, canCreate, canEdit }: { editId: string | null;
       </fieldset>
       <fieldset disabled={loading || saving || !canWrite || uncertain || Boolean(editId && !record)}>
         <legend>Pix para pagamentos</legend>
-        <p>Opcional. Digite a chave Pix e preencha só os dados solicitados. Se for telefone, use o DDD e o número; o sistema inclui o +55.</p>
+        <p>Preencha somente a chave Pix. O nome da Smart e o CNPJ deste cadastro identificam a empresa que deve receber. Para telefone, use DDD e número; o sistema inclui +55.</p>
         {pixIssue && <p id="me-pix-error" className="me-error" role="alert">{pixIssue.message}.</p>}
+        {pix.bankIssue && !pix.issue && <p role="status">{pix.bankIssue}</p>}
         <div className="me-fields">
           <label>Chave Pix<input name="pix_key" {...pixFeedback('pix_key')} value={values.pix_key} maxLength={99} autoComplete="off" onChange={event => updatePixKey(event.target.value)} /></label>
-          {hasPix && !pix.inferred && <label>Tipo da chave Pix<select aria-label="Tipo da chave Pix" name="pix_key_type" {...pixFeedback('pix_key_type')} value={values.pix_key_type} onChange={event => update('pix_key_type', event.target.value)}>
-            <option value="">Selecionar</option>{Object.keys(pixTypes).map(type => <option key={type}>{type}</option>)}
-          </select></label>}
-          {hasPix && pix.values.pix_key_type && <label>Titular do Pix<input name="pix_holder_name" {...pixFeedback('pix_holder_name')} value={values.pix_holder_name} maxLength={150} autoComplete="off" onChange={event => update('pix_holder_name', event.target.value)} /></label>}
-          {hasPix && pix.values.pix_key_type && !pix.documentFromKey && <label>CPF/CNPJ do titular do Pix<input name="pix_holder_document" {...pixFeedback('pix_holder_document')} value={values.pix_holder_document} maxLength={22} inputMode="numeric" autoComplete="off" onChange={event => update('pix_holder_document', event.target.value)} /></label>}
         </div>
-        {hasPix && pix.inferred && <p>Tipo da chave: <strong>{pix.values.pix_key_type}</strong>{pix.documentFromKey && ' — o documento do titular vem da própria chave.'}</p>}
       </fieldset>
       <div className="me-actions">
         {canWrite && <button type="submit" className="me-primary" disabled={loading || saving || uncertain || Boolean(editId && !record)}>{saving ? 'Salvando...' : 'Salvar cadastro'}</button>}

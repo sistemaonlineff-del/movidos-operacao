@@ -1,3 +1,5 @@
+import { hasScreenGrant, isAccessOwner, type ScreenPermissions } from './screenPermissions.js'
+
 export const DROP_REGISTRATION_PATH = '/cadastrar-drop'
 export const DROP_REGISTRATION_REVIEW_PATH = '/cadastros/pre-cadastros'
 export const DROP_REGISTRATION_API = '/api/drop-registration'
@@ -36,8 +38,11 @@ export const registrationValues = (snapshot: RegistrationSnapshot): Registration
 ) as RegistrationValues
 const clientIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export const validClientId = (value: unknown): value is string => typeof value === 'string' && clientIdPattern.test(value)
-export const canReviewDropRegistration = (profile: { is_active?: boolean; role?: string } | null, permissions: Record<string, unknown> = {}) =>
-  profile?.is_active === true && (profile.role === 'admin' || (permissions.cadastros_create === true && permissions.cadastros_edit === true))
+type RegistrationProfile = { is_active?: boolean; role?: string; email?: string }
+export const canReviewDropRegistration = (profile: RegistrationProfile | null, permissions: ScreenPermissions = {}) =>
+  profile?.is_active === true && (profile.role === 'admin' && isAccessOwner(profile.email) || hasScreenGrant(permissions, DROP_REGISTRATION_REVIEW_PATH))
+export const canReadApprovedRegistrationPhotos = (profile: RegistrationProfile | null, permissions: ScreenPermissions = {}) =>
+  canReviewDropRegistration(profile, permissions) || profile?.is_active === true && hasScreenGrant(permissions, '/cadastros/novo')
 
 export function validTaxDocument(value: string) {
   if (!/^\d{11}$|^\d{14}$/.test(value) || /^(\d)\1+$/.test(value)) return false

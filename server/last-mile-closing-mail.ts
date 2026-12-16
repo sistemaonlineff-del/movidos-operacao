@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { closingDate, parseLastMileClosing } from '../src/lastMileClosingData.js';
 import { driverPdf } from '../src/lastMileClosingPdf.js';
 import { configuredMailer, MailError, mailFailureMessage } from './closing-mail.js';
-import { screenAllowed } from '../src/screenPermissions.js';
+import { hasScreenGrant, isAccessOwner } from '../src/screenPermissions.js';
 
 const emailPattern = /^[^\s<>@,;:"\\]+@[^\s<>@,;:"\\]+\.[^\s<>@,;:"\\]+$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -23,10 +23,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const { data: profile, error: profileError } = await admin.from('user_profiles').select('role,is_active').eq('id', auth.user.id).maybeSingle();
     if (profileError) throw new MailError(503, 'Não foi possível conferir o acesso.');
     if (profile?.is_active !== true) throw new MailError(403, 'Usuário sem acesso.');
-    if (profile.role !== 'admin') {
-      const { data: permission, error } = await admin.from('user_module_permissions').select('financeiro_view,financeiro_manage,cadastros_view,screen_access').eq('user_id', auth.user.id).maybeSingle();
+    if (profile.role !== 'admin' || !isAccessOwner(auth.user.email)) {
+      const { data: permission, error } = await admin.from('user_module_permissions').select('screen_access,screen_access_version').eq('user_id', auth.user.id).maybeSingle();
       if (error) throw new MailError(503, 'Não foi possível conferir as permissões.');
-      if (!permission?.financeiro_view || !permission.financeiro_manage || !permission.cadastros_view || !screenAllowed(permission.screen_access, '/last-mile-varzea/fechamento-quinzenal')) throw new MailError(403, 'Sem permissão para enviar o fechamento Last Mile.');
+      if (!hasScreenGrant(permission, '/last-mile-varzea/fechamento-quinzenal')) throw new MailError(403, 'Sem permissão para enviar o fechamento Last Mile.');
     }
     const input = req.body ?? {};
     if (typeof input.workbook !== 'string' || !input.workbook.length || input.workbook.length > 4_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.workbook)) throw new MailError(400, 'Selecione uma planilha válida de até 3 MB.');

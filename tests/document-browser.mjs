@@ -15,7 +15,7 @@ const partnerSchema = await readFile('supabase/migrations/20260914130000_restore
 const allowedDropPartners = [...partnerSchema.match(/partner in \(([^)]+)\)/)[1].matchAll(/'([^']+)'/g)].map(match => match[1])
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] })
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })
-const user = { id: '11111111-1111-4111-8111-111111111111', email: 'local-test@example.com', aud: 'authenticated' }
+const user = { id: '11111111-1111-4111-8111-111111111111', email: 'fabioaf9@gmail.com', aud: 'authenticated' }
 const jwt = ['header', Buffer.from(JSON.stringify({ sub: user.id, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url'), 'test-signature'].join('.')
 const partner = 'IMILE DELIVERY BRAZIL LTDA'
 const tables = {
