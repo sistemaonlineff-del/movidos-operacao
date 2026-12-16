@@ -118,8 +118,15 @@ async function fixture(browser, { email, authEmail = email, role = 'admin', acti
       if (url.origin === origin) {
         if (url.pathname === '/api/drop-registration') {
           assert.equal(logged && active && (role === 'admin' || (permissions.cadastros_create && permissions.cadastros_edit)), true);
-          assert.equal(request.method(), 'GET');
           assert.equal(request.headers().authorization, `Bearer ${jwt}`);
+          if (request.method() === 'POST') {
+            const input=request.postDataJSON();
+            assert.equal(input.mode,'approved-photos','Only read-only photo lookup is allowed');
+            assert.ok(state.rows.some(row=>row.id===input.dropId),'Photos must belong to the synthetic cadastro');
+            state.reads.push('drop_registration_photos');
+            return json({photos:[]});
+          }
+          assert.equal(request.method(), 'GET');
           state.reads.push('drop_registration_intake');
           return json({ submissions: [], nextOffset: null });
         }
@@ -289,7 +296,9 @@ async function authorized(browser, mobile) {
     assert.equal(await page.locator('.app > aside').getByRole('button', { name: 'Financeiro', exact: true }).isVisible(), true);
     assert.equal(await page.locator('.app > aside').getByRole('button', { name: 'Finan\u00e7as', exact: true }).count(), 0);
     assert.equal(await page.locator('.app > .content > header h1').innerText(), 'Financeiro');
+    assert.equal(await page.locator('.app > .content > header').isVisible(),false);
     await page.locator('.app > aside').getByRole('button', { name: 'Fechamento', exact: true }).click();
+    await page.locator('.app > aside').getByRole('button', { name: 'iMile', exact: true }).click();
     await page.getByRole('group', { name: 'Fechamento iMile', exact: true }).getByRole('button', { name: 'Importar base', exact: true }).waitFor();
     await capture(page, `closing-menu-${name}`);
     const module = page.locator('section.financas-module');
@@ -330,6 +339,7 @@ async function authorized(browser, mobile) {
       await module.getByRole('link', { name: title, exact: true }).click();
       await page.waitForURL(url => url.pathname === (path ? `/financas/${path}` : '/financas'));
       await module.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
+      assert.equal(await page.getByRole('heading', {level:1}).count(),1,'The private financial module must have only one visible page title');
       await sharedLayout(page, mobile);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false, `Unexpected global overflow ${name}/${path}`);
       await visibleCommandsAndLabels(module);
@@ -419,11 +429,14 @@ async function accessScenarios(browser) {
         const legacyReads = ['financial_views', 'financial_periods', 'financial_drop_items', 'financial_payment_history', 'loss_events'].map(table =>
           current.page.waitForResponse(response => new URL(response.url()).pathname === `/rest/v1/${table}`));
         await current.page.locator('.app > aside').getByRole('button', { name: 'Fechamento', exact: true }).click();
+        await current.page.locator('.app > aside').getByRole('button', { name: 'iMile', exact: true }).click();
         await current.page.locator('.app > aside').getByRole('button', { name: 'Importar base', exact: true }).click();
         await current.page.waitForURL(url => url.pathname === '/financeiro');
         await current.page.locator('.finance-page').waitFor();
         await Promise.all(legacyReads);
         await current.page.getByRole('heading', { name: 'Novo fechamento quinzenal', exact: true }).waitFor();
+        assert.equal(await current.page.getByRole('heading',{level:1}).count(),1,'Pages without a module H1 must retain the shell title');
+        assert.equal(await current.page.locator('.app > .content > header').isVisible(),true);
         assert.equal(await current.page.getByRole('heading', { name: 'Acesso restrito', exact: true }).count(), 0);
         assert.equal(await current.page.locator('.financas-module').count(), 0);
         assert.ok(!current.state.reads.some(table => table.startsWith('financas_')));
@@ -453,7 +466,7 @@ async function registrationRoutes(browser) {
       await reviewer.page.getByRole('heading', { name: 'Pre-cadastros de Drop', exact: true }).waitFor();
       await reviewer.page.getByText('Nenhum pre-cadastro neste status.', { exact: true }).waitFor();
       assert.equal(await reviewer.page.getByRole('button', { name: 'Copiar link de pre-cadastro' }).isVisible(), true);
-      assert.ok((await reviewer.page.locator('.app > .content > header').boundingBox()).y < 120, 'Review starts at top of panel');
+      assert.ok((await reviewer.page.getByRole('heading', {name:'Pre-cadastros de Drop',exact:true}).boundingBox()).y < 120, 'Review starts at top of panel');
       assert.ok(reviewer.state.reads.includes('drop_registration_intake'));
       assert.equal(reviewer.state.writes.length, 0);
       assert.equal(await reviewer.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false);
@@ -465,11 +478,13 @@ async function registrationRoutes(browser) {
 }
 
 const response = await fetch(`${origin}/`, { signal: AbortSignal.timeout(5000) }).catch(error => {
-  throw new Error(`Vite localhost:5173 indisponivel; nenhum servidor foi iniciado. ${error.message}`);
+  throw new Error(`App ${origin} indisponivel; nenhum servidor foi iniciado. ${error.message}`);
 });
 assert.equal(response.status, 200);
 const html = await response.text();
-assert.ok(html.includes('/@vite/client') && html.includes('/src/main.tsx'), 'Requires existing actual Vite development server');
+const developmentEntry = html.includes('/@vite/client') && html.includes('/src/main.tsx');
+const productionEntry = /src="\/assets\/index-[^"]+\.js"/.test(html);
+assert.ok(html.includes('id="root"') && (developmentEntry || productionEntry), 'Requires the actual App entry, in Vite development or production build');
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {

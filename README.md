@@ -4,6 +4,27 @@ Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e S
 
 ## Ajustes de cadastros, permissoes e fechamentos (dezembro)
 
+### Limpeza visual conservadora
+
+Sem SQL novo, alteracao de cores, remocao de funcoes ou mudanca de permissoes.
+O menu principal abre somente um grupo por vez (Cadastros, Last Mile ou
+Fechamento); o grupo da rota atual e restaurado ao navegar, voltar ou recarregar.
+As telas operacionais J&T abrem Last Mile, sem abrir Fechamento junto.
+Em janelas estreitas, o menu acompanha a rolagem e nao encobre o conteudo.
+
+Quando o modulo tem seu proprio titulo principal, o titulo repetido do layout
+fica oculto. Telas sem titulo proprio continuam usando o titulo do layout.
+Instrucoes auxiliares de importacao, e-mail e Pix ficam em **Ajuda**; os botoes
+principais, valores, tarifas, erros, pendencias, dados nao salvos e confirmacoes
+continuam visiveis. Acoes de correcao/exclusao de um fechamento ficam em
+**Mais opcoes do fechamento**, mantendo motivo, confirmacao e autorizacao.
+Anotacoes, historico e dados financeiros nao foram apagados.
+
+Validacao: build e navegadores do App compilado (Mais Envios, Last Mile,
+J&T e Financeiro privado), incluindo menu por teclado/historico, titulo unico,
+ajuda recolhida, acoes secundarias sem gravacao ao abrir, permissoes e
+regressoes de envio, vinculo Pix e CNAB. Nenhum e-mail ou pagamento real.
+
 ### Pix salvo com nome de PDV diferente do fechamento
 
 Aplicar [Vinculos CNAB Mais Envios](supabase/migrations/20261216130000_mais_envios_cnab_links.sql)

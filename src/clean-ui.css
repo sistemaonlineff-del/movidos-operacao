@@ -1,2 +1,9 @@
 .content>header .eyebrow,.form-title>.eyebrow,.form-title>p:not(.eyebrow),.form-title>h2{display:none}
 .content>header{margin-bottom:1.2rem}.form-title{margin-bottom:.2rem}
+.app>.content:has(> section > header h1)>header,
+.app>.content:has(> .financas-module .page-heading h1)>header{display:none}
+.ui-help{margin:12px 0;font-size:.875rem;color:var(--muted,#60756b)}
+.ui-help>summary,.ui-secondary-actions>summary{cursor:pointer;font-weight:600}
+.ui-help[open]>summary,.ui-secondary-actions[open]>summary{margin-bottom:12px}
+.ui-help p{max-width:80ch;margin:8px 0}
+@media(max-width:850px){.app>aside{position:static}}

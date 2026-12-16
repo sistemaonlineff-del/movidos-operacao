@@ -63,6 +63,13 @@ try {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${origin}/last-mile-varzea/fechamento-quinzenal`);
     try { if (allowed) {
+      await page.getByRole("heading", {name:"Fechamento quinzenal",exact:true}).waitFor();
+      assert.equal(await page.getByRole("heading", {level:1}).count(),1);
+      const help=page.locator("details.ui-help").filter({hasText:"Ajuda com a planilha"});
+      assert.equal(await help.evaluate(element=>element.open),false);
+      await help.locator("summary").click();
+      await help.getByText(/BASE DE DADOS/).waitFor();
+      await help.locator("summary").click();
       await page.getByLabel("Planilha de fechamento").setInputFiles({
         name: "simulado.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         buffer: XLSX.write(book, { type: "buffer", bookType: "xlsx" }),
