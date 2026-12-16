@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer'
 
-export type ClosingMail = { to: string; subject: string; body: string; attachmentName: string; pdf: Buffer }
+export type ClosingMail = { to: string; subject: string; body: string; attachmentName: string; pdf: Buffer; additionalAttachments?: { name: string; content: Buffer; contentType: 'application/pdf' | 'text/plain' }[] }
 export class MailError extends Error {
   constructor(public readonly status: number, message: string) { super(message) }
 }
@@ -34,7 +34,7 @@ export function configuredMailer(createTransport = nodemailer.createTransport) {
       const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(from)}/sendMail`, {
         method: 'POST', signal: AbortSignal.timeout(20000),
         headers: { Authorization: `Bearer ${token.access_token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: { subject: mail.subject, body: { contentType: 'Text', content: mail.body }, toRecipients: [{ emailAddress: { address: mail.to } }], attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: mail.attachmentName, contentType: 'application/pdf', contentBytes: mail.pdf.toString('base64') }] }, saveToSentItems: true }),
+        body: JSON.stringify({ message: { subject: mail.subject, body: { contentType: 'Text', content: mail.body }, toRecipients: [{ emailAddress: { address: mail.to } }], attachments: [{ name: mail.attachmentName, content: mail.pdf, contentType: 'application/pdf' }, ...mail.additionalAttachments ?? []].map(file => ({ '@odata.type': '#microsoft.graph.fileAttachment', name: file.name, contentType: file.contentType, contentBytes: file.content.toString('base64') })) }, saveToSentItems: true }),
       })
       if (response.status !== 202) throw new MailError(502, 'A Microsoft não confirmou o envio. Confira a caixa de saída antes de tentar novamente.')
       return 'microsoft365'
@@ -50,7 +50,7 @@ export function configuredMailer(createTransport = nodemailer.createTransport) {
     const send = async (mail: ClosingMail) => {
       const transport = openTransport()
       try {
-        const result = await transport.sendMail({ from, to: mail.to, subject: mail.subject, text: mail.body, attachments: [{ filename: mail.attachmentName, content: mail.pdf, contentType: 'application/pdf' }], disableFileAccess: true, disableUrlAccess: true })
+        const result = await transport.sendMail({ from, to: mail.to, subject: mail.subject, text: mail.body, attachments: [{ name: mail.attachmentName, content: mail.pdf, contentType: 'application/pdf' }, ...mail.additionalAttachments ?? []].map(file => ({ filename: file.name, content: file.content, contentType: file.contentType })), disableFileAccess: true, disableUrlAccess: true })
         if (!result.accepted.length || result.rejected.length) throw new MailError(502, 'O servidor de e-mail não aceitou o destinatário.')
         return 'smtp'
       } finally { transport.close() }

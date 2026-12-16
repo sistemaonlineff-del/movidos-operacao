@@ -1,5 +1,6 @@
-import type { CnabPayment, CnabPixType } from './cnabInter'
-import { maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from './maisEnviosClosing'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { CnabPayment, CnabPixType } from './cnabInter.js'
+import { maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from './maisEnviosClosing.js'
 
 export const pixTypes = { CPF: '03', CNPJ: '03', 'E-mail': '02', Telefone: '01', 'Chave aleatória': '04' } as const satisfies Record<string, CnabPixType>
 type PixType = keyof typeof pixTypes
@@ -74,7 +75,7 @@ function suggestion(drop: DropPix): Beneficiary {
   const knownCpf = numeric.length === 11 && numeric === docNumber(drop.cpf)
   const knownCnpj = numeric.length === 14 && numeric === docNumber(drop.cnpj)
   const inferred = email.test(key) ? 'E-mail' : uuid.test(key) ? 'Chave aleatória' : phone.test(phoneDigits(key)) ? 'Telefone' : knownCnpj ? 'CNPJ' : ''
-  const resolvedType = type && Object.hasOwn(pixTypes, type) ? type as PixType : type ? '' : inferred
+  const resolvedType = type && Object.prototype.hasOwnProperty.call(pixTypes, type) ? type as PixType : type ? '' : inferred
   return { key: canonicalKey(key, resolvedType), type: resolvedType, holder: drop.pix_holder_name?.trim() ?? '',
     document: (resolvedType === 'CPF' && knownCpf || resolvedType === 'CNPJ' && knownCnpj) && validDocument(numeric) ? numeric : '' }
 }
@@ -99,6 +100,30 @@ export function prepareSmartCnab(targets: ReturnType<typeof cnabTargets>, drops:
     if (!agrees) return { ...row, source: 'Dados Pix divergentes nos cadastros Drop off' }
     return { ...row, beneficiary: first, source: 'Cadastro Drop off (CNPJ da Smart)' }
   })
+}
+
+export async function loadSmartCnab(db: SupabaseClient, closing: MaisEnviosClosing) {
+  const registrations: SmartRegistration[] = []
+  for (let offset = 0; ; offset += 100) {
+    const { data, error } = await db.from('mais_envios_registrations').select('id,smart,cnpj,pix_key,pix_key_type,pix_holder_name,pix_holder_document').order('id').range(offset, offset + 99)
+    if (error) throw error
+    registrations.push(...data)
+    if (data.length < 100) break
+  }
+  const targets = cnabTargets(closing, registrations)
+  const docs = fallbackDropCnabDocuments(targets)
+  const drops: DropPix[] = []
+  for (let start = 0; start < docs.length; start += 5) {
+    const filters = docs.slice(start, start + 5).map(doc => `cnpj.match.^[ ./-]*${[...doc].join('[ ./-]*')}[ ./-]*$`).join(',')
+    for (let offset = 0; ; offset += 100) {
+      const { data, error } = await db.from('drops').select('cnpj,cpf,pix_key,pix_holder_name,pix_key_type,is_active')
+        .eq('registration_type', 'drop_off').or(filters).order('id').range(offset, offset + 99)
+      if (error) throw error
+      drops.push(...data)
+      if (data.length < 100) break
+    }
+  }
+  return prepareSmartCnab(targets, drops)
 }
 
 function beneficiaryProblem({ key, type, holder, document }: Beneficiary): { field: keyof SmartPix; message: string } | undefined {

@@ -12,9 +12,9 @@ const market='Id;Cliente;Telefone;E-mail;Atendente;Codigo de Rastreio;Marketplac
 const posting='Etiqueta;Status;Remetente;Destinatario;Data Criacao;Data Postagem;Peso;Servico;Valor\nP1;Entregue;Origem;Destino;2026-10-01;2026-10-02;1;Servico;100,00\np1;Entregue;Origem;Destino;2026-10-01;2026-10-02;1;Servico;100,00\nP2;Etiqueta expirada;Origem;Destino;2026-10-01;2026-10-02;1;Servico;50,00\nP3;Em transito;Origem;Destino;2026-10-01;2026-10-02;1;Servico;10,00'
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const diagnostics=[]
-async function fixture({mobile=false,manage=true,cadastros=manage,active=true,source=[]}={}){
+async function fixture({mobile=false,manage=true,cadastros=manage,active=true,admin=false,source=[]}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
-  const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
+  const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],reviews:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
   await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user,jwt})
   await context.routeWebSocket('**/*',socket=>{if(new URL(socket.url()).origin===origin.replace('http:','ws:'))socket.connectToServer();else socket.close()})
   await context.route('**/*',async route=>{
@@ -28,7 +28,7 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,so
         if(url.pathname==='/auth/v1/user')return json(user)
         assert.ok(url.pathname.startsWith('/rest/v1/'))
         const table=url.pathname.split('/').at(-1)
-        if(table==='user_profiles')return json({...user,role:'operador',is_active:active})
+        if(table==='user_profiles')return json({...user,role:admin?'admin':'operador',is_active:active})
         if(table==='user_module_permissions')return json({user_id:user.id,financeiro_view:true,financeiro_manage:manage,cadastros_view:cadastros})
         assert.ok(active,'Inactive user fetched finance data')
         if(table==='mais_envios_registrations')return json(state.registrations)
@@ -71,6 +71,12 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,so
       if(url.pathname==='/api/financial/mais-envios'){
         assert.ok(active&&manage);assert.equal(request.headers().authorization,`Bearer ${jwt}`)
         const payload=request.postDataJSON(),closing=state.records.find(row=>row.id===payload.closingId)
+        if(payload.mode==='review'){
+          assert.ok(admin&&closing)
+          assert.deepEqual(payload,{mode:'review',closingId:closing.id,confirmReview:true})
+          state.reviews.push(payload)
+          return json({status:'aceito',duplicate:false})
+        }
         assert.ok(closing);assert.equal(payload.smart,'Smart A')
         assert.equal(payload.expectedRecipient,'a@example.invalid')
         state.sends.push(payload)
@@ -225,7 +231,27 @@ try{
   assert.equal(await page.locator('tbody select[aria-label^="Validacao"]').first().inputValue(),'duplicate')
   assert.deepEqual(state.records[0],stored)
   assert.deepEqual(state.errors,[])
+  assert.equal(await page.getByText('Enviar documentos para revisão',{exact:true}).count(),0)
   await context.close()
+  const review=await fixture({admin:true,source:[stored]})
+  await review.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+  await review.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
+  await review.page.getByText('Enviar documentos para revisão',{exact:true}).click()
+  const sendReview=review.page.getByRole('button',{name:'Enviar PDFs e rascunho CNAB',exact:true})
+  review.page.once('dialog',dialog=>dialog.dismiss())
+  await sendReview.click();assert.equal(review.state.reviews.length,0)
+  review.page.once('dialog',dialog=>{
+    assert.match(dialog.message(),/fabioaf9@gmail\.com/)
+    assert.match(dialog.message(),/NÃO IMPORTAR NO BANCO/)
+    return dialog.accept()
+  })
+  await sendReview.click()
+  await review.page.getByRole('status').filter({hasText:'O provedor aceitou os PDFs e o rascunho CNAB'}).waitFor()
+  assert.equal(review.state.reviews.length,1)
+  assert.equal(await review.page.getByRole('button',{name:'Revisão aceita pelo provedor',exact:true}).isDisabled(),true)
+  assert.equal(review.state.writes.length,0);assert.equal(review.state.sends.length,0)
+  assert.deepEqual(review.state.errors,[]);assert.deepEqual(review.state.records,[stored])
+  await review.context.close()
   for(const mobile of[true,false]){
     const viewer=await fixture({mobile,manage:false,source:[stored]})
     await viewer.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await viewer.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)

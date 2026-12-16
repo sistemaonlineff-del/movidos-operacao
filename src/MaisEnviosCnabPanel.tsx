@@ -1,39 +1,18 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from './lib/supabase'
 import { downloadCnabPayments } from './cnabInter'
-import { beneficiaryIssue, cnabTargets, fallbackDropCnabDocuments, pixTypes, prepareSmartCnab, smartCnabPayments, type Beneficiary, type CnabRow, type DropPix, type SmartRegistration } from './maisEnviosCnab'
+import { beneficiaryIssue, loadSmartCnab, pixTypes, smartCnabPayments, type Beneficiary, type CnabRow } from './maisEnviosCnab'
 import type { MaisEnviosClosing } from './maisEnviosClosing'
 import { maisEnviosMoney } from './maisEnviosReport'
-
-async function loadRows(closing: MaisEnviosClosing) {
-  if (!supabase) throw new Error('Conexão indisponível.')
-  const db = supabase
-  const registrations: SmartRegistration[] = []
-  for (let offset = 0; ; offset += 100) {
-    const { data, error } = await db.from('mais_envios_registrations').select('id,smart,cnpj,pix_key,pix_key_type,pix_holder_name,pix_holder_document').order('id').range(offset, offset + 99)
-    if (error) throw error
-    registrations.push(...data)
-    if (data.length < 100) break
-  }
-  const targets = cnabTargets(closing, registrations)
-  const docs = fallbackDropCnabDocuments(targets)
-  const drops: DropPix[] = []
-  for (let start = 0; start < docs.length; start += 5) {
-    // Match the complete CNPJ, including legacy formatted values, without reading unrelated Pix data.
-    const filters = docs.slice(start, start + 5).map(doc => `cnpj.match.^[ ./-]*${[...doc].join('[ ./-]*')}[ ./-]*$`).join(',')
-    for (let offset = 0; ; offset += 100) {
-      const { data, error } = await db.from('drops').select('cnpj,cpf,pix_key,pix_holder_name,pix_key_type,is_active')
-        .eq('registration_type', 'drop_off').or(filters).order('id').range(offset, offset + 99)
-      if (error) throw error
-      drops.push(...data)
-      if (data.length < 100) break
-    }
-  }
-  return prepareSmartCnab(targets, drops)
-}
+import { mailReviewRecipient } from './maisEnviosRecipients'
+import { useAccess } from './access'
 
 export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosClosing }) {
+  const { isAdmin } = useAccess()
+  const sending = useRef(false)
+  const [sendingReview, setSendingReview] = useState(false)
+  const [reviewSent, setReviewSent] = useState(false)
   const [rows, setRows] = useState<CnabRow[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -47,7 +26,10 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
   const preview = async () => {
     if (loading || (editing && !window.confirm('Atualizar a prévia e descartar os dados inseridos manualmente?'))) return
     setRows(null); setLoading(true); setError(''); setNotice(''); setReviewed(false); setEditing(false)
-    try { setRows(await loadRows(closing)) }
+    try {
+      if (!supabase) throw new Error('Conexão indisponível.')
+      setRows(await loadSmartCnab(supabase, closing))
+    }
     catch { setError('Não foi possível consultar os dados Pix. Confira o acesso aos cadastros e tente novamente.') }
     finally { setLoading(false) }
   }
@@ -67,6 +49,26 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
       setError(failure instanceof Error ? failure.message : 'Não foi possível gerar o CNAB.')
     }
   }
+  const sendReview = async () => {
+    if (sending.current || reviewSent) return
+    if (!window.confirm(`Enviar os PDFs reais de ${closing.period} e o RASCUNHO CNAB para ${mailReviewRecipient}? Pix pendentes e datas ficam em branco no rascunho. NÃO IMPORTAR NO BANCO. Nenhum e-mail será enviado às Smarts.`)) return
+    sending.current = true; setSendingReview(true); setError(''); setNotice('')
+    try {
+      if (!supabase) throw new Error('Conexão indisponível.')
+      const session = await supabase.auth.getSession()
+      if (session.error || !session.data.session) throw new Error('Entre novamente no sistema.')
+      const response = await fetch('/api/financial/mais-envios', {
+        method: 'POST', headers: { Authorization: `Bearer ${session.data.session.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'review', closingId: closing.id, confirmReview: true }),
+      })
+      const result = await response.json()
+      if (!response.ok || result.status !== 'aceito') throw new Error(result.error || 'Envio sem confirmação. Confira a caixa remetente antes de tentar novamente.')
+      setReviewSent(true)
+      setNotice(result.duplicate ? 'Esta revisão já foi aceita pelo provedor. Não houve novo envio.' : `O provedor aceitou os PDFs e o rascunho CNAB para ${mailReviewRecipient}. Confira o recebimento; nenhum pagamento foi enviado ao banco.`)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Envio sem confirmação. Confira a caixa remetente antes de tentar novamente.')
+    } finally { sending.current = false; setSendingReview(false) }
+  }
   return <section className="mef-email mef-cnab" aria-label="CNAB Banco Inter">
     <h2>CNAB Banco Inter</h2>
     <p>Inclui somente os valores de <strong>+Envios paga para Smart</strong> deste fechamento confirmado.</p>
@@ -74,6 +76,11 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
     {loading && <p role="status">Consultando os dados Pix…</p>}
     {error && <p className="mef-error" role="alert">{error}</p>}
     {notice && <p className="mef-notice" role="status">{notice}</p>}
+    {isAdmin && <details>
+      <summary>Enviar documentos para revisão</summary>
+      <p>Envia os PDFs reais e um rascunho CNAB somente para {mailReviewRecipient}. Pix pendentes e datas ficam em branco. O rascunho NÃO pode ser importado no banco. Os destinatários das Smarts não são alterados.</p>
+      <button type="button" disabled={sendingReview || reviewSent || loading} onClick={() => void sendReview()}>{sendingReview ? 'Enviando revisão…' : reviewSent ? 'Revisão aceita pelo provedor' : 'Enviar PDFs e rascunho CNAB'}</button>
+    </details>}
     {rows && !rows.length && <p>Nenhuma Smart a pagar neste fechamento.</p>}
     {!!rows?.length && <>
       <p role="status"><strong>{rows.length} Smart(s) · {maisEnviosMoney(total)} · {pending} pendência(s)</strong></p>
