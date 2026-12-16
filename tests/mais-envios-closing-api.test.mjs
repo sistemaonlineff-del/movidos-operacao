@@ -2,10 +2,127 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { pathToFileURL } from 'node:url'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 
 await build({entryPoints:['api/financial/mais-envios.ts'],outfile:'tmp/mais-envios-tests/api.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
 const module=await import(pathToFileURL(`${process.cwd()}/tmp/mais-envios-tests/api.cjs`).href)
 const handler=module.default.default??module.default
+await build({entryPoints:['src/maisEnviosReport.ts'],outfile:'tmp/mais-envios-tests/review-report.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
+const {createMaisEnviosPdf}=await import(pathToFileURL(`${process.cwd()}/tmp/mais-envios-tests/review-report.cjs`).href)
+
+test('review PDF compression keeps all pages and text while fitting the mail attachment budget',async()=>{
+  const closing={period:'Novembro/2026',rows:Array.from({length:1200},(_,index)=>({
+    id:String(index),kind:'marketplace',period:'Novembro/2026',smart:'Smart revisao com muitos pacotes',code:`AB${100000000+index}BR`,createdAt:'2026-11-01',valueCents:0,validity:'valid',
+    values:[String(index),'Cliente ficticio para conferencia','0011','cliente@example.invalid','Smart revisao com muitos pacotes',`AB${100000000+index}BR`,'Marketplace','2026-11-01'],
+  }))}
+  const plain=createMaisEnviosPdf(closing,'Smart revisao com muitos pacotes').output('arraybuffer')
+  const compressed=createMaisEnviosPdf(closing,'Smart revisao com muitos pacotes',true).output('arraybuffer')
+  assert.ok(plain.byteLength>2000000,`Uncompressed fixture must exceed the real limit: ${plain.byteLength}`)
+  assert.ok(compressed.byteLength<2000000,`Compressed PDF exceeds mail budget: ${compressed.byteLength}`)
+  const taskA=getDocument({data:new Uint8Array(plain),useSystemFonts:true}),taskB=getDocument({data:new Uint8Array(compressed),useSystemFonts:true})
+  const a=await taskA.promise,b=await taskB.promise
+  try{
+    assert.equal(a.numPages,b.numPages)
+    for(let i=1;i<=a.numPages;i++){
+      const text=async doc=>(await(await doc.getPage(i)).getTextContent()).items.map(item=>item.str).join(' ')
+      assert.equal(await text(a),await text(b))
+    }
+  }finally{await taskA.destroy();await taskB.destroy()}
+})
+
+test('administrative review sends actual PDFs and an explicitly non-bank draft without modifying client recipients',async()=>{
+  const originalFetch=globalThis.fetch,originalEnv={...process.env}
+  Object.assign(process.env,{SUPABASE_URL:'https://review.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'local',MAIL_PROVIDER:'microsoft365',MAIL_FROM:'sender@example.invalid',MAIL_MS_TENANT_ID:'local',MAIL_MS_CLIENT_ID:'local',MAIL_MS_CLIENT_SECRET:'local'})
+  delete process.env.MAIL_TEST_RECIPIENT
+  const closingId='22222222-2222-4222-8222-222222222222'
+  const market=(smart,code)=>({id:crypto.randomUUID(),kind:'marketplace',period:'Novembro/2026',values:['001','Cliente ficticio','','',smart,code,'Loja','2026-11-01'],originalCode:code,code,smart,createdAt:'2026-11-01',valueCents:0,validity:'valid',manual:null})
+  const closing={id:closingId,period:'Novembro/2026',subject:'Original',body:'Original',rows:[
+    market('Smart A','AB123456789BR'),market('Smart A','AB123456788BR'),market('Smart B','AB123456787BR'),
+    {...market('Smart C','P1'),kind:'posting',valueCents:10000,values:['P1','Entregue','Origem','Destino','2026-11-01','2026-11-01','1','Servico','100,00']},
+  ],contacts:['Smart A','Smart B','Smart C'].map(smart=>({smart,email:'',responsible:'',registrationId:null}))}
+  const before=structuredClone(closing),logs=[],deliveries=[]
+  let role='admin',active=true,failProvider=false,failFinish=false,failRead=false
+  globalThis.fetch=async(input,init)=>{
+    const url=new URL(typeof input==='string'?input:input.url??String(input)),method=init?.method??input.method??'GET'
+    const body=init?.body&&typeof init.body==='string'?JSON.parse(init.body):null
+    if(url.origin==='https://review.supabase.co'){
+      if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111'})
+      if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role,is_active:active}])
+      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:true}])
+      if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
+      if(url.pathname==='/rest/v1/mais_envios_registrations'){
+        if(failRead)return Response.json({message:'synthetic failure'},{status:503})
+        return Response.json([{id:'a',smart:'Smart A',cnpj:null,pix_key:'52998224725',pix_key_type:'CPF',pix_holder_name:'Titular ficticio',pix_holder_document:'52998224725'}])
+      }
+      assert.equal(url.pathname,'/rest/v1/email_logs','Review must not modify closing/client send/recipient tables')
+      if(method==='POST'){
+        if(logs.some(log=>log.delivery_key===body.delivery_key))return Response.json({code:'23505'},{status:409})
+        logs.push({id:crypto.randomUUID(),...body});return Response.json(logs.at(-1),{status:201})
+      }
+      if(method==='PATCH'){
+        if(failFinish)return Response.json({message:'synthetic failure'},{status:503})
+        Object.assign(logs.find(log=>`eq.${log.id}`===url.searchParams.get('id')),body)
+        return new Response(null,{status:204})
+      }
+      return Response.json(logs.filter(log=>`eq.${log.delivery_key}`===url.searchParams.get('delivery_key')))
+    }
+    if(url.origin==='https://login.microsoftonline.com')return Response.json({access_token:'local'})
+    assert.equal(url.origin,'https://graph.microsoft.com')
+    if(failProvider)return Response.json({error:'synthetic failure'},{status:503})
+    deliveries.push(body.message);return new Response(null,{status:202})
+  }
+  const invoke=async(patch={})=>{
+    let status,payload
+    await handler({method:'POST',headers:{authorization:'Bearer local'},body:{closingId,mode:'review',confirmReview:true,email:'forged@example.invalid',pdf:'forged',...patch}},{
+      setHeader(){},status(value){status=value;return this},json(value){payload=value;return this},
+    })
+    return{status,payload}
+  }
+  try{
+    role='operador';assert.equal((await invoke()).status,403);role='admin'
+    active=false;assert.equal((await invoke()).status,403);active=true
+    assert.equal((await invoke({confirmReview:false})).status,400)
+    assert.equal((await invoke({mode:'other'})).status,400)
+    failRead=true;assert.equal((await invoke()).status,503);failRead=false
+    process.env.MAIL_TEST_RECIPIENT='other@example.invalid';assert.equal((await invoke()).status,403);delete process.env.MAIL_TEST_RECIPIENT
+    assert.equal(logs.length,0);assert.equal(deliveries.length,0)
+    const attempts=await Promise.all([invoke(),invoke()])
+    assert.ok(attempts.every(result=>[200,409].includes(result.status)))
+    assert.equal(deliveries.length,1);assert.equal(logs.length,1)
+    const sent=deliveries[0]
+    assert.equal(sent.toRecipients[0].emailAddress.address,'fabioaf9@gmail.com')
+    assert.equal(sent.attachments.length,4)
+    for(let index=0;index<3;index++){
+      const bytes=Buffer.from(sent.attachments[index].contentBytes,'base64')
+      assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
+      const loading=getDocument({data:new Uint8Array(bytes),useSystemFonts:true})
+      const pdf=await loading.promise
+      try { assert.ok((await(await pdf.getPage(1)).getTextContent()).items.map(item=>item.str).join(' ').includes(`Smart ${'ABC'[index]}`)) }
+      finally { await loading.destroy() }
+    }
+    const attachment=sent.attachments[3]
+    assert.equal(attachment.name,'RASCUNHO_CNAB_NAO_IMPORTAR_NO_BANCO.txt')
+    const draft=Buffer.from(attachment.contentBytes,'base64').toString('utf8')
+    assert.ok(draft.startsWith('RASCUNHO CNAB - NAO IMPORTAR NO BANCO'))
+    assert.ok(draft.includes('Smart A'));assert.ok(draft.includes('Smart B'));assert.ok(!draft.includes('Smart C'))
+    const records=draft.split('\r\n').slice(draft.split('\r\n').findIndex(line=>line.startsWith('--- REGISTROS'))+1,-1)
+    assert.equal(records.length,8);assert.ok(records.every(line=>line.length===240))
+    assert.equal(records[2].slice(93,101),' '.repeat(8));assert.equal(records[4].slice(93,101),' '.repeat(8))
+    assert.equal(records[3].slice(127,226).trim(),'52998224725')
+    assert.equal(records[5].slice(127,226),' '.repeat(99));assert.equal(records[5].slice(14,32),' '.repeat(18))
+    assert.equal(Number(records[6].slice(29,47)),150)
+    assert.equal((await invoke()).payload.duplicate,true);assert.equal(deliveries.length,1)
+    assert.deepEqual(closing,before)
+    logs.length=0;failProvider=true
+    assert.equal((await invoke()).status,502);assert.equal((await invoke()).status,409)
+    logs.length=0;failProvider=false;failFinish=true
+    assert.equal((await invoke()).status,202);assert.equal((await invoke()).status,409)
+  }finally{
+    globalThis.fetch=originalFetch
+    for(const name of Object.keys(process.env))if(!(name in originalEnv))delete process.env[name]
+    Object.assign(process.env,originalEnv)
+  }
+})
 
 test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restricts test recipients and reserves at most once',async()=>{
   const originalFetch=globalThis.fetch

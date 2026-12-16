@@ -8,12 +8,12 @@ import { createClosingPdf } from '../../src/financialReport.js'
 import { financialTable, type FinancialScope } from '../../src/financialScope.js'
 import { screenAllowed } from '../../src/screenPermissions.js'
 import lastMileHandler from '../../server/last-mile-closing-mail.js'
+import { mailReviewRecipient as testRecipient } from '../../src/maisEnviosRecipients.js'
 
 export const config = { maxDuration: 60 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const emailAddress = /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/
-const testRecipient = 'fabioaf9@gmail.com'
 
 async function deliver(admin: SupabaseClient, res: VercelResponse, record: Record<string, unknown>, mail: ClosingMail, send: ReturnType<typeof configuredMailer>, offerTestRetry = false, scope: FinancialScope = 'imile') {
   const logTable = financialTable('email_logs', scope)

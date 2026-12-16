@@ -4,6 +4,24 @@ Aplicação que substitui o sistema Excel/VBA + Access por React/Vite, Flask e S
 
 ## Ajustes de cadastros, permissoes e fechamentos (dezembro)
 
+### Revisao administrativa de Mais Envios
+
+No fechamento salvo, um administrador pode abrir **CNAB Banco Inter > Enviar
+documentos para revisao**. A confirmacao mostra o destinatario administrativo fixo,
+o mesmo do teste de e-mail. Envia um PDF real por Smart e um TXT de conferencia
+do CNAB; nao altera destinatarios, valores ou registros de envio aos clientes.
+Os documentos sao gerados pelo servidor, sem aceitar anexos ou destinatario do navegador.
+
+O TXT e sempre **RASCUNHO / NAO IMPORTAR NO BANCO**, inclusive quando os Pix estao
+completos. Contem avisos fora do layout bancario, datas de pagamento em branco e
+campos do beneficiario em branco quando ha pendencias; conserva todos os valores
+a pagar. A exportacao de remessa valida continua exigindo todos os Pix, data e revisao.
+Os PDFs de revisao usam compressao sem remover paginas ou alterar o texto.
+Limite agregado dos anexos: 2 MB. A reserva em `email_logs` bloqueia repeticao
+para o mesmo fechamento e os mesmos dados Pix; falhas incertas nao sao reenviadas.
+Nao exige SQL novo nem funcao Vercel adicional. Aceitacao do provedor nao comprova
+recebimento. Confira a caixa de entrada antes de encerrar a revisao.
+
 Antes de publicar esta versao, aplicar nesta ordem:
 
 1. [Campos de CNH e banco do motorista](supabase/migrations/20261216090000_last_mile_driver_fields.sql).

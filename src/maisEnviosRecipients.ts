@@ -1,5 +1,7 @@
 import type { MaisEnviosClosingContact } from './maisEnviosClosing.js'
 
+export const mailReviewRecipient = 'fabioaf9@gmail.com'
+
 export const isMaisEnviosEmail = (email: string) => email.length <= 254 && /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(email)
 
 const smartName = (value: string) => value.normalize('NFC').trim().replace(/\s+/g, ' ')

@@ -6,12 +6,12 @@ export const maisEnviosValidityLabel = { valid: 'Sim', invalid: 'Nao', duplicate
 export const maisEnviosMarketHeaders = ['Periodo', 'Id', 'Cliente', 'Telefone', 'E-mail', 'Atendente', 'Codigo de Rastreio', 'Marketplace', 'Data de Criacao', 'Valido?']
 export const maisEnviosPostingHeaders = ['Periodo', 'Etiqueta', 'Status', 'Remetente', 'Destinatario', 'Data Criacao', 'Data Postagem', 'Peso', 'Servico', 'Valor', 'Valido?', 'Smart']
 
-export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string) {
+export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, compress = false) {
   const summary = maisEnviosSummaries(closing.rows, closing.period).find(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (!summary) throw new Error('Smart nao encontrada neste fechamento.')
   const rows = closing.rows.filter(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (rows.some(row => row.validity === 'pending')) throw new Error('Resolva a validacao da Smart antes de gerar o PDF.')
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress })
   doc.setProperties({ title: `${smart} - ${closing.period}`, subject: 'Fechamento Mais Envios', creator: 'Sistema Movidos' })
   let y = 9
   const page = () => { doc.addPage(); y = 10 }

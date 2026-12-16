@@ -1,4 +1,4 @@
-import type { DataRow } from './financialData'
+import type { DataRow } from './financialData.js'
 
 export type CnabPixType = '01' | '02' | '03' | '04'
 

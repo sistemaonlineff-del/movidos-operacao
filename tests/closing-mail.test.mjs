@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 await mkdir('tmp/mail-tests', { recursive: true })
 await build({ entryPoints: ['server/closing-mail.ts'], outfile: 'tmp/mail-tests/mail.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
 await build({ entryPoints: ['api/financial/send-closing.ts'], outfile: 'tmp/mail-tests/handler.cjs', bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
-await build({ entryPoints: ['api/financial/send-closing.ts', 'server/last-mile-closing-mail.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/financialReport.ts', 'src/financialScope.ts', 'src/dropOptions.ts', 'src/screenPermissions.ts', 'src/lastMileClosingData.ts', 'src/lastMileClosingPdf.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
+await build({ entryPoints: ['api/financial/send-closing.ts', 'server/last-mile-closing-mail.ts', 'server/closing-mail.ts', 'src/financialData.ts', 'src/financialReport.ts', 'src/financialScope.ts', 'src/dropOptions.ts', 'src/screenPermissions.ts', 'src/lastMileClosingData.ts', 'src/lastMileClosingPdf.ts', 'src/maisEnviosRecipients.ts'], outdir: 'tmp/mail-tests/native', outbase: '.', bundle: false, platform: 'node', format: 'esm' })
 const { configuredMailer, mailFailureMessage, verifyMailConnection } = await import(pathToFileURL(`${process.cwd()}/tmp/mail-tests/mail.cjs`).href)
 
 test('mail failures explain safe error categories without exposing provider responses or secrets', () => {
@@ -67,7 +67,7 @@ test('direct mail endpoint requires a bearer session before touching a provider'
   assert.equal(status, 405)
 })
 
-test('SMTP requires verified TLS and sends only the supplied PDF attachment', async () => {
+test('SMTP requires verified TLS and sends supplied PDF and review attachments as buffers', async () => {
   const originalEnv = { ...process.env }
   let closed = false
   try {
@@ -81,10 +81,13 @@ test('SMTP requires verified TLS and sends only the supplied PDF attachment', as
         assert.equal(mail.disableFileAccess, true)
         assert.equal(mail.disableUrlAccess, true)
         assert.equal(mail.attachments[0].content.toString(), '%PDF-test')
+        assert.equal(mail.attachments[1].filename, 'review.txt')
+        assert.equal(mail.attachments[1].contentType, 'text/plain')
+        assert.equal(mail.attachments[1].content.toString(), 'RASCUNHO')
         return { accepted: ['drop@example.com'], rejected: [] }
       } }
     }
-    assert.equal(await configuredMailer(createTransport)({ to: 'drop@example.com', subject: 'Closing', body: 'Test', attachmentName: 'test.pdf', pdf: Buffer.from('%PDF-test') }), 'smtp')
+    assert.equal(await configuredMailer(createTransport)({ to: 'drop@example.com', subject: 'Closing', body: 'Test', attachmentName: 'test.pdf', pdf: Buffer.from('%PDF-test'), additionalAttachments: [{ name: 'review.txt', content: Buffer.from('RASCUNHO'), contentType: 'text/plain' }] }), 'smtp')
     assert.equal(closed, true)
   } finally {
     for (const name of Object.keys(process.env)) if (!(name in originalEnv)) delete process.env[name]

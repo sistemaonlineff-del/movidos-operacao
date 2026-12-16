@@ -5,6 +5,7 @@ import { assertMaisEnviosClosing, maisEnviosSmartKey, type MaisEnviosClosing } f
 import { createMaisEnviosPdf } from '../../src/maisEnviosReport.js'
 import { isMaisEnviosEmail } from '../../src/maisEnviosRecipients.js'
 import { screenAllowed } from '../../src/screenPermissions.js'
+import { sendMaisEnviosReview } from '../../server/mais-envios-review.js'
 
 export const config = { maxDuration: 60 }
 
@@ -30,12 +31,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!screenAllowed(permissions.data.screen_access, '/financeiro/mais-envios/pagamento-total')) throw new MailError(403, 'A tela de pagamento Mais Envios foi desabilitada para esta conta.')
     }
     const input = req.body ?? {}
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.closingId ?? '') || typeof input.smart !== 'string' || !input.smart.trim() || input.smart.length > 200) throw new MailError(400, 'Confira o fechamento e a Smart.')
+    const review = input.mode === 'review'
+    if (input.mode != null && !review) throw new MailError(400, 'Modo de envio invalido.')
+    if (review && profile.data.role !== 'admin') throw new MailError(403, 'Somente administrador pode enviar documentos para revisao.')
+    if (review && input.confirmReview !== true) throw new MailError(400, 'Confirme o envio dos PDFs reais e do rascunho nao bancario para revisao.')
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.closingId ?? '') || (!review && (typeof input.smart !== 'string' || !input.smart.trim() || input.smart.length > 200))) throw new MailError(400, 'Confira o fechamento e a Smart.')
     const saved = await admin.from('mais_envios_closings').select('*').eq('id', input.closingId).maybeSingle()
     if (saved.error) throw new MailError(503, 'Nao foi possivel ler o fechamento Mais Envios. Confira a migracao do banco.')
     if (!saved.data) throw new MailError(404, 'Fechamento nao encontrado.')
     const closing = saved.data as MaisEnviosClosing
     assertMaisEnviosClosing(closing)
+    if (review) return await sendMaisEnviosReview(admin, user.id, closing, res)
     const smartKey = maisEnviosSmartKey(input.smart)
     const contact = closing.contacts.find(row => maisEnviosSmartKey(row.smart) === smartKey)
     if (!contact) throw new MailError(400, 'Smart nao encontrada neste fechamento.')
