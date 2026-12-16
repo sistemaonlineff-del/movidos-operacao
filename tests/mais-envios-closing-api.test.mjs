@@ -145,6 +145,14 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
     reviewer.email='REVIEWER@example.invalid'
     assert.equal((await invoke({...sample,reviewerId})).payload.duplicate,true);assert.equal(deliveries.length,3)
     assert.equal((await invoke(sample)).payload.duplicate,true);assert.equal(deliveries.length,3)
+    const edited={...sample,reviewerId,subject:'Modelo editado de novembro',body:'Texto revisado para os clientes.'}
+    assert.equal((await invoke(edited)).status,200)
+    assert.equal(deliveries.length,4)
+    assert.equal(deliveries.at(-1).subject,'AMOSTRA REAL - Modelo editado de novembro')
+    assert.ok(deliveries.at(-1).body.content.includes(edited.body))
+    assert.equal((await invoke(edited)).payload.duplicate,true);assert.equal(deliveries.length,4)
+    assert.equal((await invoke({...edited,body:'Outra versao para testar.'})).status,200)
+    assert.equal(deliveries.length,5)
     assert.deepEqual(closing,before)
     logs.length=0;failProvider=true
     assert.equal((await invoke()).status,502);assert.equal((await invoke()).status,409)
@@ -165,7 +173,7 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
   delete process.env.MAIL_TEST_RECIPIENT
   const user='11111111-1111-4111-8111-111111111111',closingId='22222222-2222-4222-8222-222222222222'
   const closing={id:closingId,period:'Outubro',subject:'Fechamento sintetico',body:'Mensagem sintetica',rows:[{id:crypto.randomUUID(),kind:'marketplace',period:'Outubro',values:['001','Pessoa','000','pessoa@example.invalid','Smart A','AB123456789BR','Loja','2026-10-01'],originalCode:'AB123456789BR',code:'AB123456789BR',smart:'Smart A',createdAt:'2026-10-01',valueCents:0,validity:'valid',manual:null}],contacts:[{smart:'Smart A',email:'destino@example.invalid',responsible:'Pessoa sintetica',registrationId:null}]}
-  let active=true,manage=true,screen=true,failProvider=false,failFinish=false,recipient='corrigido@example.invalid',race=false
+  let active=true,manage=true,screen=true,detailsScreen=false,failProvider=false,failFinish=false,recipient='corrigido@example.invalid',race=false,reserveError=null
   const logs=[],deliveries=[],requests=[]
   globalThis.fetch=async(input,init)=>{
     const url=new URL(typeof input==='string'?input:input.url??String(input))
@@ -174,12 +182,13 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     if(url.origin==='https://synthetic.supabase.co'){
       if(url.pathname==='/auth/v1/user')return Response.json({id:user,email:'admin@example.invalid'})
       if(url.pathname==='/rest/v1/user_profiles')return Response.json([{role:'operador',is_active:active}])
-      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage,screen_access:{'/financeiro/mais-envios/pagamento-total':screen}}])
+      if(url.pathname==='/rest/v1/user_module_permissions')return Response.json([{financeiro_manage:manage,screen_access:{'/financeiro/mais-envios/pagamento-total':screen,'/financeiro/mais-envios/pagamento-detalhes':detailsScreen}}])
       if(url.pathname==='/rest/v1/mais_envios_closings')return Response.json([closing])
       if(url.pathname==='/rest/v1/mais_envios_mail_recipients')return Response.json([{recipient}])
       assert.equal(url.pathname,'/rest/v1/mais_envios_closing_mail')
       if(method==='POST'){
         if(race)return Response.json({code:'40001'},{status:500})
+        if(reserveError)return Response.json({code:reserveError},{status:400})
         if(logs.length)return Response.json({code:'23505'},{status:409})
         logs.push({id:crypto.randomUUID(),...body});return Response.json(logs[0],{status:201})
       }
@@ -195,10 +204,10 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     deliveries.push(body.message)
     return new Response(null,{status:202})
   }
-  const invoke=async(auth=true,expectedRecipient=recipient)=>{
+  const invoke=async(auth=true,expectedRecipient=recipient,patch={})=>{
     let status,payload
     const res={setHeader(){},status(value){status=value;return this},json(value){payload=value;return this}}
-    await handler({method:'POST',headers:auth?{authorization:'Bearer synthetic'}:{},body:{closingId,smart:'smart a',expectedRecipient,email:'attacker@example.invalid',pdf:'forged'}},res)
+    await handler({method:'POST',headers:auth?{authorization:'Bearer synthetic'}:{},body:{closingId,smart:'smart a',expectedRecipient,email:'attacker@example.invalid',pdf:'forged',...patch}},res)
     return{status,payload}
   }
   try{
@@ -208,17 +217,35 @@ test('Mais Envios mail authenticates, uses immutable saved contact/PDF, restrict
     manage=true;screen=false;assert.equal((await invoke()).status,403);screen=true
     manage=true;process.env.MAIL_TEST_RECIPIENT='other@example.invalid';assert.equal((await invoke()).status,403);assert.equal(logs.length,0)
     delete process.env.MAIL_TEST_RECIPIENT
+    const before=structuredClone(closing)
+    for(const patch of [{subject:''},{subject:'x'.repeat(201)},{subject:'Injecao\r\nBcc: forged@example.invalid'},{subject:42},{body:null},{body:''},{body:'x'.repeat(30001)}]) assert.equal((await invoke(true,recipient,patch)).status,400)
+    assert.equal((await invoke(true,recipient,{mode:'verify'})).status,403)
+    screen=false;detailsScreen=true
+    const config=await invoke(true,recipient,{mode:'configuration'})
+    assert.equal(config.status,200);assert.equal(config.payload.configured,true)
+    assert.equal(config.payload.from,'remetente@example.invalid')
+    assert.equal(config.payload.testRecipient,null)
+    screen=true;detailsScreen=false
     assert.equal((await invoke(true,'destino@example.invalid')).status,409)
     race=true;assert.equal((await invoke()).status,409);race=false
+    reserveError='PGRST204'
+    const missingSql=await invoke()
+    assert.equal(missingSql.status,503);assert.match(missingSql.payload.error,/20261216120000_mais_envios_mail_content.sql/)
+    reserveError=null
     assert.equal(deliveries.length,0);assert.equal(logs.length,0)
-    const attempts=await Promise.all([invoke(),invoke()])
+    const edited={subject:'Assunto editado apos confirmar',body:'Mensagem editada, sem mudar o financeiro.'}
+    const attempts=await Promise.all([invoke(true,recipient,edited),invoke(true,recipient,edited)])
     assert.ok(attempts.every(attempt=>[200,409].includes(attempt.status)))
     assert.equal(deliveries.length,1);assert.equal(logs.length,1)
     assert.equal(deliveries[0].toRecipients[0].emailAddress.address,recipient)
+    assert.equal(deliveries[0].subject,edited.subject);assert.equal(deliveries[0].body.content,edited.body)
+    assert.equal(logs[0].subject,edited.subject);assert.equal(logs[0].body,edited.body)
+    assert.deepEqual(closing,before)
     assert.ok(Buffer.from(deliveries[0].attachments[0].contentBytes,'base64').subarray(0,5).equals(Buffer.from('%PDF-')))
     assert.equal((await invoke()).payload.duplicate,true);assert.equal(deliveries.length,1)
     logs.length=0;failProvider=true
     assert.equal((await invoke()).status,502);assert.equal(logs[0].status,'incerto')
+    assert.equal(logs[0].subject,closing.subject);assert.equal(logs[0].body,closing.body)
     assert.equal((await invoke()).status,409);assert.equal(deliveries.length,1)
     logs.length=0;failProvider=false;failFinish=true
     assert.equal((await invoke()).status,202)

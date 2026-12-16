@@ -6,6 +6,7 @@ import { beneficiaryIssue, loadSmartCnab, pixTypes, smartCnabPayments, type Bene
 import type { MaisEnviosClosing } from './maisEnviosClosing'
 import { maisEnviosMoney } from './maisEnviosReport'
 import { mailReviewRecipient } from './maisEnviosRecipients'
+import { reviewCnab } from './maisEnviosCnabReview'
 import { useAccess } from './access'
 
 export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosClosing }) {
@@ -69,6 +70,15 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
       setError(failure instanceof Error ? failure.message : 'Envio sem confirmação. Confira a caixa remetente antes de tentar novamente.')
     } finally { sending.current = false; setSendingReview(false) }
   }
+  const downloadReview = () => {
+    if (!rows?.length || !window.confirm('Baixar rascunho CNAB para conferencia? Datas e Pix incompletos ficam em branco. NAO IMPORTAR NO BANCO. Nenhuma Smart a pagar sera excluida.')) return
+    setError(''); setNotice('')
+    try {
+      const url = URL.createObjectURL(new Blob([reviewCnab(rows)], { type: 'text/plain;charset=utf-8' })), link = document.createElement('a')
+      link.href = url; link.download = 'RASCUNHO_CNAB_NAO_IMPORTAR_NO_BANCO.txt'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setNotice('Rascunho CNAB baixado somente para conferencia. NAO IMPORTAR NO BANCO. Nenhum pagamento enviado.')
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Nao foi possivel gerar o rascunho CNAB.') }
+  }
   return <section className="mef-email mef-cnab" aria-label="CNAB Banco Inter">
     <h2>CNAB Banco Inter</h2>
     <p>Inclui somente os valores de <strong>+Envios paga para Smart</strong> deste fechamento confirmado.</p>
@@ -84,6 +94,8 @@ export default function MaisEnviosCnabPanel({ closing }: { closing: MaisEnviosCl
     {rows && !rows.length && <p>Nenhuma Smart a pagar neste fechamento.</p>}
     {!!rows?.length && <>
       <p role="status"><strong>{rows.length} Smart(s) · {maisEnviosMoney(total)} · {pending} pendência(s)</strong></p>
+      <button type="button" onClick={downloadReview}>Baixar rascunho CNAB (nao bancario)</button>
+      <p>O rascunho pode ser baixado com Pix incompleto, mas nao pode ser importado no banco. Para pagamento, complete os dados e use Baixar CNAB Banco Inter abaixo.</p>
       {pending > 0 && <p>Cadastre o Pix em <Link to="/cadastros/mais-envios">Cadastros Mais Envios</Link> e depois atualize a prévia. Sem Pix próprio da Smart, a prévia ainda pode buscar em <Link to="/cadastros">Cadastros Drop off</Link> pelo CNPJ vinculado. Se não houver um cadastro correspondente, confira o nome da Smart ou complete os dados do titular só nesta prévia.</p>}
       <div className="mef-contact-grid">{rows.map((row, index) => {
         const issue = beneficiaryIssue(row.beneficiary)

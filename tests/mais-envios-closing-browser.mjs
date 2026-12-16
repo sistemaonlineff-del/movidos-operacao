@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import * as XLSX from 'xlsx'
+import PizZip from 'pizzip'
 
 const origin=process.env.MAIS_ENVIOS_BASE_URL||'http://127.0.0.1:5175'
 const output='tmp/mais-envios-tests'
@@ -15,6 +16,7 @@ const diagnostics=[]
 async function fixture({mobile=false,manage=true,cadastros=manage,active=true,admin=false,source=[]}={}){
   const context=await browser.newContext({viewport:{width:mobile?390:1440,height:mobile?844:1000},isMobile:mobile,hasTouch:mobile,serviceWorkers:'block'})
   const state={records:structuredClone(source),logs:[],recipients:[],writes:[],sends:[],reviews:[],errors:[],loseInsert:false,registrations:[{id:'33333333-3333-4333-8333-333333333333',smart:'Smart A',email:'a@example.invalid',responsavel:'Pessoa A'},{id:'44444444-4444-4444-8444-444444444444',smart:'Smart B',email:'b@example.invalid',responsavel:'Pessoa B'}]}
+  state.templates={};state.mailActions=[];state.failSmart='';state.failTemplate=false;state.testRecipient=null
   await context.addInitScript(({origin,user,jwt})=>{if(location.origin===origin)localStorage.setItem('sb-hcpvmahmiqipghceylle-auth-token',JSON.stringify({access_token:jwt,refresh_token:'local-only',token_type:'bearer',expires_at:Math.floor(Date.now()/1000)+3600,expires_in:3600,user}))},{origin,user,jwt})
   await context.routeWebSocket('**/*',socket=>{if(new URL(socket.url()).origin===origin.replace('http:','ws:'))socket.connectToServer();else socket.close()})
   await context.route('**/*',async route=>{
@@ -31,6 +33,18 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
         if(table==='user_profiles')return json({...user,role:admin?'admin':'operador',is_active:active})
         if(table==='user_module_permissions')return json({user_id:user.id,financeiro_view:true,financeiro_manage:manage,cadastros_view:cadastros})
         assert.ok(active,'Inactive user fetched finance data')
+        if(table==='email_templates'){
+          if(request.method()==='POST'){
+            assert.ok(manage)
+            if(state.failTemplate)return json({message:'Falha sintetica ao salvar modelo' },503)
+            const template=request.postDataJSON()
+            assert.equal(template.key,'mais_envios_closing');assert.equal(template.updated_by,user.id)
+            state.templates[template.key]=template
+            return json(template,201)
+          }
+          assert.equal(url.searchParams.get('key'),'eq.mais_envios_closing')
+          return json(state.templates.mais_envios_closing??null)
+        }
         if(table==='mais_envios_registrations')return json(state.registrations)
         if(table==='drops'){
           assert.ok(manage&&cadastros)
@@ -71,16 +85,33 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
       if(url.pathname==='/api/financial/mais-envios'){
         assert.ok(active&&manage);assert.equal(request.headers().authorization,`Bearer ${jwt}`)
         const payload=request.postDataJSON(),closing=state.records.find(row=>row.id===payload.closingId)
+        if(payload.mode==='configuration'){
+          state.mailActions.push(payload)
+          return json({configured:true,from:'sender@example.invalid',testRecipient:state.testRecipient})
+        }
+        if(payload.mode==='verify'){
+          assert.ok(admin);state.mailActions.push(payload)
+          return json({status:'verified',message:'Conexao verificada. Nenhum e-mail enviado.'})
+        }
         if(payload.mode==='review'){
           assert.ok(admin&&closing)
-          assert.deepEqual(payload,{mode:'review',closingId:closing.id,confirmReview:true})
+          if(payload.sampleSmart){
+            assert.equal(payload.reviewerId,user.id);assert.equal(payload.confirmReview,true)
+            assert.ok(payload.subject&&payload.body)
+          }else assert.deepEqual(payload,{mode:'review',closingId:closing.id,confirmReview:true})
           state.reviews.push(payload)
           return json({status:'aceito',duplicate:false})
         }
-        assert.ok(closing);assert.equal(payload.smart,'Smart A')
-        assert.equal(payload.expectedRecipient,'a@example.invalid')
+        assert.ok(closing)
+        const key=payload.smart.toLowerCase(),contact=closing.contacts.find(contact=>contact.smart===payload.smart)
+        assert.ok(contact);assert.ok(payload.subject&&payload.body)
+        assert.equal(payload.expectedRecipient,state.recipients.find(row=>row.smart_key===key)?.recipient??contact.email)
         state.sends.push(payload)
-        state.logs.push({smart_key:'smart a',status:'aceito'})
+        if(state.failSmart===payload.smart){
+          state.logs.push({smart_key:key,status:'incerto',error_message:'Conexao interrompida. Confira a caixa remetente.'})
+          return json({status:'incerto',error:'Conexao interrompida. Confira a caixa remetente.'},502)
+        }
+        state.logs.push({smart_key:key,status:'aceito'})
         return json({status:'aceito',duplicate:false})
       }
       assert.ok(!url.pathname.startsWith('/api/'),`Unmocked API ${url.pathname}`)
@@ -188,6 +219,14 @@ try{
   assert.equal(await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).inputValue(),'')
   const cnabButton=cnab.getByRole('button',{name:'Baixar CNAB Banco Inter'})
   assert.equal(await cnabButton.isDisabled(),true)
+  page.once('dialog',dialog=>{assert.match(dialog.message(),/NAO IMPORTAR NO BANCO/);return dialog.accept()})
+  const reviewDraft=(await download(page,cnab.getByRole('button',{name:'Baixar rascunho CNAB (nao bancario)',exact:true}))).toString()
+  assert.ok(reviewDraft.startsWith('RASCUNHO CNAB - NAO IMPORTAR NO BANCO'))
+  const draftRecords=reviewDraft.split('\r\n').slice(reviewDraft.split('\r\n').findIndex(line=>line.startsWith('--- REGISTROS'))+1,-1)
+  assert.equal(draftRecords.length,6);assert.ok(draftRecords.every(line=>line.length===240))
+  assert.equal(draftRecords[2].slice(93,101),' '.repeat(8));assert.equal(draftRecords[3].slice(14,32),' '.repeat(18))
+  assert.equal(draftRecords[3].slice(127,226),' '.repeat(99));assert.equal(draftRecords[2].slice(119,134),'000000000000092')
+  assert.equal(await cnabButton.isDisabled(),true)
   await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).fill('52998224725')
   if (!await cnab.getByLabel('CPF/CNPJ do titular',{exact:true}).isVisible()) await cnab.getByText('Dados do beneficiário',{exact:true}).click()
   await cnab.getByLabel('Data de pagamento',{exact:true}).fill('2026-12-17')
@@ -252,6 +291,103 @@ try{
   assert.equal(review.state.writes.length,0);assert.equal(review.state.sends.length,0)
   assert.deepEqual(review.state.errors,[]);assert.deepEqual(review.state.records,[stored])
   await review.context.close()
+  const outbound=structuredClone(stored)
+  outbound.contacts.find(contact=>contact.smart==='Smart B').email='b@example.invalid'
+  const extra=structuredClone(outbound.rows.find(row=>row.kind==='marketplace'&&row.validity==='valid'))
+  Object.assign(extra,{id:crypto.randomUUID(),smart:'Smart C',code:'AB123456780BR',originalCode:'AB123456780BR'})
+  extra.values[4]=extra.smart;extra.values[5]=extra.code
+  outbound.rows.push(extra);outbound.contacts.push({smart:'Smart C',email:'c@example.invalid',responsible:'Pessoa C',registrationId:null})
+  const editor=await fixture({admin:true,source:[outbound]})
+  await editor.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+  await editor.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(outbound.id)
+  const panel=editor.page.getByRole('region',{name:'Enviar fechamento por e-mail',exact:true})
+  await panel.getByLabel('Assunto Mais Envios',{exact:true}).fill('Novo fechamento - {periodo}')
+  await panel.getByLabel('Texto Mais Envios',{exact:true}).fill('Texto editado para {periodo}.\nFavor conferir o PDF.')
+  const edited={subject:`Novo fechamento - ${outbound.period}`,body:`Texto editado para ${outbound.period}.\nFavor conferir o PDF.`}
+  for(const name of['Verificar conexao','Enviar teste','Salvar modelo','Baixar rascunhos Outlook','Enviar e-mails']) assert.equal(await panel.getByRole('button',{name,exact:true}).isVisible(),true)
+  await panel.getByRole('button',{name:'Salvar modelo',exact:true}).click()
+  await editor.page.getByRole('status').filter({hasText:'Modelo Mais Envios salvo.'}).waitFor()
+  assert.equal(editor.state.sends.length,0)
+  await editor.page.reload();await editor.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(outbound.id)
+  await panel.getByRole('button',{name:'Salvar modelo',exact:true}).waitFor()
+  await editor.page.waitForFunction(()=>document.querySelector('[aria-label="Assunto Mais Envios"]')?.value==='Novo fechamento - {periodo}')
+  assert.equal(await panel.getByLabel('Texto Mais Envios',{exact:true}).inputValue(),'Texto editado para {periodo}.\nFavor conferir o PDF.')
+  editor.state.failTemplate=true
+  await panel.getByRole('button',{name:'Salvar modelo',exact:true}).click()
+  await editor.page.getByRole('alert').filter({hasText:'Falha sintetica ao salvar modelo'}).waitFor()
+  editor.state.failTemplate=false
+  await panel.getByRole('button',{name:'Verificar conexao',exact:true}).click()
+  await editor.page.getByRole('status').filter({hasText:'Conexao verificada.'}).waitFor()
+  assert.equal(editor.state.sends.length,0);assert.equal(editor.state.reviews.length,0)
+  editor.page.once('dialog',dialog=>dialog.dismiss())
+  await panel.getByRole('button',{name:'Enviar teste',exact:true}).click()
+  assert.equal(editor.state.reviews.length,0)
+  editor.page.once('dialog',dialog=>{assert.match(dialog.message(),/financeiro@example.invalid/);assert.match(dialog.message(),/Nenhum cliente/);return dialog.accept()})
+  await panel.getByRole('button',{name:'Enviar teste',exact:true}).click()
+  await editor.page.getByRole('status').filter({hasText:'Teste aceito pelo provedor'}).waitFor()
+  assert.equal(editor.state.reviews.length,1);assert.equal(editor.state.sends.length,0);assert.equal(editor.state.logs.length,0)
+  assert.equal(editor.state.reviews[0].subject,edited.subject);assert.equal(editor.state.reviews[0].body,edited.body)
+  const editedDraft=await download(editor.page,editor.page.getByRole('button',{name:'Rascunho Smart A',exact:true}))
+  assert.ok(editedDraft.toString().includes(Buffer.from(edited.subject).toString('base64')))
+  assert.ok(editedDraft.toString().includes(Buffer.from(edited.body).toString('base64')))
+  await panel.getByLabel('Selecionar e-mail Smart A',{exact:true}).check()
+  await panel.getByLabel('Selecionar e-mail Smart B',{exact:true}).check()
+  const outlookZip=new PizZip(await download(editor.page,panel.getByRole('button',{name:'Baixar rascunhos Outlook',exact:true})))
+  assert.equal(Object.keys(outlookZip.files).length,2)
+  Object.values(outlookZip.files).forEach(file=>{assert.ok(file.asText().includes(Buffer.from(edited.subject).toString('base64')));assert.ok(file.asText().includes('application/pdf'))})
+  assert.equal(editor.state.sends.length,0)
+  editor.state.testRecipient='admin-only@example.invalid'
+  await panel.getByRole('button',{name:'Enviar e-mails',exact:true}).click()
+  await editor.page.getByRole('alert').filter({hasText:'MAIL_TEST_RECIPIENT'}).waitFor()
+  assert.equal(editor.state.sends.length,0);editor.state.testRecipient=null
+  const cancelledBatch=editor.page.waitForEvent('dialog')
+  await panel.getByRole('button',{name:'Enviar e-mails',exact:true}).click()
+  await (await cancelledBatch).dismiss()
+  assert.equal(editor.state.sends.length,0)
+  editor.page.once('dialog',dialog=>{
+    assert.match(dialog.message(),/Smart A: a@example.invalid/);assert.match(dialog.message(),/Smart B: b@example.invalid/)
+    assert.ok(!dialog.message().includes('c@example.invalid'));assert.ok(dialog.message().includes(edited.subject))
+    return dialog.accept()
+  })
+  await panel.getByRole('button',{name:'Enviar e-mails',exact:true}).click()
+  await editor.page.getByRole('status').filter({hasText:'2 e-mail(s) aceito(s)'}).waitFor()
+  assert.deepEqual(editor.state.sends.map(row=>row.smart),['Smart A','Smart B'])
+  for(const sent of editor.state.sends){assert.equal(sent.subject,edited.subject);assert.equal(sent.body,edited.body)}
+  assert.equal(await panel.getByLabel('Selecionar e-mail Smart A',{exact:true}).isDisabled(),true)
+  assert.equal(await panel.getByLabel('Selecionar e-mail Smart C',{exact:true}).isEnabled(),true)
+  assert.deepEqual(editor.state.records,[outbound]);assert.equal(editor.state.writes.length,0);assert.deepEqual(editor.state.errors,[])
+  await editor.page.screenshot({path:`output/screenshots/email-operational-desktop.png`.replace('output',output),fullPage:true})
+  await editor.context.close()
+  const mobileEditor=await fixture({mobile:true,admin:true,source:[outbound]})
+  await mobileEditor.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`)
+  await mobileEditor.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(outbound.id)
+  const mobilePanel=mobileEditor.page.getByRole('region',{name:'Enviar fechamento por e-mail',exact:true})
+  await mobilePanel.getByLabel('Assunto Mais Envios',{exact:true}).fill('Teste em celular')
+  await mobilePanel.getByRole('button',{name:'Salvar modelo',exact:true}).click()
+  await mobileEditor.page.getByRole('status').filter({hasText:'Modelo Mais Envios salvo.'}).waitFor()
+  await mobileEditor.page.reload();await mobileEditor.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(outbound.id)
+  await mobileEditor.page.waitForFunction(()=>document.querySelector('[aria-label="Assunto Mais Envios"]')?.value==='Teste em celular')
+  await mobilePanel.getByLabel('Selecionar e-mail Smart A',{exact:true}).check()
+  assert.equal(await mobilePanel.getByRole('button',{name:'Enviar e-mails',exact:true}).isEnabled(),true)
+  assert.ok(await mobileEditor.page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1))
+  await mobilePanel.screenshot({path:`output/screenshots/email-operational-mobile.png`.replace('output',output)})
+  assert.deepEqual(mobileEditor.state.errors,[]);assert.equal(mobileEditor.state.sends.length,0)
+  await mobileEditor.context.close()
+  const partial=await fixture({source:[outbound]})
+  partial.state.failSmart='Smart B'
+  await partial.page.goto(`${origin}/financeiro/mais-envios/pagamento-detalhes`)
+  await partial.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(outbound.id)
+  const partialPanel=partial.page.getByRole('region',{name:'Enviar fechamento por e-mail',exact:true})
+  await partialPanel.getByLabel('Selecionar todos os aptos',{exact:true}).check()
+  partial.page.once('dialog',dialog=>dialog.accept())
+  await partialPanel.getByRole('button',{name:'Enviar e-mails',exact:true}).click()
+  await partial.page.getByRole('alert').filter({hasText:'Lote interrompido: 1 de 3'}).waitFor()
+  assert.deepEqual(partial.state.sends.map(row=>row.smart),['Smart A','Smart B'])
+  assert.equal(await partialPanel.getByLabel('Selecionar e-mail Smart B',{exact:true}).isDisabled(),true)
+  assert.equal(await partialPanel.getByLabel('Selecionar e-mail Smart C',{exact:true}).isEnabled(),true)
+  assert.equal(await partialPanel.getByRole('button',{name:'Enviar teste',exact:true}).count(),0)
+  assert.deepEqual(partial.state.errors,[]);assert.deepEqual(partial.state.records,[outbound])
+  await partial.context.close()
   for(const mobile of[true,false]){
     const viewer=await fixture({mobile,manage:false,source:[stored]})
     await viewer.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await viewer.page.getByLabel('Fechamento salvo',{exact:true}).selectOption(stored.id)
@@ -278,7 +414,7 @@ try{
   const inactive=await fixture({active:false})
   await inactive.page.goto(`${origin}/financeiro/mais-envios/pagamento-total`);await inactive.page.getByRole('heading',{name:'Acesso restrito',exact:true}).waitFor()
   assert.deepEqual(inactive.state.errors,[]);await inactive.context.close()
-  console.log('PASS real App Mais Envios: CSV/manual review/code correction, per-Smart summary, literal XLSX, rendered A4/yellow PDF, ZIP/EML, lost-response recovery, immutable contacts, send-once UI, cross-period duplicate, readonly desktop/mobile and inactive identity; no real writes or emails.')
+  console.log('PASS built App Mais Envios: editable saved closing, model persistence on desktop/mobile, edited EML/ZIP and selected-client sends, cancelled batches, administrative sample, test-recipient restriction, uncertain batch stop, valid/draft CNAB downloads; preserved CSV/PDF/XLSX, immutable snapshots, recipients, permissions and send-once behavior. No real writes, payments or emails.')
 }catch(error){
   for(const{page,state}of diagnostics.filter(({page})=>!page.isClosed())){console.error(JSON.stringify({errors:state.errors,writes:state.writes.length,sends:state.sends.length}),await page.locator('body').innerText());await page.screenshot({path:`output/screenshots/failure.png`.replace('output',output),fullPage:true})}
   throw error

@@ -25,7 +25,7 @@ export const safeFileName = (value: string) =>
     .replace(/[^a-zA-Z0-9._-]+/g, "_")
     .replace(/^_+|_+$/g, "");
 
-export function downloadOutlookDraft({
+export function createOutlookDraft({
   to,
   subject,
   body,
@@ -40,7 +40,7 @@ export function downloadOutlookDraft({
 }) {
   const boundary = `movidos-${crypto.randomUUID()}`;
   const pdfBytes = new Uint8Array(pdf.output("arraybuffer"));
-  const eml = [
+  return [
     "X-Unsent: 1",
     `To: ${to.replace(/[\r\n]/g, "")}`,
     `Subject: ${encodedHeader(subject)}`,
@@ -61,9 +61,13 @@ export function downloadOutlookDraft({
     `--${boundary}--`,
     "",
   ].join("\r\n");
+}
+
+export function downloadOutlookDraft(options: Parameters<typeof createOutlookDraft>[0]) {
+  const eml = createOutlookDraft(options);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([eml], { type: "message/rfc822" }));
-  link.download = `${attachmentName.replace(/\.pdf$/i, "")}.eml`;
+  link.download = `${options.attachmentName.replace(/\.pdf$/i, "")}.eml`;
   document.body.appendChild(link);
   link.click();
   link.remove();
