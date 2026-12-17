@@ -1,3 +1,15 @@
+## Siglas repetidas no cadastro de Drop (17/12/2026)
+
+Apos backup, executar **somente** [20261217180000_allow_repeated_drop_codes.sql](migrations/20261217180000_allow_repeated_drop_codes.sql) na base atualizada. Esta correcao muda a regra anterior: a sigla do Drop pode se repetir, inclusive no mesmo parceiro/municipio, com datas sobrepostas ou nao preenchidas e em qualquer status valido. Permite criar outro ponto, renomear cadastros existentes e alternar ATIVO, ATIVO - AG. INSUMOS e EXCLUIDO sem a trava de sigla. Vale tambem para registros antigos com tipo vazio.
+
+Nao e uma concessao de acesso: somente quem ja tem permissao para criar/editar continua podendo salvar. Last Mile, pre-cadastro, motivo de exclusao e validacao de fim anterior ao inicio mantem suas protecoes. Nenhum registro, ID, data, contrato, pagamento ou historico e unido, transferido ou alterado pela migracao. O SQL pode ser repetido e nao exige reset de permissoes nem reimportacao de dados.
+
+O financeiro continua exigindo identificacao segura do responsavel: siglas repetidas nao autorizam escolher arbitrariamente um beneficiario. Datas ambiguas seguem as regras existentes de bloqueio ou confirmacao explicita, quando houver um unico ATIVO elegivel. Fechamentos e pagamentos anteriores permanecem vinculados aos seus IDs/snapshots. Para substituir um ponto, criar outro cadastro; renomear nao transfere o historico.
+
+Esta migracao substitui **somente no cadastro de Drop** a exigencia de intervalos sem sobreposicao mencionada nas instrucoes anteriores. Nao reaplicar migracoes antigas de duplicidade depois dela. O assistente nao executou SQL nem modificou cadastros em producao.
+
+Validacao: `node --test tests/operation-deactivation.test.mjs tests/financial.test.mjs`. Os testes reproduzem o bloqueio anterior, exercitam gravacoes reais no PostgreSQL local e conferem IDs, historico, repeticao, datas invalidas, Last Mile e permissoes. O caso opcional de navegador usa `DROP_CODES_BASE_URL` apontando para um preview local do App compilado: reproduz o erro no formulario e valida salvar, recarregar, excluir e reativar depois do SQL, com banco local e rede externa interceptada.
+
 ## Retidos e sem movimentacao - Last Mile Varzea (17/12/2026)
 
 Na base ja atualizada, fazer backup e executar **somente** [20261217110000_last_mile_retained.sql](migrations/20261217110000_last_mile_retained.sql), antes do deploy. Requer a autoridade de permissoes por tela existente. Nao reaplicar reset de acessos, schema ou importacoes antigas. A migracao cria uma lista vazia compartilhada e historico imutavel; pode ser repetida sem apagar os dados. Nao foi aplicada em producao pelo assistente.
