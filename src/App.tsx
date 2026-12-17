@@ -51,6 +51,7 @@ const LastMileClosing = lazy(() => import("./LastMileClosing"));
 const SlaIndicators = lazy(() => import("./SlaIndicators"));
 const JtDispatch = lazy(() => import("./JtDispatch"));
 const JtMonitoring = lazy(() => import("./JtMonitoring"));
+const LastMileRetained = lazy(() => import("./LastMileRetained"));
 const JtTickets = lazy(() => import("./JtTickets"));
 
 type Drop = {
@@ -1188,6 +1189,7 @@ function App() {
         <Route path="/financeiro/jt/extravios" element={<Guard permission="financeiro_view"><FinanceiroVisuais kind="losses" scope="jt" /></Guard>} />
         <Route path="/financeiro/jt/tickets" element={<Navigate to="/last-mile-varzea/tickets" replace />} />
         <Route path="/last-mile-varzea/tickets" element={<Guard permission="last_mile_tickets_access"><JtTickets /></Guard>} />
+        <Route path="/last-mile-varzea/retidos-sem-movimentacao" element={<LastMileRetained />} />
         <Route
           path="/financeiro"
           element={
@@ -1305,6 +1307,7 @@ function SecureLayoutInner({
     "/financeiro/jt/pagamento-detalhes": "J&T - Pagamento Detalhes",
     "/financeiro/jt/extravios": "J&T - Extravios",
     "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
+    "/last-mile-varzea/retidos-sem-movimentacao": "Retidos e sem movimentação",
     "/last-mile-varzea/fechamento-quinzenal": "Last Mile Várzea - Fechamento quinzenal",
     "/last-mile-varzea/importar-motoristas": "Last Mile Várzea - Importar motoristas",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
