@@ -1,3 +1,20 @@
+## Retidos e sem movimentacao - Last Mile Varzea (17/12/2026)
+
+Na base ja atualizada, fazer backup e executar **somente** [20261217110000_last_mile_retained.sql](migrations/20261217110000_last_mile_retained.sql), antes do deploy. Requer a autoridade de permissoes por tela existente. Nao reaplicar reset de acessos, schema ou importacoes antigas. A migracao cria uma lista vazia compartilhada e historico imutavel; pode ser repetida sem apagar os dados. Nao foi aplicada em producao pelo assistente.
+
+Abrir **Last Mile Varzea > Retidos e sem movimentacao**. Fabio e Talita mantem o acesso administrativo; para outras pessoas, conceder especificamente essa nova tela em **Configuracoes**. Essa concessao nao libera Financeiro nem Cadastros.
+
+1. Selecionar **Importar relatorios JMS** e escolher juntos os relatorios completos das categorias desejadas. O XLSM recebido e apenas referencia: seu historico nao e importado e nenhuma macro e executada.
+2. Conferir categorias e contagens na previa, marcar a confirmacao de relatorios completos e confirmar a importacao. So entra F VZPA-SP; novas remessas precisam de pelo menos quatro dias. Existentes atualizam dias e status mesmo abaixo de quatro, preservando data, problema, responsavel e tratativas originais. Retido tem prioridade sobre Sem movimentacao; dentro da categoria prevalece o maior numero de dias.
+3. **Tratar** salva tratativas e analise no sistema, disponiveis depois de fechar e para os demais usuarios autorizados. O historico mostra versoes anteriores, autor e data. Conflito ou resposta perdida exige atualizar a lista e conferir o que ficou salvo antes de repetir.
+4. **Exportar sem analise** consulta novamente o banco e gera XLSX sem macros, com as nove colunas originais, datas e tratativas amarelas. Inclui todas as remessas sem analise, independentemente dos filtros da tela.
+
+**Nao importar listas parciais:** os ausentes das categorias importadas recebem a mensagem automatica de saida na analise, substituindo a analise atual como no botao original. A versao anterior fica no historico; nenhuma remessa e apagada. Categorias nao importadas permanecem intactas. Ao retornar, apenas a mensagem automatica e limpa. Linhas com dias invalidos sao informadas e contam como presentes, sem atualizar valores.
+
+Limites por lote: 20 arquivos, 80 MB no total, 40 MB por arquivo e 20 mil linhas de origem. Nao dividir a mesma categoria em importacoes parciais para contornar limites. A identificacao usa nome da aba, cabecalho especializado, nome do arquivo e cores estaticas de XLSX/XLSM, nessa ordem. Cor condicional no cabecalho ou XLS ambiguo exige identificar a aba como Retidos ou Sem movimentacao; o sistema nao adivinha a categoria. Numeros de remessa longos precisam estar como texto na origem para preservar a precisao.
+
+Validacao local: `node --test tests/last-mile-retained.test.mjs tests/screen-permissions.test.mjs`. O teste privado opcional usa `RETAINED_REFERENCE_WORKBOOK` somente para comparar cabecalhos e confirmar a rejeicao do historico. Depois de `npm run build`, iniciar preview em 127.0.0.1:5187 e executar `node tests/last-mile-retained-browser.mjs`: navegador com PostgreSQL local e rede externa interceptada, sem dados reais, e-mails ou pagamentos.
+
 ## Correcao de quantidade Mais Envios e substituicao de ponto (16/12/2026)
 
 Na base ja atualizada, fazer backup e executar **somente os dois SQLs novos**, nesta ordem, antes do deploy:

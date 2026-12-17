@@ -96,6 +96,7 @@ for(const existingPostalHistory of [false,true]) test(`SQL reset, RLS and define
       await db.exec('alter table held_routes rename to shared_delivery_routes; alter table held_intake rename to financial_invoice_intake')
     }
     await db.exec(migration)
+    await db.exec(await readFile('supabase/migrations/20261217110000_last_mile_retained.sql','utf8'))
     assert.equal((await db.query('select count(*) from route_postal_changes')).rows[0].count,existingPostalHistory?1:0)
     assert.deepEqual((await db.query('select role from user_profiles order by id')).rows.map(r=>r.role),['admin','operador','operador'])
     const ruleRows=(await db.query('select * from screen_permission_rules()')).rows

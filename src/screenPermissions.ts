@@ -10,6 +10,7 @@ export const screenLabels: Record<string, string> = {
   '/last-mile-varzea/importar-motoristas': 'Last Mile Várzea - Importar motoristas',
   '/last-mile-varzea/fechamento-quinzenal': 'Last Mile Várzea - Fechamento quinzenal',
   '/last-mile-varzea/tickets': 'Last Mile Várzea - Tickets',
+  '/last-mile-varzea/retidos-sem-movimentacao': 'Last Mile Várzea - Retidos e sem movimentação',
   '/financeiro/jt/indicadores': 'Last Mile Várzea - Indicadores SLA',
   '/financeiro/jt/expedicao': 'Last Mile Várzea - Fim de expedição',
   '/financeiro/jt/monitoramento': 'Last Mile Várzea - Monitoramento',
@@ -75,6 +76,7 @@ export const screenCapabilities: Record<string, readonly string[]> = {
   '/last-mile-varzea/importar-motoristas': ['cadastros_view', 'cadastros_create'],
   '/last-mile-varzea/fechamento-quinzenal': [...finance, 'cadastros_view'],
   '/last-mile-varzea/tickets': ['last_mile_tickets_access'],
+  '/last-mile-varzea/retidos-sem-movimentacao': [],
   '/financeiro/jt/indicadores': finance,
   '/financeiro/jt/expedicao': finance,
   '/financeiro/jt/monitoramento': finance,
@@ -154,6 +156,7 @@ export const operationMenu: MenuEntry[] = [
   ] },
   { label: 'Last Mile Várzea', children: [
     { label: 'Motoristas', path: '/cadastros/last-mile' }, { label: 'Tickets', path: '/last-mile-varzea/tickets' },
+    { label: 'Retidos e sem movimentação', path: '/last-mile-varzea/retidos-sem-movimentacao' },
     { label: 'Indicadores SLA', path: '/financeiro/jt/indicadores' }, { label: 'Fim de expedição', path: '/financeiro/jt/expedicao' },
     { label: 'Monitoramento de entregas', path: '/financeiro/jt/monitoramento' }, { label: 'Leitor de etiquetas', path: '/leitor-etiquetas' },
     { label: 'Importar roteiro', path: '/rotas-compartilhadas' }, { label: 'Rotas de entrega', path: '/rotas-entrega' },
