@@ -34,6 +34,7 @@ test('review PDF compression keeps all pages and text while fitting the mail att
 test('administrative review sends actual PDFs and an explicitly non-bank draft without modifying client recipients',async()=>{
   const originalFetch=globalThis.fetch,originalEnv={...process.env}
   Object.assign(process.env,{SUPABASE_URL:'https://review.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'local',MAIL_PROVIDER:'microsoft365',MAIL_FROM:'sender@example.invalid',MAIL_MS_TENANT_ID:'local',MAIL_MS_CLIENT_ID:'local',MAIL_MS_CLIENT_SECRET:'local'})
+  Object.assign(process.env,{MAIS_ENVIOS_RECEIVING_CNPJ:'12.345.678/0001-95',MAIS_ENVIOS_RECEIVING_HOLDER:'Beneficiario de teste'})
   delete process.env.MAIL_TEST_RECIPIENT
   const closingId='22222222-2222-4222-8222-222222222222'
   const market=(smart,code)=>({id:crypto.randomUUID(),kind:'marketplace',period:'Novembro/2026',values:['001','Cliente ficticio','','',smart,code,'Loja','2026-11-01'],originalCode:code,code,smart,createdAt:'2026-11-01',valueCents:0,validity:'valid',manual:null})
@@ -84,6 +85,8 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
   }
   try{
     role='operador';assert.equal((await invoke()).status,403);role='admin'
+    assert.deepEqual(await invoke({mode:'collection-pix'}), {status:200,payload:{cnpj:'12.345.678/0001-95',holder:'Beneficiario de teste'}})
+    active=false;assert.equal((await invoke({mode:'collection-pix'})).status,403);active=true
     active=false;assert.equal((await invoke()).status,403);active=true
     assert.equal((await invoke({confirmReview:false})).status,400)
     assert.equal((await invoke({mode:'other'})).status,400)
@@ -115,7 +118,12 @@ test('administrative review sends actual PDFs and an explicitly non-bank draft w
       assert.equal(bytes.subarray(0,5).toString(),'%PDF-')
       const loading=getDocument({data:new Uint8Array(bytes),useSystemFonts:true})
       const pdf=await loading.promise
-      try { assert.ok((await(await pdf.getPage(1)).getTextContent()).items.map(item=>item.str).join(' ').includes(`Smart ${'ABC'[index]}`)) }
+      try {
+        const text=(await(await pdf.getPage(1)).getTextContent()).items.map(item=>item.str).join(' ')
+        assert.ok(text.includes(`Smart ${'ABC'[index]}`))
+        assert.equal(text.includes('PIX para pagamento: 12.345.678/0001-95'), index===2)
+        assert.equal(text.includes('Beneficiario de teste'), index===2)
+      }
       finally { await loading.destroy() }
     }
     const attachment=sent.attachments[3]

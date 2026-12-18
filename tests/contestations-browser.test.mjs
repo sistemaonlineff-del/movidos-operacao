@@ -6,10 +6,13 @@ import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import PizZip from 'pizzip'
-import Papa from 'papaparse'
+import XLSX from 'xlsx'
 
 test('public form uploads evidence directly, then private finance reviews without changing amounts', async () => {
   const period = '22222222-2222-4222-8222-222222222222'
+  const secondPeriod = '55555555-5555-4555-8555-555555555555'
+  const historical = { id: '66666666-6666-4666-8666-666666666666', financial_period_id: null, jt_financial_period_id: secondPeriod, partner: 'jt',
+    drop_name: 'DRP-B', responsible: 'Synthetic', period_label: '35. 1Q', identifiers: ['=1+1'], observation: '', files: [], status: 'pending', created_at: '2026-12-01T12:00:00Z' }
   const storage = new Map(), apiCalls = []
   let record = null, downloaded = false
   const environment = { ...process.env }, originalFetch = globalThis.fetch
@@ -30,17 +33,19 @@ test('public form uploads evidence directly, then private finance reviews withou
     const url = new URL(typeof input === 'string' ? input : input.url ?? String(input))
     assert.equal(url.hostname, 'synthetic-contest.supabase.co')
     if (url.pathname === '/auth/v1/user') return Response.json({ id: '33333333-3333-4333-8333-333333333333' })
-    if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role: 'admin', is_active: true }])
-    if (url.pathname.endsWith('/financial_periods')) return Response.json(url.searchParams.has('id')
-      ? [{ id: period, label: '35. 1Q', partner: 'Private Partner', financial_view_id: null }]
-      : [{ id: period, label: '35. 1Q', partner: 'Private Partner', financial_view_id: null },
-        { id: '55555555-5555-4555-8555-555555555555', label: '35. 1Q', partner: 'Other Private Name', financial_view_id: null }])
-    if (url.pathname.endsWith('/financial_views')) return Response.json([])
+    if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role: 'operator', is_active: true }])
+    if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ screen_access_version: 2, screen_access: { '/financeiro/contestacoes': true } }])
+    if (url.pathname.endsWith('/financial_contestation_open_periods')) return Response.json([{ partner: 'imile', period_id: period }])
+    if (url.pathname.endsWith('/financial_contestation_period_catalog')) return Response.json([
+      { id: period, label: '35. 1Q', partner: 'imile' }, { id: secondPeriod, label: '35. 1Q', partner: 'jt' },
+    ].filter(entry => !url.searchParams.has('id') || url.searchParams.get('id').includes(entry.id)))
+    if (url.pathname.endsWith('/financial_contestation_history_periods')) return Response.json([{ label: '35. 1Q' }])
     if (url.pathname.endsWith('/rpc/reserve_financial_contestation')) return Response.json(true)
     if (url.pathname.endsWith('/financial_contestations')) {
       if (init?.method === 'POST') { record = { status: 'uploading', created_at: new Date().toISOString(), ...JSON.parse(init.body) }; return Response.json(record) }
       if (init?.method === 'PATCH') { Object.assign(record, JSON.parse(init.body)); return Response.json([record]) }
-      return Response.json(record ? [record] : [])
+      if (url.searchParams.has('id')) return Response.json(record && url.searchParams.get('id') === `eq.${record.id}` ? [record] : [])
+      return Response.json([record, historical].filter(entry => entry && (!url.searchParams.has('partner') || url.searchParams.get('partner') === `eq.${entry.partner}`)))
     }
     if (url.pathname.includes('/storage/v1/object/upload/sign/')) return Response.json({ url: '/signed?token=test-token' })
     if (url.pathname.includes('/storage/v1/object/sign/')) { downloaded = true; return Response.json({ signedURL: '/private-download?token=test-token' }) }
@@ -90,12 +95,11 @@ test('public form uploads evidence directly, then private finance reviews withou
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto(`${base}/contestar-fechamento`)
-    await page.getByLabel('Fechamento').locator('option').nth(1).waitFor({ state: 'attached' })
-    assert.deepEqual(await page.getByLabel('Fechamento').locator('option').allTextContents(), ['Selecione o período', '35. 1Q'])
+    await page.goto(`${base}/contestar-fechamento?partner=imile`)
+    await page.getByText('Fechamento: 35. 1Q').waitFor()
+    assert.equal(await page.locator('select').count(), 0, 'the fixed partner link locks the assigned period')
     await page.getByLabel('Sigla do DROP').fill('DRP')
     await page.getByLabel('Nome do responsável').fill('Maria')
-    await page.getByLabel('Fechamento').selectOption(period)
     const file = Buffer.from('%PDF-1.7\nSynthetic evidence\n%%EOF')
     const firstVideo = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisomSynthetic video WB1')])
     const secondVideo = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisomSynthetic video SACA2')])
@@ -123,9 +127,9 @@ test('public form uploads evidence directly, then private finance reviews withou
     assert.equal(apiCalls.filter(call => call.mode === 'reserve').length, 0)
     await page.getByLabel('Waybill ou saca 3', { exact: true }).fill('SEM-ARQUIVO')
     await page.getByLabel('Observação do pacote/saca 3', { exact: true }).fill('Sem vídeo disponível')
-    await page.getByLabel('Comprovantes do pacote/saca 3', { exact: true }).setInputFiles(Array.from({ length: 3 }, (_, index) => ({ name: `extra-${index}.pdf`, mimeType: 'application/pdf', buffer: file })))
-    await page.getByRole('button', { name: 'Enviar contestação' }).click()
-    await page.getByRole('alert').filter({ hasText: /até 5 arquivos no total/ }).waitFor()
+    await page.getByLabel('Comprovantes do pacote/saca 3', { exact: true }).setInputFiles(Array.from({ length: 8 }, (_, index) => ({ name: `extra-${index}.pdf`, mimeType: 'application/pdf', buffer: file })))
+    await page.getByText(/Selecionados: 11 de 10/).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Enviar contestação' }).isDisabled(), true)
     assert.equal(apiCalls.filter(call => call.mode === 'reserve').length, 0)
     await page.getByLabel('Comprovantes do pacote/saca 3', { exact: true }).setInputFiles([])
     for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -148,26 +152,39 @@ test('public form uploads evidence directly, then private finance reviews withou
     assert.equal(storage.size, 3)
     assert.ok(apiCalls.every(call => call.size < 65536), 'evidence never passes through API')
     await page.goto(`${base}/financeiro/contestacoes`)
-    await page.getByText('Waybills/sacas: WB1, SACA2, SEM-ARQUIVO').waitFor()
+    await page.getByLabel('Período', { exact: true }).selectOption('35. 1Q')
+    await page.getByRole('rowheader', { name: 'DRP-B', exact: true }).waitFor()
+    await page.getByLabel('Parceiro', { exact: true }).selectOption('imile')
+    await page.getByRole('rowheader', { name: 'DRP', exact: true }).waitFor()
+    assert.equal(await page.getByRole('rowheader', { name: 'DRP-B', exact: true }).count(), 0)
+    await page.getByRole('button', { name: 'Expandir DRP', exact: true }).click()
     const firstGroup = page.locator('.contestation-evidence').filter({ has: page.getByRole('heading', { name: 'Waybill/saca: WB1', exact: true }) })
     await firstGroup.getByText('Observação deste pacote/saca: Vídeo da primeira entrega').waitFor()
-    assert.equal(await firstGroup.getByRole('button').count(), 2)
+    assert.equal(await firstGroup.getByRole('button').count(), 3)
     const secondGroup = page.locator('.contestation-evidence').filter({ has: page.getByRole('heading', { name: 'Waybill/saca: SACA2', exact: true }) })
     await secondGroup.getByText('Observação deste pacote/saca: Saca devolvida ao remetente').waitFor()
-    assert.equal(await secondGroup.getByRole('button').count(), 1)
-    await page.reload()
+    assert.equal(await secondGroup.getByRole('button').count(), 2)
+    await firstGroup.getByRole('button', { name: 'Ver vídeo: video.mp4' }).click()
+    await firstGroup.locator('video[src^="blob:"]').waitFor()
+    assert.equal(await firstGroup.locator('video').getAttribute('controls'), '')
+    await firstGroup.getByRole('button', { name: 'Fechar vídeo' }).click()
+    assert.equal(await firstGroup.locator('video').count(), 0)
     await page.getByText('Observação deste pacote/saca: Sem vídeo disponível').waitFor()
-    await page.getByLabel('DROP para exportar').selectOption('DRP')
-    await page.getByLabel('Período para exportar').selectOption(period)
-    const csvDownload = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Baixar planilha CSV' }).click()
-    const csvFile = await csvDownload
-    const csv = Papa.parse(await readFile(await csvFile.path(), 'utf8'), { header: true, delimiter: ';', skipEmptyLines: true }).data
-    assert.deepEqual(csv.map(row => [row['Waybill ou saca'], row['Observações do Waybill/saca']]), [
+    const xlsxDownload = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Baixar XLSX consolidado do período' }).click()
+    const xlsxFile = await xlsxDownload
+    assert.match(xlsxFile.suggestedFilename(), /\.xlsx$/)
+    const workbook = XLSX.read(await readFile(await xlsxFile.path()))
+    const sheet = workbook.Sheets[workbook.SheetNames[0]]
+    const rows = XLSX.utils.sheet_to_json(sheet)
+    assert.deepEqual(rows.filter(row => row.DROP === 'DRP').map(row => [row['Waybill ou saca'], row['Observações do Waybill/saca']]), [
       ['WB1', 'Vídeo da primeira entrega'], ['WB1', 'Vídeo da primeira entrega'], ['SACA2', 'Saca devolvida ao remetente'], ['SEM-ARQUIVO', 'Sem vídeo disponível'],
     ])
+    assert.equal(rows.find(row => row.DROP === 'DRP-B').Parceiro, 'J&T')
+    assert.equal(rows.find(row => row.DROP === 'DRP-B')['Waybill ou saca'], '=1+1')
+    assert.ok(Object.values(sheet).every(cell => !cell?.f), 'XLSX cells are text, not formulas')
     const zipDownload = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Baixar ZIP com arquivos e planilha' }).click()
+    await page.getByRole('button', { name: 'Baixar ZIP com comprovantes e planilha' }).click()
     const zipArtifact = await zipDownload
     const archive = new PizZip(await readFile(await zipArtifact.path()))
     assert.match(Object.keys(archive.files).find(name => name.endsWith('_prova.pdf')), /^DRP_WB1_/)
@@ -190,6 +207,8 @@ test('public form uploads evidence directly, then private finance reviews withou
     delete record.identifier_observations
     delete record.files[1].identifier
     await page.goto(`${base}/financeiro/contestacoes`)
+    await page.getByLabel('Período', { exact: true }).selectOption('35. 1Q')
+    await page.getByRole('button', { name: 'Expandir DRP', exact: true }).click()
     await page.getByRole('heading', { name: 'Arquivos sem código informado' }).waitFor()
     assert.equal(await page.getByText(/Observação deste pacote\/saca:/).count(), 0)
     await page.getByText('Observações do DROP: Conferir todas as evidências').waitFor()

@@ -23,3 +23,6 @@
 .mef-cnab{margin-bottom:16px}.mef-cnab h2{margin:0}.mef-cnab .mef-cnab-review{display:flex;align-items:flex-start;gap:8px}.mef-cnab input[type="checkbox"]{margin:2px 0 0}.mef-cnab input[type="date"]{width:max-content}.mef-cnab fieldset p{margin:8px 0}
 .mef-email .mef-mail-choice{display:flex;align-items:flex-start;gap:8px;margin-top:12px;overflow-wrap:anywhere}.mef-mail-choice input[type="checkbox"]{width:auto;flex:none;margin:2px 0 0}.mef-email.card{padding:20px}.mef-email.card .mef-contact-grid>div{min-width:0;overflow-wrap:anywhere}
 @media(max-width:600px){.mef-heading h1{font-size:22px}.mef-import>label,.mef-toolbar>label{flex:1 1 200px}.mef-import input,.mef-toolbar select{width:100%;max-width:100%}.mef-tabs{gap:16px}.mef-tabs a{font-size:14px}}
+.mef-direction{display:inline-block;border-radius:6px;padding:4px 6px;font-weight:650;color:#234635;background:#d9f3e5}
+.mef-direction[data-direction="Smart paga para +Envios"]{color:#712f0d;background:#ffead0}
+.mef-direction[data-direction="+Envios paga para Smart"]{color:#214984;background:#dcecff}

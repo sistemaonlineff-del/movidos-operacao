@@ -156,7 +156,7 @@ async function countIs(page, count) {
 }
 
 async function excel(page, allStatuses, ids, kind = 'DROP') {
-  const name = `Baixar ${kind} filtrados${allStatuses ? ' (todos os status)' : ''}`
+  const name = kind === 'DROP' ? `Baixar DROP filtrados${allStatuses ? ' (todos os status)' : ''}` : allStatuses ? 'Baixar todos os cadastros' : 'Baixar cadastros filtrados'
   const downloadPromise = page.waitForEvent('download')
   await page.getByRole('button', { name, exact: true }).click()
   const download = await downloadPromise
@@ -221,8 +221,12 @@ try {
   console.log('Cadastros: combined filters passed; checking Last Mile and permissions')
 
   await page.goto(`${baseURL}/cadastros/last-mile`, { waitUntil: 'domcontentloaded' })
-  await countIs(page, 1)
+  await countIs(page, 2)
   await page.getByLabel('Nome do motorista', { exact: true }).fill('DROP FILTRO')
+  await countIs(page, 2)
+  assert.equal(await page.getByLabel('Status', { exact: true }).inputValue(), '')
+  assert.equal(await page.getByRole('columnheader', { name: 'ID', exact: true }).count(), 0)
+  await page.getByLabel('Status', { exact: true }).selectOption('ATIVO')
   await countIs(page, 1)
   await excel(page, false, [1997], 'Last Mile')
   await excel(page, true, [1997, 1996], 'Last Mile')

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
-import { actor, other, retainedDatabase } from './last-mile-retained-fixture.mjs'
+import { actor, batchMigration, other, retainedDatabase } from './last-mile-retained-fixture.mjs'
 import * as XLSX from 'xlsx'
 import Zip from 'pizzip'
 
@@ -70,6 +70,10 @@ test('real Excel parser reads several reports atomically, aliases, colors and li
     assert.deepEqual((await domain.readRetainedFiles([file])).categories,[kind==='tab'?'Sem movimentação':'Retido'],kind)
   }
   await assert.rejects(domain.readRetainedFiles([...files,makeFile('bad.xlsx','sheet0',[['Outro'],['valor']])]),/Nenhuma alteração/)
+  await assert.rejects(domain.readRetainedFiles([...files,makeFile('retidos.xlsx','Retidos',[headers,['123','Problema',4,'','Pessoa']])]),/remessa sem base/)
+  const hidden=makeFile('retidos.xlsx','Retidos',[headers,['123','Problema',4,base,'Pessoa']]),hiddenZip=new Zip(hidden.bytes)
+  hiddenZip.file('xl/worksheets/sheet1.xml',hiddenZip.file('xl/worksheets/sheet1.xml').asText().replace('<row r="2">','<row r="2" hidden="1">'))
+  await assert.rejects(domain.readRetainedFiles([{...hidden,bytes:hiddenZip.generate({type:'arraybuffer'})}]),/linhas ocultas/)
   await assert.rejects(domain.readRetainedFiles([makeFile('jms.xlsx','sheet0',[headers,['123','Problema',4,base,'Pessoa']])]),/categoria não identificada/)
   const conditional=makeFile('jms.xlsx','sheet0',[headers,['123','Problema',4,base,'Pessoa']]),zip=new Zip(conditional.bytes)
   zip.file('xl/worksheets/sheet1.xml',zip.file('xl/worksheets/sheet1.xml').asText().replace('</worksheet>','<conditionalFormatting sqref="A1:E1"><cfRule type="expression" priority="1"><formula>1=1</formula></cfRule></conditionalFormatting></worksheet>'))
@@ -94,24 +98,30 @@ test('XLSX export keeps nine columns, dates, text identifiers and treatment colo
 })
 
 test('PostgreSQL persists shared state atomically, matches macro preview, preserves audit and denies other-screen/inactive users',async()=>{
-  const db=await retainedDatabase()
-  const migration=await readFile('supabase/migrations/20261217110000_last_mile_retained.sql','utf8')
+  const db=await retainedDatabase({legacy:true})
+  const migration=await readFile(batchMigration,'utf8')
   try{
     const permissions=(await db.query('select * from user_module_permissions order by user_id')).rows
     const read=async()=>{const result=(await db.query('select read_last_mile_retained() result')).rows[0].result;domain.assertRetainedSnapshot(result);return result}
-    const save=(shipment,handling,analysis,revision)=>db.query('select save_last_mile_retained_notes($1,$2,$3,$4) result',[shipment,handling,analysis,revision])
-    const apply=(batch,revision,complete=true)=>db.query('select import_last_mile_retained($1,$2,$3) result',[JSON.stringify(batch),revision,complete])
+    const legacySave=(shipment,handling,analysis,revision)=>db.query('select save_last_mile_retained_notes($1,$2,$3,$4) result',[shipment,handling,analysis,revision])
+    const apply=(batch,revision)=>db.query('select import_last_mile_retained($1,$2) result',[JSON.stringify(batch),revision])
+    const save=(changes,revision)=>db.query('select save_last_mile_retained_handling($1,$2) result',[JSON.stringify(changes),revision])
     await db.exec('set role authenticated');assert.deepEqual(await read(),{revision:0,rows:[]})
     await assert.rejects(db.exec("insert into last_mile_retained_state values(false,1)"),/permission denied/)
     const first=collect([{...sources[0],rows:[headers,...initial.map(item=>[item.shipment,item.problem,item.days,base,item.responsible])]}])
     const date=(await db.query("select (now() at time zone 'America/Sao_Paulo')::date::text as import_date")).rows[0].import_date
-    await apply(first,0)
+    await db.query('select import_last_mile_retained($1,$2,$3)',[JSON.stringify(first),0,true])
     assert.deepEqual(domain.sortRetained((await read()).rows),preview([],first,date).rows)
-    await save(initial[0].shipment,'Tratativa original','Revisado',1)
-    await save(initial[1].shipment,'Tratativa original',left,2)
-    await save(initial[2].shipment,'Tratativa original','Analise anterior',3)
+    await legacySave(initial[0].shipment,'Tratativa original','Revisado',1)
+    await legacySave(initial[1].shipment,'Tratativa original',left,2)
+    await legacySave(initial[2].shipment,'Tratativa original','Analise anterior',3)
     const before=await read(),batch=collect(sources)
-    await assert.rejects(apply(batch,4,false),/relatorios/)
+    const oldAudit=(await db.query('select * from last_mile_retained_history order by revision,shipment')).rows
+    await db.exec('reset role');await db.exec(migration);await db.exec('set role authenticated')
+    assert.deepEqual(await read(),before)
+    assert.deepEqual((await db.query('select * from last_mile_retained_history order by revision,shipment')).rows,oldAudit)
+    await assert.rejects(legacySave(initial[0].shipment,'Bypass','Manual',4),/permission denied/)
+    await assert.rejects(db.query('select import_last_mile_retained($1,$2,$3)',[JSON.stringify(first),4,true]),/permission denied/)
     await assert.rejects(apply({...batch,records:[{...batch.records[0],base:'Outra'}]},4),/Registro/)
     await assert.rejects(apply({...batch,records:[batch.records[0],batch.records[0]]},4),/repetidas/)
     assert.deepEqual(await read(),before)
@@ -119,22 +129,34 @@ test('PostgreSQL persists shared state atomically, matches macro preview, preser
     assert.deepEqual(domain.sortRetained(result.rows),preview(before.rows,batch,date).rows)
     assert.equal(result.revision,5)
     await assert.rejects(apply(batch,4),error=>error.code==='40001')
-    await assert.rejects(save(initial[0].shipment,'Stale','Stale',4),error=>error.code==='40001')
+    const changes=[{shipment:initial[0].shipment,handling:'Nova tratativa'},{shipment:initial[1].shipment,handling:'Tratativa em lote'}]
+    await assert.rejects(save(changes,4),error=>error.code==='40001')
+    await assert.rejects(save([changes[0],{shipment:'NOT-FOUND',handling:'Invalida'}],5),/não encontradas/)
+    await assert.rejects(save([changes[0],changes[0]],5),/repetidas/)
+    await assert.rejects(save([changes[0],{...changes[1],handling:'x'.repeat(4001)}],5),/4.000 caracteres/)
+    await assert.rejects(save([{...changes[0],analysis:'Manual'}],5),/4.000 caracteres/)
     assert.deepEqual(await read(),result)
     const departure=(await db.query('select * from last_mile_retained_history where shipment=$1 and revision=5',[initial[2].shipment])).rows[0]
     assert.equal(departure.before_value.analysis,'Analise anterior');assert.equal(departure.after_value.analysis,left);assert.equal(departure.changed_by,actor)
+    const saved=(await save(changes,5)).rows[0].result
+    assert.equal(saved.revision,6)
+    assert.deepEqual(saved.rows,result.rows.map(row=>changes.find(change=>change.shipment===row.shipment)?{...row,...changes.find(change=>change.shipment===row.shipment)}:row))
+    const batchAudit=(await db.query('select * from last_mile_retained_history where revision=6 order by shipment')).rows
+    assert.equal(batchAudit.length,2)
+    assert.ok(batchAudit.every(entry=>entry.before_value.analysis===entry.after_value.analysis&&entry.changed_by===actor))
+    assert.deepEqual((await save(changes,6)).rows[0].result,saved,'No-op writes do not advance the revision')
     await assert.rejects(db.exec("update last_mile_retained set handling='Bypass'"),/permission denied/)
     await assert.rejects(db.exec('delete from last_mile_retained_history'),/permission denied/)
     await db.exec('reset role')
     await assert.rejects(db.exec("update last_mile_retained_history set after_value='{}'"),/imutavel/)
     await db.exec(migration)
-    assert.deepEqual(await read(),result)
+    assert.deepEqual(await read(),saved)
     assert.deepEqual((await db.query('select * from user_module_permissions order by user_id')).rows,permissions)
     await db.exec(`select set_config('test.user','${other}',false);set role authenticated`)
-    await assert.rejects(read(),/Sem permissao/);await assert.rejects(apply(batch,5),/Sem permissao/)
+    await assert.rejects(read(),/Sem permissao/);await assert.rejects(apply(batch,6),/Sem permissao/);await assert.rejects(save(changes,6),/Sem permissão/)
     assert.equal((await db.query('select * from last_mile_retained_history')).rows.length,0)
     await db.exec(`reset role;update user_profiles set is_active=false where id='${actor}';select set_config('test.user','${actor}',false);set role authenticated`)
-    await assert.rejects(read(),/Sem permissao/);await assert.rejects(save(initial[0].shipment,'','',5),/Sem permissao/)
+    await assert.rejects(read(),/Sem permissao/);await assert.rejects(save(changes,6),/Sem permissão/)
     await db.exec('reset role;set role anon');await assert.rejects(read(),/permission denied/)
   }finally{await db.close()}
 })

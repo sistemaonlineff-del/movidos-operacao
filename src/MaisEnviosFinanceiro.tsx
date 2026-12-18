@@ -10,7 +10,7 @@ import { isMaisEnviosEmail, maisEnviosTemplateKey, suggestMaisEnviosEmail, valid
 import { createOutlookDraft, downloadOutlookDraft, safeFileName } from './emailDraft'
 import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosPostingValidity, maisEnviosQuantityRevision, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
   type MaisEnviosClosing, type MaisEnviosClosingContact, type MaisEnviosClosingRow } from './maisEnviosClosing'
-import { createMaisEnviosPdf, maisEnviosMarketHeaders, maisEnviosMoney, maisEnviosPostingHeaders, maisEnviosValidityLabel } from './maisEnviosReport'
+import { createMaisEnviosPdf, maisEnviosMarketHeaders, maisEnviosMoney, maisEnviosPostingHeaders, maisEnviosValidityLabel, parseMaisEnviosCollectionPix } from './maisEnviosReport'
 import './mais-envios-financeiro.css'
 
 type Registration = { id: string; smart: string; email: string; responsavel: string }
@@ -122,10 +122,19 @@ export default function MaisEnviosFinanceiro() {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload), signal: AbortSignal.timeout(60_000),
     })
-    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('API de e-mail indisponivel. Nenhum envio confirmado; confira a caixa remetente antes de repetir.')
+    const pixRequest = payload.mode === 'collection-pix'
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(pixRequest ? 'Não foi possível consultar o Pix de recebimento.' : 'API de e-mail indisponivel. Nenhum envio confirmado; confira a caixa remetente antes de repetir.')
     const result = await response.json()
-    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Resposta de e-mail invalida. Confira a caixa remetente antes de repetir.')
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error(pixRequest ? 'Resposta inválida ao consultar o Pix de recebimento.' : 'Resposta de e-mail invalida. Confira a caixa remetente antes de repetir.')
     return { ...result, ok: response.ok, httpStatus: response.status }
+  }
+  const collectionPixFor = async (names: string[]) => {
+    const keys = new Set(names.map(maisEnviosSmartKey))
+    if (!summaries.some(row => keys.has(maisEnviosSmartKey(row.smart)) && row.direction === 'Smart paga para +Envios')) return null
+    const result = await requestMail({ mode: 'collection-pix' })
+    const pix = result.ok ? parseMaisEnviosCollectionPix(result.cnpj, result.holder) : null
+    if (!pix) throw new Error(result.error || 'Não foi possível conferir o Pix de recebimento.')
+    return pix
   }
   const sendOne = async (contact: MaisEnviosClosingContact) => {
     if (!current || !mailReady) throw new Error('Atualize o fechamento antes de enviar.')
@@ -177,9 +186,10 @@ export default function MaisEnviosFinanceiro() {
         if (!contacts.length || contacts.length !== selectedMail.length) throw new Error('Selecione os destinatarios e confira os e-mails salvos e as tentativas anteriores.')
         const content = mailText()
         if (action === 'drafts') {
+          const pix = await collectionPixFor(contacts.map(contact => contact.smart))
           const zip = new PizZip()
           contacts.forEach((contact, index) => zip.file(`${index + 1}-${safeFileName(contact.smart)}.eml`, createOutlookDraft({
-            to: recipientFor(contact), ...content, attachmentName: `${safeFileName(`${contact.smart} - ${current.period}`)}.pdf`, pdf: createMaisEnviosPdf(current, contact.smart, true),
+            to: recipientFor(contact), ...content, attachmentName: `${safeFileName(`${contact.smart} - ${current.period}`)}.pdf`, pdf: createMaisEnviosPdf(current, contact.smart, true, pix),
           })))
           const url = URL.createObjectURL(zip.generate({ type: 'blob' })), link = document.createElement('a')
           link.href = url; link.download = `${safeFileName(current.period)}-rascunhos-outlook.zip`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
@@ -284,11 +294,11 @@ export default function MaisEnviosFinanceiro() {
     try {
       const contact = current.contacts.find(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(name))
       const filename = `${safeFileName(`${name} - ${current.period}`) || 'fechamento-mais-envios'}.pdf`
-      if (action === 'pdf') await createMaisEnviosPdf(current, name).save(filename, { returnPromise: true })
+      if (action === 'pdf') await createMaisEnviosPdf(current, name, false, await collectionPixFor([name])).save(filename, { returnPromise: true })
       else {
         const recipient = contact ? recipientFor(contact) : ''
         if ((saved && (!recipientsReady || recipientEdits[maisEnviosSmartKey(name)] !== undefined)) || !isMaisEnviosEmail(recipient)) throw new Error('Confira e salve o e-mail da Smart antes de preparar o envio.')
-        if (action === 'draft') { downloadOutlookDraft({ to: recipient, ...mailText(), attachmentName: filename, pdf: createMaisEnviosPdf(current, name, true) }); setNotice('Rascunho baixado com PDF anexo. Nenhum envio realizado pelo aplicativo.') }
+        if (action === 'draft') { downloadOutlookDraft({ to: recipient, ...mailText(), attachmentName: filename, pdf: createMaisEnviosPdf(current, name, true, await collectionPixFor([name])) }); setNotice('Rascunho baixado com PDF anexo. Nenhum envio realizado pelo aplicativo.') }
         else {
           if (!saved || !manage || !contact) throw new Error('Confirme o fechamento antes de enviar.')
           const corrected = maisEnviosQuantityRevision(current, name) > 0
@@ -313,8 +323,9 @@ export default function MaisEnviosFinanceiro() {
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Pacotes originais', 'Ajuste de pacotes', 'Motivo', 'Revisao'], ...summaries.map(row => [row.smart, row.packages, row.marketplaceCents / 100, row.postingCents / 100, row.smartShareCents / 100, row.companyShareCents / 100, row.resultCents / 100, row.direction, row.originalPackages, row.packages - row.originalPackages, row.adjustment?.reason ?? '', row.adjustment?.revision ?? 0])]), 'Resumo Final')
         XLSX.writeFile(workbook, `${safeFileName(current.period)}-mais-envios.xlsx`)
       } else {
+        const pix = await collectionPixFor(summaries.map(row => row.smart))
         const zip = new PizZip()
-        summaries.forEach((row, index) => zip.file(`${index + 1}-${safeFileName(row.smart)}.pdf`, createMaisEnviosPdf(current, row.smart).output('arraybuffer')))
+        summaries.forEach((row, index) => zip.file(`${index + 1}-${safeFileName(row.smart)}.pdf`, createMaisEnviosPdf(current, row.smart, false, pix).output('arraybuffer')))
         const url = URL.createObjectURL(zip.generate({ type: 'blob' })), link = document.createElement('a')
         link.href = url; link.download = `${safeFileName(current.period)}-mais-envios.zip`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
       }
@@ -349,7 +360,7 @@ export default function MaisEnviosFinanceiro() {
           {saved && manage && <MaisEnviosQuantityEditor closing={current} current={row} disabled={busy || loading || loadFailed || !recipientsReady || mailLogs.some(item => item.smart_key === key && item.status !== 'aceito')} onSaved={updated => {
             setHistory(values => values.map(item => item.id === updated.id ? updated : item)); setError(''); setNotice('Quantidade corrigida e historico salvo. Confira o PDF e gere novamente o CNAB. O reenvio depende da sua confirmacao.')
           }}/>}
-        </td>{[row.marketplaceCents, row.postingCents, row.smartShareCents, row.companyShareCents, row.resultCents].map((value, index) => <td className="mef-number" key={index}>{maisEnviosMoney(value)}</td>)}<td>{row.direction}{log && <small>{log.status === 'aceito' ? 'E-mail aceito pelo provedor' : 'Envio sem confirmacao'}</small>}{resend && !log && <small>Versao anterior enviada. Correcao aguardando reenvio.</small>}{saved && manage && recipientsReady && !log && contact && !isMaisEnviosEmail(recipientFor(contact)) && <small>E-mail pendente</small>}</td><td><div className="mef-actions"><button type="button" title={`PDF ${row.smart}`} aria-label={`PDF ${row.smart}`} disabled={busy || unresolved} onClick={() => void output('pdf', row.smart)}><FileDown size={17}/></button><button type="button" title={`Rascunho ${row.smart}`} aria-label={`Rascunho ${row.smart}`} disabled={busy || unresolved || !manage || !recipientReady} onClick={() => void output('draft', row.smart)}><Mail size={17}/></button>{saved && manage && <button type="button" title={sendLabel} aria-label={sendLabel} disabled={busy || Boolean(log) || !recipientReady} onClick={() => void output('send', row.smart)}><Send size={17}/>{resend && 'Reenviar correcao'}</button>}</div></td></tr>
+        </td>{[row.marketplaceCents, row.postingCents, row.smartShareCents, row.companyShareCents, row.resultCents].map((value, index) => <td className="mef-number" key={index}>{maisEnviosMoney(value)}</td>)}<td><span className="mef-direction" data-direction={row.direction}>{row.direction}</span>{log && <small>{log.status === 'aceito' ? 'E-mail aceito pelo provedor' : 'Envio sem confirmacao'}</small>}{resend && !log && <small>Versao anterior enviada. Correcao aguardando reenvio.</small>}{saved && manage && recipientsReady && !log && contact && !isMaisEnviosEmail(recipientFor(contact)) && <small>E-mail pendente</small>}</td><td><div className="mef-actions"><button type="button" title={`PDF ${row.smart}`} aria-label={`PDF ${row.smart}`} disabled={busy || unresolved} onClick={() => void output('pdf', row.smart)}><FileDown size={17}/></button><button type="button" title={`Rascunho ${row.smart}`} aria-label={`Rascunho ${row.smart}`} disabled={busy || unresolved || !manage || !recipientReady} onClick={() => void output('draft', row.smart)}><Mail size={17}/></button>{saved && manage && <button type="button" title={sendLabel} aria-label={sendLabel} disabled={busy || Boolean(log) || !recipientReady} onClick={() => void output('send', row.smart)}><Send size={17}/>{resend && 'Reenviar correcao'}</button>}</div></td></tr>
       })}</tbody></table></div> : <>
         <div className="mef-toolbar"><label>Tipo<select aria-label="Tipo" value={kind} onChange={event => { setKind(event.target.value as typeof kind); setPage(0) }}><option value="marketplace">Objetos Marketplace</option><option value="posting">Postagens pagas</option></select></label><label>Smart<select aria-label="Smart" value={smart} onChange={event => { setSmart(event.target.value); setPage(0) }}><option value="">Todas</option>{smartNames.map(name => <option key={name}>{name}</option>)}</select></label><label>Validacao<select aria-label="Validacao" value={validity} onChange={event => { setValidity(event.target.value); setPage(0) }}><option value="">Todas</option>{Object.entries(maisEnviosValidityLabel).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label></div>
         <div className="mef-table-scroll"><table><thead><tr>{(kind === 'marketplace' ? maisEnviosMarketHeaders : maisEnviosPostingHeaders).map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{visible.slice(actualPage * 50, (actualPage + 1) * 50).map(row => {

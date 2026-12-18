@@ -6,7 +6,6 @@ import './sla-indicators.css'
 type History = Record<string, number>
 type Image = { blob: Blob; url: string }
 const dateInput = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-const yesterday = () => { const day = new Date(); day.setDate(day.getDate() - 1); return dateInput(day) }
 const weekOf = (day: string) => {
   const date = new Date(`${day}T12:00:00`)
   date.setDate(date.getDate() - (date.getDay() + 6) % 7)
@@ -25,9 +24,10 @@ function readHistory(key: string): History {
 
 export default function SlaIndicators({ userId = 'local' }: { userId?: string }) {
   const storageKey = `movidos-jt-sla:${userId}`
-  const [day, setDay] = useState(yesterday), [month, setMonth] = useState(() => yesterday().slice(0, 7))
+  const [month, setMonth] = useState(() => dateInput(new Date()).slice(0, 7))
   const [history, setHistory] = useState<History>({})
   const [summary, setSummary] = useState<SlaSummary | null>(null), [fileName, setFileName] = useState('')
+  const day = summary?.day ?? ''
   const [image, setImage] = useState<Image | null>(null), [busy, setBusy] = useState(false)
   const [error, setError] = useState(''), [message, setMessage] = useState('')
   useEffect(() => {
@@ -44,13 +44,11 @@ export default function SlaIndicators({ userId = 'local' }: { userId?: string })
     try {
       if (!/\.(?:xlsx|xls|xlsm)$/i.test(file.name) || !file.size || file.size > 8 * 1024 * 1024)
         throw new Error('Selecione o Excel exportado do JMS (.xlsx, .xls ou .xlsm), de até 8 MB.')
-      slaWeekDates(day)
       const data = await summarizeSlaWorkbook(await file.arrayBuffer())
-      setSummary(data); setFileName(file.name)
-      const next = { ...readHistory(storageKey), [day]: slaRate(data) }
+      const next = { ...readHistory(storageKey), [data.day]: slaRate(data) }
       localStorage.setItem(storageKey, JSON.stringify(next))
-      setHistory(next); setMonth(day.slice(0, 7))
-      setMessage('SLA calculado e registrado no calendário deste navegador. Confira a data e os números antes de compartilhar.')
+      setSummary(data); setFileName(file.name)
+      setHistory(next); setMonth(data.day.slice(0, 7))
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível ler o relatório.') }
     finally { setBusy(false) }
   }
@@ -82,13 +80,12 @@ export default function SlaIndicators({ userId = 'local' }: { userId?: string })
   const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
   const offset = (new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay() + 6) % 7
   return <section className="sla-page">
-    <header><h1>Indicadores J&amp;T · SLA diário</h1><p>Selecione a data do relatório, importe o Excel do JMS e gere uma única imagem. Os percentuais ficam no calendário deste navegador e não são enviados para o servidor.</p></header>
+    <header><h1>Indicadores J&amp;T · SLA diário</h1></header>
     <div className="sla-inputs">
+      <p>JMS &gt; Indicadores do negócio &gt; Prazo &gt; Entrega realizada &gt; Clicar no número da coluna Deve ser assinado &gt; Exportar &gt; Central de downloads</p>
       <label>Relatório exportado do JMS (.xlsx, .xls, .xlsm)<input type="file" accept=".xlsx,.xls,.xlsm" disabled={busy} onChange={event => void importFile(event)} /></label>
       {fileName && <p role="status">Importado: {fileName} · {summary?.total.toLocaleString('pt-BR')} remessas</p>}
-      <p>Use a exportação da tela de entregas do JMS com as colunas Número da Remessa, Tipo Problemático e Horário da entrega. A planilha F VZPA-SP é o modelo, não o arquivo exportado.</p>
-      <p><strong>Caminho para pegar o arquivo para fazer upload:</strong> <span>JMS &gt; Indicadores do negócio &gt; Prazo &gt; Entrega realizada</span></p>
-      <div className="sla-input-row"><label>Data do relatório<input type="date" value={day} disabled={busy} onChange={event => { const value = event.target.value; setDay(value); if (value) setMonth(value.slice(0, 7)); setSummary(null); setFileName(''); invalidate() }} /></label>
+      <div className="sla-input-row"><label>Data do relatório<input type="date" value={day} readOnly /></label>
         {summary && <p>SLA calculado: <strong>{formatSla(slaRate(summary))}</strong></p>}</div>
       <fieldset><legend>Calendário mensal de SLA</legend><label>Mês do calendário<input type="month" value={month} onChange={event => { if (event.target.value) setMonth(event.target.value) }} /></label>
         <div className="sla-week sla-calendar">{['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map(label => <strong key={label}>{label}</strong>)}
@@ -97,7 +94,6 @@ export default function SlaIndicators({ userId = 'local' }: { userId?: string })
             const date = `${month}-${String(index + 1).padStart(2, '0')}`
             return <div key={date} aria-label={date}>{index + 1}<strong>{history[date] == null ? '—' : formatSla(history[date])}</strong></div>
           })}</div></fieldset>
-      <p>Cálculo solicitado: pacotes com horário de entrega ÷ total × 100. Só o horário não comprova que a entrega ocorreu no prazo. A data selecionada identifica a exportação.</p>
       <button type="button" disabled={busy || !summary} onClick={() => void generate()}>Gerar imagem</button>
       {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     </div>

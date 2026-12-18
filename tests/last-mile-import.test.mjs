@@ -38,6 +38,19 @@ test("preview keeps leading zeros, rejects bad and repeated data and refuses clo
   assert.throws(() => parseDriverImport(workbook([], "BASE DE DADOS")), /aba "Motoristas"/);
 });
 
+test("pending rows can be corrected without resubmitting prior rows or bypassing duplicate checks", () => {
+  const buffer = workbook([["Pronto", first], ["Corrigir", "invalido", "invalido", "123"]])
+  const [pending] = parseDriverImport(buffer, {}, new Set([2]))
+  assert.equal(pending.line, 3)
+  assert.equal(pending.fields.CPF, "invalido")
+  const correction = { Nome: "Corrigido", CPF: second, "E-mail": "driver@example.invalid", "Telefone 1": "11999999999" }
+  const [corrected] = parseDriverImport(buffer, { 3: correction }, new Set([2]))
+  assert.deepEqual(corrected.errors, [])
+  assert.equal(corrected.driver.cpf, second)
+  const [duplicate] = parseDriverImport(buffer, { 3: { ...correction, CPF: first } }, new Set([2]))
+  assert.match(duplicate.errors[0], /repetido/)
+})
+
 test("Feishu maps real fields, ignores attachments and keeps invalid rows pending without fabricating values", () => {
   const book=XLSX.utils.book_new();
   const headers=['NOME COMPLETO','CPF','EMAIL','CELULAR','CNPJ','CHAVE PIX','CHAVE PIX 2','Tipo de veículo','CNH','DATA DE EMISSÃO DA CNH','Nº DE CONTA CORRENTE'];

@@ -58,9 +58,10 @@ export function collectRetainedSheets(sheets: { name: string; fileName: string; 
     const missing = Object.entries(indexes).filter(([, index]) => index < 0).map(([field]) => field)
     if (missing.length) throw new Error(`${sheet.fileName} / ${sheet.name}: faltam colunas (${missing.join(', ')}). Nenhuma alteração salva.`)
     categories.add(sheet.category)
-    for (const row of sheet.rows.slice(1)) {
+    for (const [index, row] of sheet.rows.slice(1).entries()) {
       if (++total > 20000) throw new Error('Limite de 20.000 linhas por lote. Não importe listas parciais: isso poderia marcar pacotes como ausentes.')
       if (!text(row[indexes.shipment])) continue
+      if (!text(row[indexes.base])) throw new Error(`${sheet.fileName} / ${sheet.name}: remessa sem base na linha ${index + 2}. Exporte o relatório completo novamente. Nenhuma alteração salva.`)
       if (key(row[indexes.base]) !== key(retainedBase)) { filtered++; continue }
       const source = row[indexes.shipment]
       if (typeof source === 'number' && (!Number.isSafeInteger(source) || source < 0 || source >= 1e15)) throw new Error('Remessa numérica sem precisão segura. Exporte os códigos como texto, sem arredondamento.')
@@ -164,6 +165,9 @@ export async function readRetainedFiles(files: { name: string; bytes: ArrayBuffe
         throw new Error('Selecione os relatórios de origem do JMS, não a planilha de trabalho ou o arquivo já exportado. O histórico do XLSM não será importado.')
       }
       if (range.e.r > 20000 || range.e.c > 200) throw new Error(`${file.name} / ${name}: limite de 20.000 linhas e 201 colunas. Não importe listas parciais.`)
+      if (sheet['!rows']?.some((row, index) => index > 0 && row?.hidden && text(sheet[XLSX.utils.encode_cell({ r: index, c: column(headers, aliases.shipment) })]?.v))) {
+        throw new Error(`${file.name} / ${name}: há remessas em linhas ocultas. Exporte o relatório completo sem filtros. Nenhuma alteração salva.`)
+      }
       const category = retainedCategory(headers, name, file.name) ?? retainedCategory(headers, name, file.name, await colorHints(file.bytes, workbook, sheet, name, headers))
       if (!category) throw new Error(`${file.name} / ${name}: categoria não identificada. Nomeie a aba como Retidos ou Sem movimentação conforme o relatório, sem misturar categorias.`)
       sheets.push({ name, fileName: file.name, category, rows: XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '', blankrows: true }) }); found = true

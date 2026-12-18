@@ -5,7 +5,7 @@ import { configuredMailer, MailError, mailFailureMessage, type ClosingMail } fro
 import { beneficiaryIssue, loadSmartCnab, type CnabRow } from '../src/maisEnviosCnab.js'
 import { reviewCnab } from '../src/maisEnviosCnabReview.js'
 import { maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from '../src/maisEnviosClosing.js'
-import { createMaisEnviosPdf, maisEnviosMoney } from '../src/maisEnviosReport.js'
+import { createMaisEnviosPdf, maisEnviosMoney, parseMaisEnviosCollectionPix } from '../src/maisEnviosReport.js'
 import { isMaisEnviosEmail, mailReviewRecipient } from '../src/maisEnviosRecipients.js'
 
 export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string, closing: MaisEnviosClosing, res: VercelResponse, options: { sampleSmart?: string; reviewerId?: string; mailText?: { subject: string; body: string } } = {}) {
@@ -30,10 +30,12 @@ export async function sendMaisEnviosReview(admin: SupabaseClient, actor: string,
   catch { throw new MailError(503, 'Nao foi possivel conferir os cadastros Pix. Nenhum documento foi enviado.') }
   if (!rows.length) throw new MailError(400, 'Nenhuma Smart a pagar neste fechamento.')
   const summaries = maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments)
+  const pix = parseMaisEnviosCollectionPix(process.env.MAIS_ENVIOS_RECEIVING_CNPJ, process.env.MAIS_ENVIOS_RECEIVING_HOLDER)
+  if (!pix && summaries.some(row => row.direction === 'Smart paga para +Envios')) throw new MailError(503, 'Configure o Pix de recebimento Mais Envios. Nenhum documento foi enviado.')
   const draft = Buffer.from(reviewCnab(rows), 'utf8')
   const files = summaries.map((summary, index) => ({
     name: `fechamento-mais-envios-${index + 1}.pdf`,
-    content: Buffer.from(createMaisEnviosPdf(closing, summary.smart, true).output('arraybuffer')),
+    content: Buffer.from(createMaisEnviosPdf(closing, summary.smart, true, pix).output('arraybuffer')),
     contentType: 'application/pdf' as const,
   }))
   if (!files.length) throw new MailError(400, 'Fechamento sem documentos.')
