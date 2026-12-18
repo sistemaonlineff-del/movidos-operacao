@@ -159,7 +159,7 @@ try {
       ['Motorista válido','01234567890','test@example.invalid','11999990000','EMAIL','pix@example.invalid','Carro de Passeio','01234567890','Banco Teste','0123','12345-6'],
       ['Pendente','11111111111','invalido','123','','','Moto'],
     ]),'cadastro de motoristas')
-    await access.page.getByLabel('Planilha de motoristas').setInputFiles({name:'feishu-teste.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:XLSX.write(book,{type:'buffer',bookType:'xlsx'})})
+    await access.page.getByLabel('Importar', {exact:true}).setInputFiles({name:'feishu-teste.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:XLSX.write(book,{type:'buffer',bookType:'xlsx'})})
     await access.page.getByRole('status').filter({hasText:'2 linha(s) na prévia'}).waitFor()
     const confirm=access.page.getByRole('button',{name:'Confirmar importação',exact:true})
     assert.equal(await confirm.isDisabled(),true)

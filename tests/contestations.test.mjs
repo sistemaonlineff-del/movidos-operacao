@@ -14,17 +14,21 @@ const exportBundle = await build({ entryPoints: ['src/contestationExport.ts'], b
 const { contestationCsv } = await import(`data:text/javascript;base64,${Buffer.from(exportBundle.outputFiles[0].text).toString('base64')}`)
 const handler = api.default.default ?? api.default
 const id = '11111111-1111-4111-8111-111111111111', period = '22222222-2222-4222-8222-222222222222'
+const jtPeriod = '55555555-5555-4555-8555-555555555555'
+const nextPeriod = '66666666-6666-4666-8666-666666666666'
+const migrationPath = 'supabase/migrations/20261218130000_contestation_partner_periods.sql'
 const content = Buffer.from('%PDF-1.7\nEvidence\n%%EOF')
 const hash = value => createHash('sha256').update(value).digest('hex')
 
 test('public reservation, direct signed uploads, private review and idempotent finalization', async () => {
   const originalFetch = globalThis.fetch, originalEnv = { ...process.env }
-  let record = null, admitted = true, available = true, stored = false, corrupt = false, manage = false, signedCount = 0, missingColumn = false
+  let record = null, admitted = true, stored = false, corrupt = false, manage = false, signedCount = 0, missingColumn = false
+  const config = new Map([['imile', period], ['jt', jtPeriod]])
   const fields = { dropName: 'DROP', responsible: 'Maria', periodId: period, identifiers: ['WB1', 'SACA2'], observation: 'Conferir vídeo', files: [{ name: 'prova.pdf', type: 'application/pdf', size: content.length, digest: hash(content), identifier: 'WB1' }],
     identifierObservations: [{ identifier: 'WB1', observation: 'Entrega do pacote WB1' }, { identifier: 'SACA2', observation: 'Saca sem comprovante' }] }
   const invoke = async (body, auth = false, query = {}) => {
     let response
-    await handler({ method: body ? 'POST' : 'GET', body, query: { ...query, __financialContestations: '1' }, headers: auth ? { authorization: 'Bearer test' } : {} }, {
+    await handler({ method: body ? 'POST' : 'GET', body: body?.mode === 'reserve' ? { partner: 'imile', ...body } : body, query: { ...query, __financialContestations: '1' }, headers: auth ? { authorization: 'Bearer test' } : {} }, {
       setHeader() {}, status(status) { this.statusCode = status; return this },
       json(value) { response = { status: this.statusCode, body: value }; return this },
     })
@@ -40,11 +44,23 @@ test('public reservation, direct signed uploads, private review and idempotent f
       if (url.pathname === '/auth/v1/user') return Response.json({ id: '33333333-3333-4333-8333-333333333333' })
       if (url.pathname.endsWith('/user_profiles')) return Response.json([{ role: 'operator', is_active: true }])
       if (url.pathname.endsWith('/user_module_permissions')) return Response.json([{ screen_access_version:2,screen_access:{'/financeiro/contestacoes':manage} }])
-      if (url.pathname.endsWith('/financial_periods')) {
-        const first = { id: period, label: '35. 1Q', financial_view_id: null, partner: 'Private Partner', net_amount: 999999 }
-        return Response.json(available ? url.searchParams.has('id') ? [first] : [first, { ...first, id: '55555555-5555-4555-8555-555555555555', partner: 'Another Private Name' }] : [])
+      if (url.pathname.endsWith('/financial_contestation_open_periods')) {
+        if (init?.method === 'POST') {
+          const entry = JSON.parse(init.body)
+          config.set(entry.partner, entry.period_id)
+          return new Response(null, { status: 201 })
+        }
+        if (init?.method === 'DELETE') {
+          config.delete(url.searchParams.get('partner').slice(3))
+          return new Response(null, { status: 204 })
+        }
+        return Response.json([...config].map(([partner, period_id]) => ({ partner, period_id })))
       }
-      if (url.pathname.endsWith('/financial_views')) return Response.json([])
+      if (url.pathname.endsWith('/financial_contestation_period_catalog')) {
+        const all = [{ id: period, label: '35. 1Q', partner: 'imile' }, { id: nextPeriod, label: '35. 2Q', partner: 'imile' }, { id: jtPeriod, label: '35. 1Q', partner: 'jt' }]
+        const byId = url.searchParams.get('id'), byPartner = url.searchParams.get('partner')
+        return Response.json(all.filter(p => (!byId || byId.includes(p.id)) && (!byPartner || byPartner === `eq.${p.partner}`)))
+      }
       if (url.pathname.endsWith('/financial_contestations')) {
         if (missingColumn && url.searchParams.get('select')?.includes('identifier_observations')) return Response.json({ code: '42703' }, { status: 400 })
         if (init?.method === 'POST') {
@@ -60,7 +76,10 @@ test('public reservation, direct signed uploads, private review and idempotent f
       throw new Error(`Unexpected ${url.pathname}`)
     }
     const publicPeriods = await invoke(undefined, false, { public: 'periods' })
-    assert.deepEqual(publicPeriods.body, { periods: [{ id: period, label: '35. 1Q' }] })
+    assert.deepEqual(publicPeriods.body, { periods: [{ id: period, label: '35. 1Q', partner: 'imile' }, { id: jtPeriod, label: '35. 1Q', partner: 'jt' }] })
+    assert.deepEqual((await invoke(undefined, false, { public: 'periods', partner: 'jt' })).body.periods.map(p => p.id), [jtPeriod])
+    assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields, periodId: nextPeriod })).status, 410)
+    assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields, partner: 'jt' })).status, 410)
     assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields, files: [{ ...fields.files[0], size: 26214401 }] })).status, 400)
     admitted = false
     assert.equal((await invoke({ mode: 'reserve', clientId: id, ...fields })).status, 429)
@@ -75,6 +94,9 @@ test('public reservation, direct signed uploads, private review and idempotent f
     const finish = { mode: 'finalize', clientId: id, contentHash: hash(JSON.stringify(fields)) }
     assert.equal((await invoke(finish)).status, 409)
     stored = true
+    config.set('imile', nextPeriod)
+    assert.equal((await invoke(finish)).status, 410, 'a period rotated during upload cannot finalize')
+    config.set('imile', period)
     corrupt = true
     assert.equal((await invoke(finish)).status, 409)
     corrupt = false
@@ -82,6 +104,8 @@ test('public reservation, direct signed uploads, private review and idempotent f
     assert.deepEqual((await invoke(finish)).body, { status: 'pending', protocol: id })
     assert.equal((await invoke(undefined)).status, 401)
     assert.equal((await invoke({ mode: 'download', id, fileIndex: 0 })).status, 401)
+    assert.equal((await invoke({ mode: 'preview', id, fileIndex: 0 })).status, 401)
+    assert.equal((await invoke({ mode: 'set-period', partner: 'imile', periodId: nextPeriod }, true)).status, 403)
     assert.equal((await invoke({ mode: 'review', id, status: 'reviewed', note: 'Conferido' }, true)).status, 403)
     manage = true
     assert.equal((await invoke({ mode: 'review', id, status: 'reviewed', note: 'Conferido' }, true)).status, 200)
@@ -95,6 +119,14 @@ test('public reservation, direct signed uploads, private review and idempotent f
     assert.equal((await invoke(undefined, true)).body.submissions.length, 1)
     assert.equal((await invoke(undefined, true, { export: '1', drop: 'DROP', periodId: period })).body.submissions.length, 1)
     assert.equal((await invoke({ mode: 'download', id, fileIndex: 0 }, true)).status, 200)
+    assert.equal((await invoke({ mode: 'preview', id, fileIndex: 0 }, true)).status, 400, 'non-video is download-only')
+    assert.equal((await invoke({ mode: 'set-period', partner: 'imile', periodId: jtPeriod }, true)).status, 400)
+    assert.equal((await invoke({ mode: 'set-period', partner: 'imile', periodId: nextPeriod }, true)).status, 200)
+    assert.equal((await invoke(finish)).status, 200, 'already accepted retries remain idempotent after rotation')
+    assert.deepEqual((await invoke(undefined, false, { public: 'periods', partner: 'imile' })).body.periods.map(p => p.id), [nextPeriod])
+    assert.equal((await invoke({ mode: 'set-period', partner: 'imile', periodId: null }, true)).status, 200)
+    assert.deepEqual((await invoke(undefined, false, { public: 'periods', partner: 'imile' })).body.periods, [])
+    config.set('imile', period)
     assert.equal((await invoke(undefined, true, { export: '1', drop: 'DROP', periodId: 'invalid' })).status, 400)
     record = null; missingColumn = true
     assert.match((await invoke({ mode: 'reserve', clientId: '44444444-4444-4444-8444-444444444444', ...fields })).body.error, /20261210130500_contestation_identifier_observations/)
@@ -120,7 +152,10 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
   try {
     await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
       create table public.user_profiles(id uuid primary key);
-      create table public.financial_periods(id uuid primary key);
+      create table public.financial_views(id uuid primary key, is_active boolean not null default true);
+      create table public.financial_periods(id uuid primary key, label text default '35. 1Q', partner text default 'Legacy responsible', logistics_partner text default 'IMILE DELIVERY BRAZIL LTDA', is_active boolean not null default true, financial_view_id uuid);
+      create table public.jt_financial_views(like public.financial_views including all);
+      create table public.jt_financial_periods(like public.financial_periods including all);
       create schema storage;
       create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
       create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text);
@@ -164,6 +199,28 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
     await assert.rejects(db.exec(`update public.financial_contestations set status='reviewed' where id='${id}'`), /check constraint/)
     await db.exec(`update public.financial_contestations set status='pending',received_at=now() where id='${id}'`)
     assert.equal((await db.query('select status from public.financial_contestations')).rows[0].status, 'pending')
+    await db.exec('reset role')
+    await db.exec(await readFile(migrationPath, 'utf8'))
+    assert.deepEqual((await db.query('select partner,period_label,status,observation from public.financial_contestations')).rows,
+      [{ partner: 'imile', period_label: '35. 1Q', status: 'pending', observation: 'Observacao antiga' }])
+    await db.exec('set role anon')
+    await assert.rejects(db.exec('select * from public.financial_contestation_open_periods'), /permission denied/)
+    await db.exec(`reset role;
+      insert into public.financial_periods(id) values ('${nextPeriod}');
+      insert into public.jt_financial_periods(id) values ('${jtPeriod}');
+      set role service_role`)
+    const newId = '77777777-7777-4777-8777-777777777777'
+    const newInsert = (col, value, partner, files) => `insert into public.financial_contestations(id,content_hash,${col},period_label,drop_name,responsible,identifiers,files,partner)
+      values('${newId}','${'a'.repeat(64)}','${value}','35. 1Q','TEST','Synthetic','["WB1"]','${JSON.stringify(Array(files).fill({ name: 'synthetic.pdf' }))}','${partner}')`
+    await assert.rejects(db.exec(newInsert('financial_period_id', period, 'imile', 10)), /CONTESTATION_PERIOD_CLOSED/)
+    await db.exec(`insert into public.financial_contestation_open_periods values ('imile','${period}'),('jt','${jtPeriod}')`)
+    await assert.rejects(db.exec(`insert into public.financial_contestation_open_periods values ('imile','${nextPeriod}')`), /duplicate key/)
+    await assert.rejects(db.exec(newInsert('financial_period_id', nextPeriod, 'imile', 10)), /CONTESTATION_PERIOD_CLOSED/)
+    await assert.rejects(db.exec(newInsert('jt_financial_period_id', jtPeriod, 'jt', 11)), /check constraint/)
+    await db.exec(newInsert('jt_financial_period_id', jtPeriod, 'jt', 10))
+    await db.exec(`delete from public.financial_contestation_open_periods where partner='jt'`)
+    await assert.rejects(db.exec(`update public.financial_contestations set status='pending',received_at=now() where id='${newId}'`), /CONTESTATION_PERIOD_CLOSED/)
+    assert.deepEqual((await db.query("select label from public.financial_contestation_history_periods")).rows, [{ label: '35. 1Q' }])
     assert.equal((await db.query("select count(*) from pg_tables where schemaname='public' and tablename like 'financial_payment%'")).rows[0].count, 0)
   } finally { await db.close() }
 })
@@ -180,7 +237,9 @@ test('multiple identifiers and evidence reject duplicates, disguised files and e
   }
   assert.throws(() => validate({ ...base, identifiers: ['WB1', 'wb1'] }))
   assert.throws(() => validate({ ...base, files: [{ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'OTHER' }] }), /Waybill ou saca/)
-  assert.throws(() => validate({ ...base, files: Array(6).fill({ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'WB1' }) }))
+  const boundary = { name: 'a.pdf', type: 'application/pdf', size: 26214400, digest: hash(content), identifier: 'WB1' }
+  assert.equal(validate({ ...base, files: Array(10).fill(boundary) }).files.length, 10)
+  assert.throws(() => validate({ ...base, files: Array(11).fill(boundary) }), /10 arquivos/)
   assert.throws(() => validate({ ...base, observation: 'a'.repeat(2001) }))
   assert.equal(matches(content, 'application/pdf'), true)
   assert.equal(matches(Buffer.from('not a PDF'), 'application/pdf'), false)

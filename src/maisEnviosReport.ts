@@ -6,7 +6,18 @@ export const maisEnviosValidityLabel = { valid: 'Sim', invalid: 'Nao', duplicate
 export const maisEnviosMarketHeaders = ['Periodo', 'Id', 'Cliente', 'Telefone', 'E-mail', 'Atendente', 'Codigo de Rastreio', 'Marketplace', 'Data de Criacao', 'Valido?']
 export const maisEnviosPostingHeaders = ['Periodo', 'Etiqueta', 'Status', 'Remetente', 'Destinatario', 'Data Criacao', 'Data Postagem', 'Peso', 'Servico', 'Valor', 'Valido?', 'Smart']
 
-export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, compress = false) {
+export function parseMaisEnviosCollectionPix(cnpj: unknown, holder: unknown) {
+  if (typeof cnpj !== 'string' || typeof holder !== 'string' || !holder.trim() || holder.length > 120 || /[\r\n]/.test(holder)) return null
+  const digits = cnpj.trim().replace(/[./-]/g, '')
+  if (!/^\d{14}$/.test(digits) || /^(\d)\1+$/.test(digits)) return null
+  for (const length of [12, 13]) {
+    const remainder = [...digits.slice(0, length)].reduce((sum, digit, index) => sum + Number(digit) * ((length - index - 1) % 8 + 2), 0) % 11
+    if (Number(digits[length]) !== (remainder < 2 ? 0 : 11 - remainder)) return null
+  }
+  return { cnpj: digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'), holder: holder.trim() }
+}
+
+export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, compress = false, collectionPix?: NonNullable<ReturnType<typeof parseMaisEnviosCollectionPix>> | null) {
   const summary = maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments).find(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (!summary) throw new Error('Smart nao encontrada neste fechamento.')
   const rows = closing.rows.filter(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
@@ -41,6 +52,13 @@ export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, c
     ...(summary.postingCents ? [maisEnviosMoney(summary.companyShareCents), '-', maisEnviosMoney(summary.marketplaceCents), '='] : ['', '', '', '']),
     maisEnviosMoney(summary.resultCents), summary.direction], summaryWidths, false, 12)
   y += 7
+  const receiving = summary.direction === 'Smart paga para +Envios' ? collectionPix : null
+  if (receiving) {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10)
+    const lines = doc.splitTextToSize(`PIX para pagamento: ${receiving.cnpj} (CNPJ)\nTitular: ${receiving.holder}`, 192) as string[]
+    doc.text(lines, 8, y)
+    y += 6 + lines.length * 4
+  }
   if (summary.adjustment) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
     const text = `Quantidade corrigida - revisao ${summary.adjustment.revision}\nBase original: ${summary.originalPackages} pacotes. Quantidade aprovada: ${summary.packages}.\nMotivo: ${summary.adjustment.reason}\nAs linhas originais abaixo foram preservadas.`

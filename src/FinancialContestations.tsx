@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAccess } from './access'
 import { supabase } from './lib/supabase'
-import { contestationCsv } from './contestationExport'
-import { evidenceDownloadName, evidenceFormat, evidenceType, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation, type IdentifierObservation } from './contestationShared'
+import { contestationCsv, contestationXlsx, type ExportContestation } from './contestationExport'
+import { CONTESTATION_PARTNERS, evidenceDownloadName, evidenceFormat, evidenceType, isContestationPartner, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation, type ContestationPartner } from './contestationShared'
 import './invoices.css'
+import './contestations.css'
 
-type Period = { id: string; label: string }
-type Submission = {
-  id: string; financial_period_id: string; drop_name: string; responsible: string; period_label: string; identifiers: string[]
-  observation: string; files: { name: string; path: string; size: number; digest: string; identifier?: string }[]
-  identifier_observations?: IdentifierObservation[]
-  status: string; created_at: string; review_note: string | null
-}
+type Period = { id: string; label: string; partner: ContestationPartner }
+type Catalog = { eligible: Period[]; history: string[]; open: Period[] }
+type Evidence = ExportContestation['files'][number] & { type: string }
+type Submission = Omit<ExportContestation, 'files'> & { files: Evidence[]; review_note: string | null }
+const partners = Object.keys(CONTESTATION_PARTNERS) as ContestationPartner[]
 type ContestationItem = { id: string; identifier: string; observation: string; files: File[] }
 const newContestationItem = (): ContestationItem => ({ id: crypto.randomUUID(), identifier: '', observation: '', files: [] })
 
@@ -44,8 +43,10 @@ const saveDownload = (name: string, content: Blob) => {
 
 export function ContestationUpload() {
   const [periods, setPeriods] = useState<Period[]>([])
+  const fixed = new URLSearchParams(location.search).get('partner')
   const [dropName, setDropName] = useState(''), [responsible, setResponsible] = useState('')
-  const [periodId, setPeriodId] = useState('')
+  const [partner, setPartner] = useState<ContestationPartner | ''>(isContestationPartner(fixed) ? fixed : '')
+  const period = periods.find(period => period.partner === partner)
   const [observation, setObservation] = useState('')
   const [entries, setEntries] = useState<ContestationItem[]>(() => [newContestationItem()])
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('')
@@ -55,18 +56,20 @@ export function ContestationUpload() {
     setEntries(previous => previous.map(entry => entry.id === id ? { ...entry, ...values } : entry))
   useEffect(() => {
     let active = true
-    void request(undefined, '?public=periods').then(result => { if (active) setPeriods(result.periods) }).catch(caught => { if (active) setError(caught.message) })
+    const query = new URLSearchParams({ public: 'periods', ...(fixed !== null ? { partner: fixed } : {}) })
+    void request(undefined, `?${query}`).then(result => { if (active) setPeriods(result.periods) }).catch(caught => { if (active) setError(caught.message) })
     return () => { active = false }
-  }, [])
+  }, [fixed])
   const submit = async () => {
     if (submitting.current) return
     submitting.current = true
     setBusy(true); setError(''); setMessage('')
     try {
       if (!supabase) throw new Error('Armazenamento indisponível.')
+      if (!period) throw new Error('Não há período aberto para este parceiro.')
       const evidence = entries.flatMap(entry => entry.files.map(file => ({ file, identifier: entry.identifier.trim() })))
       const files = evidence.map(entry => entry.file)
-      if (files.length > MAX_EVIDENCE_FILES) throw new Error('Selecione até 5 arquivos no total, somando todos os Waybills/sacas.')
+      if (files.length > MAX_EVIDENCE_FILES) throw new Error(`Selecione até ${MAX_EVIDENCE_FILES} arquivos no total, somando todos os Waybills/sacas.`)
       const manifests = []
       for (const { file, identifier } of evidence) {
         const type = file.type || evidenceType(file.name)
@@ -74,12 +77,12 @@ export function ContestationUpload() {
         manifests.push({ name: file.name, type, size: file.size, digest: await sha256(await file.arrayBuffer()), identifier })
       }
       const fields = validateContestation({
-        dropName, responsible, periodId, identifiers: entries.map(entry => entry.identifier.trim()), observation, files: manifests,
+        dropName, responsible, periodId: period.id, identifiers: entries.map(entry => entry.identifier.trim()), observation, files: manifests,
         identifierObservations: entries.map(entry => ({ identifier: entry.identifier.trim(), observation: entry.observation })),
       })
       const contentHash = await sha256(JSON.stringify(fields))
       const clientId = `${contentHash.slice(0, 8)}-${contentHash.slice(8, 12)}-${contentHash.slice(12, 16)}-${contentHash.slice(16, 20)}-${contentHash.slice(20, 32)}`
-      const reservation = await request({ mode: 'reserve', clientId, ...fields })
+      const reservation = await request({ mode: 'reserve', clientId, partner, ...fields })
       if (reservation.status === 'uploading') {
         for (let index = 0; index < files.length; index++) {
           const upload = reservation.uploads[index]
@@ -102,10 +105,13 @@ export function ContestationUpload() {
     <form ref={form} onSubmit={event => { event.preventDefault(); void submit() }}>
       <label>Sigla do DROP<input required maxLength={160} value={dropName} disabled={busy} onChange={event => setDropName(event.target.value)} /></label>
       <label>Nome do responsável<input required maxLength={160} value={responsible} disabled={busy} onChange={event => setResponsible(event.target.value)} /></label>
-      <label>Fechamento<select required value={periodId} disabled={busy} onChange={event => setPeriodId(event.target.value)}>
-        <option value="">Selecione o período</option>{periods.map(period => <option key={period.id} value={period.id}>{period.label}</option>)}
-      </select></label>
-      <p>Até 100 Waybills/sacas e 5 arquivos no total por envio, de até 25 MB cada. Selecionados: {fileCount} de 5 arquivos.</p>
+      {isContestationPartner(fixed) ? <p>Parceiro: {CONTESTATION_PARTNERS[fixed]}</p>
+        : <label>Parceiro<select required value={partner} disabled={busy} onChange={event => setPartner(event.target.value as ContestationPartner | '')}>
+          <option value="">Selecione o parceiro</option>{partners.map(key => <option key={key} value={key}>{CONTESTATION_PARTNERS[key]}</option>)}
+        </select></label>}
+      <p>Fechamento: {period?.label ?? (partner ? 'Nenhum período aberto' : 'Selecione o parceiro')}</p>
+      <p>Até 100 Waybills/sacas e {MAX_EVIDENCE_FILES} arquivos no total por envio, de até 25 MB cada. Selecionados: {fileCount} de {MAX_EVIDENCE_FILES} arquivos.</p>
+      {fileCount > MAX_EVIDENCE_FILES && <p role="alert">Remova arquivos para continuar. O limite é de {MAX_EVIDENCE_FILES} por envio.</p>}
       {entries.map((entry, index) => <fieldset className="contestation-item" key={entry.id} disabled={busy}>
         <legend>Pacote/saca {index + 1}</legend>
         <div className="contestation-item-fields">
@@ -118,50 +124,75 @@ export function ContestationUpload() {
       </fieldset>)}
       <button type="button" disabled={busy || entries.length >= 100} onClick={() => setEntries(previous => [...previous, newContestationItem()])}>Adicionar Waybill/saca</button>
       <label>Observações gerais (opcional)<textarea rows={3} maxLength={2000} value={observation} disabled={busy} onChange={event => setObservation(event.target.value)}/></label>
-      <button type="submit" disabled={busy || !periods.length}>{busy ? 'Enviando e conferindo...' : 'Enviar contestação'}</button>
+      <button type="submit" disabled={busy || !period || fileCount > MAX_EVIDENCE_FILES}>{busy ? 'Enviando e conferindo...' : 'Enviar contestação'}</button>
     </form>
   </main>
+}
+
+function VideoPreview({ content }: { content: Blob }) {
+  const [url, setUrl] = useState('')
+  const [unplayable, setUnplayable] = useState(false)
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(content)
+    setUrl(objectUrl)
+    return () => URL.revokeObjectURL(objectUrl)
+  }, [content])
+  return <>
+    <video className="contestation-video" src={url || undefined} controls playsInline preload="metadata" onError={() => { if (url) setUnplayable(true) }} />
+    {unplayable && <p role="status">Este vídeo não pode ser reproduzido neste navegador. Use o botão do arquivo para baixá-lo.</p>}
+  </>
 }
 
 export default function FinancialContestations() {
   const { can } = useAccess()
   const [items, setItems] = useState<Submission[]>([]), [next, setNext] = useState<number | null>(null)
-  const [exportDrop, setExportDrop] = useState(''), [exportPeriod, setExportPeriod] = useState('')
+  const [catalog, setCatalog] = useState<Catalog>({ eligible: [], history: [], open: [] })
+  const [period, setPeriod] = useState(''), [partner, setPartner] = useState('')
+  const [drafts, setDrafts] = useState<Partial<Record<ContestationPartner, string>>>({})
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ id: string; index: number; content: Blob } | null>(null)
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false)
-  const load = async (offset = 0) => {
-    setBusy(true); setError('')
-    try {
-      const result = await request(undefined, `?offset=${offset}`, true)
-      setItems(previous => offset ? [...previous, ...result.submissions] : result.submissions)
-      setNext(result.nextOffset)
-    } catch (caught) { setError((caught as Error).message) }
-    finally { setBusy(false) }
+  const loadCatalog = async () => {
+    const result = await request(undefined, '?admin=periods', true) as Catalog
+    setCatalog(result)
   }
-  useEffect(() => { void load() }, [])
+  const filters = (selectedPeriod: string, selectedPartner: string, offset: number, exporting = false) =>
+    new URLSearchParams({ periodLabel: selectedPeriod, offset: String(offset), ...(selectedPartner ? { partner: selectedPartner } : {}), ...(exporting ? { export: '1' } : {}) })
+  const load = async (selectedPeriod: string, selectedPartner: string, offset = 0) => {
+    if (!selectedPeriod) return
+    const result = await request(undefined, `?${filters(selectedPeriod, selectedPartner, offset)}`, true)
+    setItems(previous => offset ? [...previous, ...result.submissions] : result.submissions)
+    setNext(result.nextOffset)
+  }
   const act = async (action: () => Promise<void>) => {
     setBusy(true); setError(''); setMessage('')
     try { await action() } catch (caught) { setError((caught as Error).message) }
     finally { setBusy(false) }
   }
+  useEffect(() => { void act(loadCatalog) }, [])
+  const changeFilters = (selectedPeriod: string, selectedPartner: string) => {
+    setPeriod(selectedPeriod); setPartner(selectedPartner); setItems([]); setNext(null); setExpanded(null); setPreview(null)
+    void act(() => load(selectedPeriod, selectedPartner))
+  }
   const downloadGroup = async (archive: boolean) => {
-    if (!exportDrop || !exportPeriod) throw new Error('Selecione um DROP e um período.')
+    if (!period) throw new Error('Selecione um período.')
     const records: Submission[] = []
     let offset: number | null = 0
     while (offset !== null) {
-      const query = new URLSearchParams({ export: '1', drop: exportDrop, periodId: exportPeriod, offset: String(offset) })
+      const query = filters(period, '', offset, true)
       const page = await request(undefined, `?${query}`, true)
       records.push(...page.submissions)
       offset = page.nextOffset
     }
-    if (!records.length) throw new Error('Nenhuma contestação encontrada para este DROP e período.')
-    const csv = contestationCsv(records)
-    const stem = `${safeContestationName(exportDrop)}_${safeContestationName(records[0].period_label)}`
+    if (!records.length) throw new Error('Nenhuma contestação encontrada para este período.')
+    const stem = safeContestationName(period)
     if (!archive) {
-      saveDownload(`${stem}_contestacoes.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      saveDownload(`${stem}_contestacoes.xlsx`, new Blob([await contestationXlsx(records)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
       setMessage(`${records.length} contestação(ões) incluídas na planilha.`)
       return
     }
+    const csv = contestationCsv(records)
     const { default: PizZip } = await import('pizzip')
     let zip = new PizZip(), bytes = 0, part = 1, saved = 0
     zip.file('contestacoes.csv', csv)
@@ -186,45 +217,117 @@ export default function FinancialContestations() {
     flush()
     setMessage(`${records.length} contestação(ões) exportadas em ${saved} ZIP(s) com planilha. Se necessário, autorize múltiplos downloads no navegador.`)
   }
-  const drops = [...new Set(items.map(item => item.drop_name))].sort((a, b) => a.localeCompare(b, 'pt-BR'))
-  const periods = [...new Map(items.filter(item => item.drop_name === exportDrop).map(item => [item.financial_period_id, { id: item.financial_period_id, label: item.period_label }])).values()]
-  const link = `${window.location.origin}/contestar-fechamento`
-  return <section className="invoice-management">
-    <header><h1>Contestações financeiras</h1><button type="button" disabled={busy} onClick={() => void load()}>Atualizar</button></header>
-    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-    <div className="invoice-link"><label>Link público compartilhado<input readOnly value={link} onFocus={event => event.target.select()} /></label><button type="button" onClick={() => void act(async () => { await navigator.clipboard.writeText(link); setMessage('Link copiado.') })}>Copiar link</button></div>
-    <div className="invoice-filters"><label>DROP para exportar<select aria-label="DROP para exportar" value={exportDrop} disabled={busy} onChange={event => { setExportDrop(event.target.value); setExportPeriod('') }}><option value="">Selecione</option>{drops.map(drop => <option key={drop}>{drop}</option>)}</select></label>
-      <label>Período para exportar<select aria-label="Período para exportar" value={exportPeriod} disabled={busy || !exportDrop} onChange={event => setExportPeriod(event.target.value)}><option value="">Selecione</option>{periods.map(period => <option key={period.id} value={period.id}>{period.label}</option>)}</select></label>
-      <button type="button" disabled={busy || !exportPeriod} onClick={() => void act(() => downloadGroup(false))}>Baixar planilha CSV</button>
-      <button type="button" disabled={busy || !exportPeriod} onClick={() => void act(() => downloadGroup(true))}>Baixar ZIP com arquivos e planilha</button>
-    </div>
-    <p>Selecione um DROP e período da lista carregada. Se faltar algum mais antigo, clique em Carregar mais. ZIPs grandes são divididos em partes de até 150 MB.</p>
-    {items.map(item => <article className="invoice-reconciliation" key={item.id}>
-      <h2>{item.drop_name} · {item.period_label}</h2>
-      <p>Responsável: {item.responsible} · {new Date(item.created_at).toLocaleString('pt-BR')} · {item.status === 'pending' ? 'Pendente' : item.status === 'reviewed' ? 'Revisada' : 'Rejeitada'}</p>
-      <p>Waybills/sacas: {item.identifiers.join(', ')}</p>
-      {item.observation && <p>Observações do DROP: {item.observation}</p>}
-      <p>Protocolo: {item.id}</p>
-      {[...item.identifiers, ...(item.files.some(file => !item.identifiers.includes(file.identifier ?? '')) ? [null] : [])].map(identifier => {
-        const observation = item.identifier_observations?.find(entry => entry.identifier === identifier)?.observation
-        const files = item.files.map((file, index) => ({ file, index })).filter(({ file }) => identifier === null ? !item.identifiers.includes(file.identifier ?? '') : file.identifier === identifier)
-        return <section className="contestation-evidence" key={identifier === null ? 'unmapped' : `identifier-${identifier}`}>
-          <h3>{identifier ? `Waybill/saca: ${identifier}` : 'Arquivos sem código informado'}</h3>
-          {observation && <p>Observação deste pacote/saca: {observation}</p>}
-          {files.map(({ file, index }) => <button key={file.path} type="button" disabled={busy} onClick={() => void act(async () => {
+  const openVideo = async (item: Submission, index: number) => {
+    setPreview(null)
+    const file = item.files[index]
+    const mime = evidenceFormat(file.name, file.type)?.mime
+    if (!mime?.startsWith('video/') || file.size < 1 || file.size > MAX_EVIDENCE_BYTES) throw new Error('Vídeo indisponível.')
+    const signed = await request({ mode: 'preview', id: item.id, fileIndex: index }, '', true)
+    const response = await fetch(signed.url, { referrerPolicy: 'no-referrer', cache: 'no-store', credentials: 'omit' })
+    if (!response.ok || !response.body) throw new Error('Não foi possível carregar o vídeo.')
+    const reader = response.body.getReader()
+    const content = new Uint8Array(file.size)
+    let received = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (received + value.byteLength > content.byteLength) {
+          await reader.cancel()
+          throw new Error('Vídeo divergente do envio original.')
+        }
+        content.set(value, received)
+        received += value.byteLength
+      }
+    } finally { reader.releaseLock() }
+    if (received !== file.size || await sha256(content.buffer) !== file.digest) throw new Error('Vídeo divergente do envio original.')
+    setPreview({ id: item.id, index, content: new Blob([content], { type: mime }) })
+  }
+  const grouped = new Map<string, Submission[]>()
+  for (const item of items) {
+    const group = grouped.get(item.drop_name) ?? []
+    group.push(item); grouped.set(item.drop_name, group)
+  }
+  const periods = [...new Set([...catalog.history, ...catalog.eligible.map(entry => entry.label)])].sort((a, b) => b.localeCompare(a, 'pt-BR', { numeric: true }))
+  const partnerLabel = (key?: ContestationPartner | null) => key ? CONTESTATION_PARTNERS[key] : 'Não identificado'
+  const details = (item: Submission) => <article className="invoice-reconciliation" key={item.id}>
+    <h3>{partnerLabel(item.partner)} · {item.responsible}</h3>
+    <p>{new Date(item.created_at).toLocaleString('pt-BR')} · {item.status === 'pending' ? 'Pendente' : item.status === 'reviewed' ? 'Revisada' : 'Rejeitada'}</p>
+    {item.observation && <p>Observações do DROP: {item.observation}</p>}
+    <p>Protocolo: {item.id}</p>
+    {[...item.identifiers, ...(item.files.some(file => !item.identifiers.includes(file.identifier ?? '')) ? [null] : [])].map(identifier => {
+      const observation = item.identifier_observations?.find(entry => entry.identifier === identifier)?.observation
+      const files = item.files.map((file, index) => ({ file, index })).filter(({ file }) => identifier === null ? !item.identifiers.includes(file.identifier ?? '') : file.identifier === identifier)
+      return <section className="contestation-evidence" key={identifier === null ? 'unmapped' : `identifier-${identifier}`}>
+        <h4>{identifier ? `Waybill/saca: ${identifier}` : 'Arquivos sem código informado'}</h4>
+        {observation && <p>Observação deste pacote/saca: {observation}</p>}
+        {files.map(({ file, index }) => <div key={index}>
+          <button type="button" disabled={busy} onClick={() => void act(async () => {
             const result = await request({ mode: 'download', id: item.id, fileIndex: index }, '', true)
             window.location.assign(result.url)
-          })}>{file.identifier || 'Código não informado'} · {file.name}</button>)}
-        </section>
+          })}>{file.identifier || 'Código não informado'} · {file.name}</button>
+          {evidenceFormat(file.name, file.type)?.mime.startsWith('video/') && <button type="button" disabled={busy}
+            onClick={() => preview?.id === item.id && preview.index === index ? setPreview(null) : void act(() => openVideo(item, index))}>
+            {preview?.id === item.id && preview.index === index ? 'Fechar vídeo' : `Ver vídeo: ${file.name}`}
+          </button>}
+          {preview?.id === item.id && preview.index === index && <VideoPreview content={preview.content} />}
+        </div>)}
+      </section>
+    })}
+    {item.review_note && <p>Revisão: {item.review_note}</p>}
+    {item.status === 'pending' && can('financeiro_manage') && <div><label>Nota da revisão<textarea maxLength={2000} value={notes[item.id] || ''} disabled={busy} onChange={event => setNotes({ ...notes, [item.id]: event.target.value })} /></label>
+      {(['reviewed', 'rejected'] as const).map(status => <button key={status} type="button" disabled={busy || (notes[item.id] || '').trim().length < 3} onClick={() => void act(async () => {
+        await request({ mode: 'review', id: item.id, status, note: notes[item.id] }, '', true)
+        await load(period, partner)
+        setMessage('Revisão registrada. Nenhum valor financeiro foi alterado.')
+      })}>{status === 'reviewed' ? 'Registrar revisão' : 'Rejeitar contestação'}</button>)}</div>}
+  </article>
+  return <section className="invoice-management">
+    <header><h1>Contestações financeiras</h1><button type="button" disabled={busy} onClick={() => void act(async () => { await loadCatalog(); await load(period, partner) })}>Atualizar</button></header>
+    {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    <div className="invoice-filters">
+      <label>Período<select aria-label="Período" value={period} disabled={busy} onChange={event => changeFilters(event.target.value, '')}><option value="">Selecione o período</option>{periods.map(label => <option key={label}>{label}</option>)}</select></label>
+      <label>Parceiro<select aria-label="Parceiro" value={partner} disabled={busy || !period} onChange={event => changeFilters(period, event.target.value)}><option value="">Todos os parceiros</option>{partners.map(key => <option value={key} key={key}>{partnerLabel(key)}</option>)}</select></label>
+      <button type="button" disabled={busy || !period} onClick={() => void act(() => downloadGroup(false))}>Baixar XLSX consolidado do período</button>
+      <button type="button" disabled={busy || !period} onClick={() => void act(() => downloadGroup(true))}>Baixar ZIP com comprovantes e planilha</button>
+    </div>
+    {period && <p>As exportações incluem todos os DROPs e parceiros do período, mesmo quando a tabela estiver filtrada.</p>}
+    {!!grouped.size && <div className="contestation-table"><table>
+      <thead><tr><th scope="col">DROP</th><th scope="col">Parceiros</th><th scope="col">Contestações carregadas</th><th scope="col">Detalhes</th></tr></thead>
+      {Array.from(grouped, ([drop, records], index) => <tbody key={drop}>
+        <tr><th scope="row">{drop}</th><td>{[...new Set(records.map(item => partnerLabel(item.partner)))].join(', ')}</td><td>{records.length}</td>
+          <td><button type="button" disabled={busy} aria-expanded={expanded === drop} aria-controls={`contestation-drop-${index}`}
+            onClick={() => { setPreview(null); setExpanded(expanded === drop ? null : drop) }}>{expanded === drop ? 'Recolher' : 'Expandir'} {drop}</button></td></tr>
+        <tr id={`contestation-drop-${index}`} hidden={expanded !== drop}><td colSpan={4}>{expanded === drop && records.map(details)}</td></tr>
+      </tbody>)}
+    </table></div>}
+    {period && !busy && !grouped.size && <p>Nenhuma contestação para os filtros selecionados.</p>}
+    {next !== null && <button type="button" disabled={busy} onClick={() => void act(() => load(period, partner, next))}>Carregar mais</button>}
+    <section className="contestation-links">
+      <h2>Links fixos de recebimento</h2>
+      <p>Trocar ou fechar um período não altera os links nem remove o histórico recebido.</p>
+      {partners.map(key => {
+        const link = `${window.location.origin}/contestar-fechamento?partner=${key}`
+        const open = catalog.open.find(entry => entry.partner === key)
+        const value = drafts[key] ?? open?.id ?? ''
+        return <div key={key}>
+          <div className="invoice-link"><label>Link público · {partnerLabel(key)}<input readOnly value={link} onFocus={event => event.target.select()} /></label>
+            <button type="button" disabled={busy} onClick={() => void act(async () => { await navigator.clipboard.writeText(link); setMessage('Link copiado.') })}>Copiar link</button></div>
+          <p>Período aberto para {partnerLabel(key)}: {open?.label ?? 'Nenhum'}</p>
+          {can('financeiro_manage') && <div className="invoice-filters">
+            <label>Recebimento · {partnerLabel(key)}<select value={value} disabled={busy} onChange={event => setDrafts({ ...drafts, [key]: event.target.value })}>
+              <option value="">Fechar recebimento</option>
+              {catalog.eligible.filter(entry => entry.partner === key).map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+            </select></label>
+            <button type="button" disabled={busy || value === (open?.id ?? '')} onClick={() => void act(async () => {
+              await request({ mode: 'set-period', partner: key, periodId: value || null }, '', true)
+              await loadCatalog()
+              setDrafts(previous => ({ ...previous, [key]: undefined }))
+              setMessage(`Recebimento de ${partnerLabel(key)} atualizado.`)
+            })}>Salvar período de {partnerLabel(key)}</button>
+          </div>}
+        </div>
       })}
-      {item.review_note && <p>Revisão: {item.review_note}</p>}
-      {item.status === 'pending' && can('financeiro_manage') && <div><label>Nota da revisão<textarea maxLength={2000} value={notes[item.id] || ''} disabled={busy} onChange={event => setNotes({ ...notes, [item.id]: event.target.value })} /></label>
-        {(['reviewed', 'rejected'] as const).map(status => <button key={status} type="button" disabled={busy || (notes[item.id] || '').trim().length < 3} onClick={() => void act(async () => {
-          await request({ mode: 'review', id: item.id, status, note: notes[item.id] }, '', true)
-          await load()
-          setMessage('Revisão registrada. Nenhum valor financeiro foi alterado.')
-        })}>{status === 'reviewed' ? 'Registrar revisão' : 'Rejeitar contestação'}</button>)}</div>}
-    </article>)}
-    {next !== null && <button type="button" disabled={busy} onClick={() => void load(next)}>Carregar mais</button>}
+    </section>
   </section>
 }

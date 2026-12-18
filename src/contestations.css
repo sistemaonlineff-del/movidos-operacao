@@ -1,0 +1,5 @@
+.contestation-table { overflow-x: auto; margin-block: 1rem; }
+.contestation-table table { width: 100%; border-collapse: collapse; }
+.contestation-table :is(th, td) { padding: .65rem; text-align: left; border-bottom: 1px solid #8885; }
+.contestation-video { display: block; width: min(100%, 38rem); max-height: 28rem; margin-block: .5rem; background: #000; }
+.contestation-links { margin-block-start: 2rem; }

@@ -17,6 +17,7 @@
 .app .cadastros-pagination button { display: inline-block; background: #e8f6f5; color: #087e83; padding: .6rem .8rem; }
 .app .cadastros-pagination button:disabled { opacity: .45; cursor: default; }
 .app .cadastros-list-page .cadastro-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: .85rem; min-width: 0; }
+@media(min-width:850px){.app .cadastros-list-page .driver-filter-grid{grid-template-columns:minmax(125px,1fr) minmax(180px,3fr) repeat(2,minmax(125px,1.3fr))}}
 .cadastro-filter-grid > label { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
 .app .cadastro-filter-grid input, .app .cadastro-filter-grid select { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .cadastro-general-search { grid-column: 1 / -1; }

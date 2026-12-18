@@ -27,7 +27,9 @@ export function driverImportTemplate() {
   XLSX.writeFile(book, "modelo-cadastro-motoristas.xlsx");
 }
 
-export function parseDriverImport(data: ArrayBuffer | Uint8Array) {
+export type DriverCorrections = Record<number, Record<string, string>>
+
+export function parseDriverImport(data: ArrayBuffer | Uint8Array, corrections: DriverCorrections = {}, excludedLines = new Set<number>()) {
   const workbook = XLSX.read(data, { type: "array" });
   const candidates = workbook.SheetNames.filter(sheet => [key(sheetName), "cadastro de motoristas"].includes(key(sheet)));
   if (candidates.length !== 1) throw new Error('Selecione um arquivo com a aba "Motoristas" ou "cadastro de motoristas" do Feishu, sem abas de cadastro duplicadas.');
@@ -43,14 +45,18 @@ export function parseDriverImport(data: ArrayBuffer | Uint8Array) {
     if (required && position === -1 || position !== headers.lastIndexOf(key(header))) throw new Error(`Confira a coluna "${header}" no modelo.`);
     return position;
   };
-  const columns = (feishu ? ["NOME COMPLETO", "CPF", "EMAIL", "CELULAR"] : driverImportColumns).map(header => column(header, true));
-  const extras = ["CNPJ", "CHAVE PIX", "CHAVE PIX 2", "Tipo de veículo", "DATA DE EMISSÃO DA CNH",
+  const requiredHeaders = feishu ? ["NOME COMPLETO", "CPF", "EMAIL", "CELULAR"] : driverImportColumns
+  const columns = requiredHeaders.map(header => column(header, true));
+  const extraHeaders = ["CNPJ", "CHAVE PIX", "CHAVE PIX 2", "Tipo de veículo", "DATA DE EMISSÃO DA CNH",
     "Nº DE REGISTRO DA CNH:", "PLACA DO VEÍCULO", "NOME DO BANCO", "AGÊNCIA",
-    "Cópia de CONTA CORRENTE COM DÍGITO", "Nº DE CONTA CORRENTE"].map(header => feishu ? column(header) : -1);
+    "Cópia de CONTA CORRENTE COM DÍGITO", "Nº DE CONTA CORRENTE"];
+  const extras = extraHeaders.map(header => feishu ? column(header) : -1);
   const seen = new Set<string>();
   const records = matrix.slice(1).flatMap((row, index) => {
-    const cells = columns.map(column => (row[column] ?? "").trim());
-    if (!cells.some(Boolean)) return [];
+    const line = index + 2;
+    if (!columns.some(column => row[column]?.trim()) && !extras.some(column => row[column]?.trim())) return [];
+    const read = (header: string, position: number) => (corrections[line]?.[header] ?? row[position] ?? "").trim();
+    const cells = columns.map((position, field) => read(requiredHeaders[field], position));
     const [name, document, email, phone, alternate_phone = ""] = cells;
     const cpf = document.replace(/[.\s-]/g, "");
     const errors: string[] = [];
@@ -62,7 +68,7 @@ export function parseDriverImport(data: ArrayBuffer | Uint8Array) {
     if (email && (email.length > 254 || !emailFormat.test(email))) errors.push("E-mail inválido");
     if ([phone, alternate_phone].some(number => number && (!/^[0-9()+. -]{8,32}$/.test(number) || number.replace(/\D/g, "").length < 8))) errors.push("Telefone inválido");
     const [cnpjValue, pixLabel, pixKey, vehicle, issuedAt, cnh_registration, vehicle_plate, bank_name, bank_branch, accountCopy, account] =
-      extras.map(position => position < 0 ? "" : (row[position] ?? "").trim());
+      extras.map((position, field) => feishu ? read(extraHeaders[field], position) : "");
     const cnpj = cnpjValue.replace(/[.\s/-]/g, "");
     if (cnpj && !/^\d{14}$/.test(cnpj)) errors.push("CNPJ deve ter 14 dígitos");
     const pixNames: Record<string, string> = { cpf: "CPF", cnpj: "CNPJ", email: "E-mail", "e-mail": "E-mail", celular: "Telefone", telefone: "Telefone", aleatoria: "Chave aleatória", "chave aleatoria": "Chave aleatória" };
@@ -85,7 +91,9 @@ export function parseDriverImport(data: ArrayBuffer | Uint8Array) {
     const additional = { cnpj, pix_key: pixKey, pix_key_type, pix_holder_name: pixKey ? name : "", vehicle_type,
       cnh_issued_at, cnh_registration, vehicle_plate, bank_name, bank_branch, bank_account: account || accountCopy, notes };
     if (Object.values(additional).some(value => value.length > 300)) errors.push("Dado cadastral acima de 300 caracteres");
-    return [{ line: index + 2, driver: { name, cpf, email, phone, alternate_phone, ...additional }, errors, warnings }];
+    if (excludedLines.has(line)) return [];
+    const fields = Object.fromEntries([...requiredHeaders, ...(feishu ? extraHeaders : [])].map((header, index) => [header, read(header, [...columns, ...extras][index])]));
+    return [{ line, fields, driver: { name, cpf, email, phone, alternate_phone, ...additional }, errors, warnings }];
   });
   if (!records.length) throw new Error("A planilha não tem motoristas preenchidos.");
   return records;

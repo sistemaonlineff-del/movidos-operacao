@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient } from '@supabase/supabase-js'
 import { configuredMailer, MailError, mailFailureMessage, verifyMailConnection } from '../../server/closing-mail.js'
-import { assertMaisEnviosClosing, maisEnviosQuantityRevision, maisEnviosSmartKey, type MaisEnviosClosing } from '../../src/maisEnviosClosing.js'
-import { createMaisEnviosPdf } from '../../src/maisEnviosReport.js'
+import { assertMaisEnviosClosing, maisEnviosQuantityRevision, maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from '../../src/maisEnviosClosing.js'
+import { createMaisEnviosPdf, parseMaisEnviosCollectionPix } from '../../src/maisEnviosReport.js'
 import { isMaisEnviosEmail, validateMaisEnviosMailText } from '../../src/maisEnviosRecipients.js'
 import { hasScreenGrant, isAccessOwner } from '../../src/screenPermissions.js'
 import { sendMaisEnviosReview } from '../../server/mais-envios-review.js'
@@ -31,6 +31,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!hasScreenGrant(permissions.data, '/financeiro/mais-envios/pagamento-total') && !hasScreenGrant(permissions.data, '/financeiro/mais-envios/pagamento-detalhes')) throw new MailError(403, 'As telas de pagamento Mais Envios foram desabilitadas para esta conta.')
     }
     const input = req.body ?? {}
+    const collectionPix = () => parseMaisEnviosCollectionPix(process.env.MAIS_ENVIOS_RECEIVING_CNPJ, process.env.MAIS_ENVIOS_RECEIVING_HOLDER)
+    if (input.mode === 'collection-pix') {
+      const pix = collectionPix()
+      if (!pix) throw new MailError(503, 'Configure o Pix de recebimento Mais Envios antes de gerar o documento de cobrança.')
+      return res.status(200).json(pix)
+    }
     if (input.mode === 'verify') {
       if (!administrator) throw new MailError(403, 'Somente administrador pode verificar a conexao de e-mail.')
       await verifyMailConnection()
@@ -69,7 +75,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const restricted = process.env.MAIL_TEST_RECIPIENT?.trim().toLowerCase()
     if (restricted && recipient.toLowerCase() !== restricted) throw new MailError(403, 'Modo de teste ativo no servidor: envio para este destinatario bloqueado.')
     const send = configuredMailer()
-    const pdf = Buffer.from(createMaisEnviosPdf(closing, contact.smart, true).output('arraybuffer'))
+    const pix = collectionPix()
+    const requiresPix = maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments).some(row => maisEnviosSmartKey(row.smart) === smartKey && row.direction === 'Smart paga para +Envios')
+    if (requiresPix && !pix) throw new MailError(503, 'Configure o Pix de recebimento Mais Envios. Nenhum e-mail enviado.')
+    const pdf = Buffer.from(createMaisEnviosPdf(closing, contact.smart, true, pix).output('arraybuffer'))
     if (pdf.length > 2000000) throw new MailError(413, 'PDF maior que 2 MB. Baixe o rascunho para envio manual.')
     const reserved = await admin.from('mais_envios_closing_mail').insert({ closing_id: closing.id, smart_key: smartKey, quantity_revision: quantityRevision, recipient, subject: mailText.subject, body: mailText.body, status: 'enviando', created_by: user.id }).select('id').single()
     if (reserved.error) {

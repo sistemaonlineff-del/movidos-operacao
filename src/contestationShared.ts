@@ -1,6 +1,9 @@
 export const CONTESTATION_BUCKET = 'financial-contestations'
 export const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024
-export const MAX_EVIDENCE_FILES = 5
+export const MAX_EVIDENCE_FILES = 10
+export const CONTESTATION_PARTNERS = { jt: 'J&T', imile: 'iMile' } as const
+export type ContestationPartner = keyof typeof CONTESTATION_PARTNERS
+export const isContestationPartner = (value: unknown): value is ContestationPartner => value === 'jt' || value === 'imile'
 
 const formats: Record<string, { extension: string; mime: string }> = {
   jpg: { extension: 'jpg', mime: 'image/jpeg' },
@@ -58,7 +61,7 @@ export function validateContestation(input: Record<string, unknown>) {
   const identifiers = rawIds.map(value => typeof value === 'string' ? value.trim() : '')
   if (identifiers.some(value => !value || value.length > 120 || /[\x00-\x1f]/.test(value)) ||
     new Set(identifiers.map(value => value.toLocaleUpperCase('pt-BR'))).size !== identifiers.length) throw new Error('Informe Waybills/sacas distintos e válidos.')
-  if (!Array.isArray(input.files) || input.files.length > MAX_EVIDENCE_FILES) throw new Error('Selecione até 5 arquivos.')
+  if (!Array.isArray(input.files) || input.files.length > MAX_EVIDENCE_FILES) throw new Error(`Selecione até ${MAX_EVIDENCE_FILES} arquivos.`)
   const files: EvidenceManifest[] = input.files.map((file: EvidenceManifest) => {
     if (!file || typeof file.name !== 'string' || file.name.length > 150 || /[\x00-\x1f/\\]/.test(file.name) ||
       typeof file.type !== 'string' || !evidenceFormat(file.name, file.type) ||

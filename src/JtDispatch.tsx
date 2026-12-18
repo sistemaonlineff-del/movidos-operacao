@@ -75,8 +75,6 @@ export function renderDispatchReport(data: DispatchReport, arrivalPhoto: HTMLIma
   }
   photo(arrivalPhoto, 755, 'CHEGADA DO CAMINHÃO')
   photo(floorPhoto, 1260, 'PISO LIMPO', data.floorNote)
-  ctx.fillStyle = '#547078'; ctx.font = '18px Arial, sans-serif'
-  ctx.fillText('Dados informados manualmente · confira antes de compartilhar', 55, 865)
   return canvas
 }
 
@@ -170,7 +168,7 @@ export default function JtDispatch({ userId = 'local' }: { userId?: string }) {
         <label>ID do relatório<input value={input.id} maxLength={60} onChange={event => setField('id', event.target.value)} placeholder="Identificação do relatório" /></label>
         <label>Data do relatório<input type="date" value={input.day} onChange={event => setField('day', event.target.value)} /></label>
         {dispatchFields.slice(0, 7).map(({ key, label }) => <label key={key}>{label}<input type="text" inputMode="numeric" value={input.numbers[key]} onChange={event => setNumber(key, event.target.value)} placeholder="0 quando não houver" /></label>)}
-        <label>Total expedido (JMS)<input value={input.numbers.dispatched} readOnly aria-describedby="jt-dispatch-total-help" /></label>
+        <label>Total expedido (JMS)<input value={input.numbers.dispatched} readOnly /></label>
         <label>Horário de chegada do caminhão<input type="time" value={input.arrival} onChange={event => setField('arrival', event.target.value)} /></label>
         {dispatchFields.slice(7).map(({ key, label }) => <label key={key}>{label}<input type="text" inputMode="numeric" value={input.numbers[key]} onChange={event => setNumber(key, event.target.value)} placeholder="0 quando não houver" /></label>)}
         <label>Status<select value={input.status} onChange={event => setField('status', event.target.value)}><option value="">Selecione</option><option>Concluído</option><option>Parcial</option><option>Pendente</option></select></label>
@@ -182,11 +180,11 @@ export default function JtDispatch({ userId = 'local' }: { userId?: string }) {
       </div>
       {(arrivalPhoto || floorPhoto) && <p>Fotos selecionadas: {arrivalPhoto?.name ?? 'sem foto de chegada'} · {floorPhoto?.name ?? 'sem foto do piso'}</p>}
       </fieldset>
-      <p id="jt-dispatch-total-help">Total expedido repete Expedição JMS automaticamente, como a linha amarela da planilha. Os demais números são manuais, inclusive volume avulso e backlog. Informe zero explicitamente quando aplicável.</p>
+      <p>Recebimento JMS: JMS &gt; Operação &gt; Monitoramento de dados &gt; Monitoramento de tipagem de recebimento (novo) &gt; Deve chegar &gt; Quantidade total de pedidos</p>
       <button type="button" disabled={busy || draftBusy} onClick={() => void saveDraft()}>Salvar rascunho</button>{' '}
       <button type="button" disabled={busy || draftBusy} onClick={() => void generate()}>Gerar imagem</button>
       {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     </div>
-    {preview && <article className="jt-dispatch-preview"><h2>Prévia horizontal</h2><img src={preview.url} alt="Imagem do relatório de fim de expedição" /><div><button type="button" onClick={() => void copy()}>Copiar imagem</button><button type="button" onClick={download}>Baixar PNG</button></div></article>}
+    {preview && <article className="jt-dispatch-preview"><h2>Prévia</h2><img src={preview.url} alt="Imagem do relatório de fim de expedição" /><div><button type="button" onClick={() => void copy()}>Copiar imagem</button><button type="button" onClick={download}>Baixar PNG</button></div></article>}
   </section>
 }

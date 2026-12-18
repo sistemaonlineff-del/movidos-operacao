@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 
 export const actor='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222'
 export const retainedTestPath='/last-mile-varzea/retidos-sem-movimentacao'
-export async function retainedDatabase(){
+export const batchMigration='supabase/migrations/20261218122000_last_mile_retained_batch.sql'
+export async function retainedDatabase({legacy=false}={}){
   const db=new PGlite()
   try{
     await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;
@@ -21,6 +22,7 @@ export async function retainedDatabase(){
     if(!hasScreen)throw new Error('Authoritative screen permission function not found')
     await db.exec(hasScreen[0])
     await db.exec(await readFile('supabase/migrations/20261217110000_last_mile_retained.sql','utf8'))
+    if(!legacy)await db.exec(await readFile(batchMigration,'utf8'))
     return db
   }catch(error){await db.close();throw error}
 }

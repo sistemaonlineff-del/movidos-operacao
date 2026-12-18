@@ -157,8 +157,9 @@ export const operationMenu: MenuEntry[] = [
   { label: 'Last Mile Várzea', children: [
     { label: 'Motoristas', path: '/cadastros/last-mile' }, { label: 'Tickets', path: '/last-mile-varzea/tickets' },
     { label: 'Retidos e sem movimentação', path: '/last-mile-varzea/retidos-sem-movimentacao' },
-    { label: 'Indicadores SLA', path: '/financeiro/jt/indicadores' }, { label: 'Fim de expedição', path: '/financeiro/jt/expedicao' },
-    { label: 'Monitoramento de entregas', path: '/financeiro/jt/monitoramento' }, { label: 'Leitor de etiquetas', path: '/leitor-etiquetas' },
+    { label: 'Indicadores SLA', path: '/financeiro/jt/indicadores' },
+    { label: 'Monitoramento de entregas', path: '/financeiro/jt/monitoramento' }, { label: 'Fim de expedição', path: '/financeiro/jt/expedicao' },
+    { label: 'Leitor de etiquetas', path: '/leitor-etiquetas' },
     { label: 'Importar roteiro', path: '/rotas-compartilhadas' }, { label: 'Rotas de entrega', path: '/rotas-entrega' },
     { label: 'Fechamentos', path: '/last-mile-varzea/fechamento-quinzenal' },
   ] },

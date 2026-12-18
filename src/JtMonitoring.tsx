@@ -83,28 +83,26 @@ export default function JtMonitoring() {
     event.target.value = ''; invalidate(); setSummary(null); setFileName(''); setBusy(true)
     try {
       if (!/\.(xlsx|xls|xlsm)$/i.test(file.name) || !file.size || file.size > 8 * 1024 * 1024) throw new Error('Selecione o Excel exportado do JMS, de até 8 MB.')
-      setSummary(await summarizeMonitoringWorkbook(await file.arrayBuffer())); setFileName(file.name)
-      setMessage('Monitoramento lido. Confira o período e os filtros usados na exportação do JMS.')
+      const data = await summarizeMonitoringWorkbook(await file.arrayBuffer())
+      await generate(data)
+      setSummary(data); setFileName(file.name)
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Não foi possível ler o monitoramento.') }
     finally { setBusy(false) }
   }
-  const generate = async () => {
-    invalidate()
-    if (!summary) { setError('Importe o monitoramento do JMS primeiro.'); return }
-    setBusy(true)
+  const generate = async (data: MonitoringSummary) => {
     const generated: Image[] = []
     try {
       const now = new Date()
       const header = validateMonitoringHeader(base, dateInput(now), now.toTimeString().slice(0, 5))
-      for (const canvas of renderMonitoringImages(summary, header)) {
+      for (const canvas of renderMonitoringImages(data, header)) {
         const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Não foi possível gerar o PNG.')), 'image/png'))
         generated.push({ blob, url: URL.createObjectURL(blob), day: header.day })
       }
-      setImages(generated); setMessage('Imagens prontas. Confira os dados antes de compartilhar.')
+      setImages(generated)
     } catch (caught) {
       generated.forEach(image => URL.revokeObjectURL(image.url))
-      setError(caught instanceof Error ? caught.message : 'Não foi possível gerar as imagens.')
-    } finally { setBusy(false) }
+      throw caught
+    }
   }
   const copy = async (image: Image) => {
     setError(''); setMessage('')
@@ -115,24 +113,21 @@ export default function JtMonitoring() {
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Falha ao copiar. Use Baixar PNG.') }
   }
   return <section className="jt-dispatch">
-    <header><h1>J&amp;T · Monitoramento de entregas</h1><p>Importe o Excel exportado do JMS para montar o resumo por motorista e as imagens para compartilhar. Os dados ficam somente nesta tela, sem gravação ou envio automático.</p></header>
+    <header><h1>J&amp;T · Monitoramento de entregas</h1></header>
     <div className="jt-dispatch-form">
+      <p>JMS: Operação &gt; Monitoramento de dados &gt; Monitoramento de bipagem de entrega (novo) &gt; Consultar &gt; Clicar no número da coluna Número total de expedido &gt; Exportar &gt; Central de Downloads</p>
       <label>Relatório de monitoramento do JMS<input type="file" accept=".xlsx,.xls,.xlsm" disabled={busy} onChange={event => void importFile(event)} /></label>
-      <p>Use a exportação com Número de pedido JMS, Entregador, Tempo de digitação e Horário Registro Pacote Problemático na aba sheet0. Não use a planilha de trabalho.</p>
       <div className="jt-dispatch-grid">
         <label>Base do monitoramento<input value={base} readOnly /></label>
       </div>
-      <p>O monitoramento usa Tempo de digitação para contar entregas. Quando toda essa coluna vem vazia, usa Horário da entrega, se disponível. Sem horário de entrega na coluna usada, um registro problemático indica insucesso; sem os dois, fica como baixa pendente. A taxa é entregue dividido por expedido, não um SLA de prazo.</p>
-      {summary?.usedDeliveryTime && <p role="status">Este arquivo veio sem horários de digitação. A contagem usou a coluna Horário da entrega.</p>}
-      <p>A imagem usa a data e o horário locais do momento em que é gerada. O período dos dados é o da exportação do JMS.</p>
       {summary && <div role="status"><p>{fileName} · {summary.total.toLocaleString('pt-BR')} remessas · {summary.drivers.length} motoristas</p><p>Baixa pendente: {summary.pending} · Entregue: {summary.delivered} · Insucesso: {summary.unsuccessful} · Taxa de baixa: {percent(summary.rate)}</p></div>}
       {summary && summary.duplicateRows > 0 && <p role="alert">{summary.duplicateRows} remessa(s) repetida(s) no arquivo. Cada linha foi contada como na planilha; confira a exportação antes de compartilhar.</p>}
-      <button type="button" disabled={busy || !summary} onClick={() => void generate()}>Gerar imagens do monitoramento</button>
+      {busy && <p role="status">Gerando imagens…</p>}
       {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     </div>
     {images.map((image, index) => <article className="jt-dispatch-preview" key={image.url}><h2>Monitoramento · página {index + 1} de {images.length}</h2><img src={image.url} alt={`Imagem do monitoramento página ${index + 1}`} /><div>
-      <button type="button" onClick={() => void copy(image)}>Copiar imagem {index + 1}</button>
-      <button type="button" onClick={() => { const link = document.createElement('a'); link.href = image.url; link.download = `jt-monitoramento-${image.day}-${index + 1}.png`; link.click() }}>Baixar PNG {index + 1}</button>
+      <button type="button" onClick={() => void copy(image)}>Copiar imagem</button>
+      <button type="button" onClick={() => { const link = document.createElement('a'); link.href = image.url; link.download = `jt-monitoramento-${image.day}-${index + 1}.png`; link.click() }}>Baixar PNG</button>
     </div></article>)}
   </section>
 }

@@ -31,24 +31,24 @@ test('J&T indicators store the calculated daily SLA and download one combined PN
       }
     })
     await page.goto(`http://127.0.0.1:${server.address().port}`)
-    await page.getByText('JMS > Indicadores do negócio > Prazo > Entrega realizada', { exact: true }).waitFor()
+    await page.getByText(/Entrega realizada.*Deve ser assinado/).waitFor()
     const excel = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(excel, XLSX.utils.aoa_to_sheet([
-      ['Número da Remessa', 'Tipo Problemático', 'Horário da entrega'],
-      ['TEST-1', 'Atraso', ''], ['TEST-2', 'Outro', '12:00'], ['TEST-3', '', ''],
+      ['Número da Remessa', 'Tipo Problemático', 'Horário da entrega', 'Data prevista de entrega', 'Entregue no prazo？'],
+      ['TEST-1', 'Atraso', '10:00', '09/12/2026', 'N'], ['TEST-2', 'Outro', '12:00', '09/12/2026', 'Y'], ['TEST-3', '', '', '09/12/2026', ''],
     ]), 'sheet0')
-    await page.getByLabel('Data do relatório').fill('2026-12-09')
     await page.getByLabel(/Relatório exportado do JMS/).setInputFiles({ name: 'relatorio.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(excel, { type: 'buffer', bookType: 'xlsx' }) })
     await page.getByLabel('2026-12-09', { exact: true }).getByText('33,33%').waitFor()
+    assert.equal(await page.getByLabel('Data do relatório').inputValue(), '2026-12-09')
     await page.getByRole('button', { name: 'Gerar imagem' }).click()
     await page.getByAltText('Imagem do relatório SLA diário').waitFor()
     const sizes = await page.locator('.sla-previews img').evaluateAll(images => images.map(image => [image.naturalWidth, image.naturalHeight]))
     assert.deepEqual(sizes, [[1100, 761]])
     const drawn = await page.evaluate(() => window.reportTexts)
     assert.ok(drawn.some(([text, color]) => text === '33,33%' && color === '#ff0000'))
-    assert.ok(drawn.some(([text]) => text === 'Qtd. de entregas no prazo*: 1'))
-    assert.ok(drawn.some(([text]) => text === 'Fora do prazo*: 2'))
-    assert.ok(drawn.some(([text]) => text.includes('Não compara com o prazo prometido')))
+    assert.ok(drawn.some(([text]) => text === 'Qtd. de entregas no prazo: 1'))
+    assert.ok(drawn.some(([text]) => text === 'Fora do prazo: 2'))
+    assert.ok(!drawn.some(([text]) => text.includes('Não compara com o prazo prometido')))
     assert.deepEqual(drawn.map(([text]) => text).filter(text => ['Atraso', 'Outro', 'Sem tipo informado'].includes(text)), ['Atraso', 'Outro'])
     await page.getByRole('article').filter({ hasText: 'SLA diário' }).getByRole('button', { name: 'Copiar imagem' }).click()
     await page.getByText('Imagem copiada. Cole no WhatsApp e confira antes de enviar.').waitFor()

@@ -105,8 +105,8 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
   const { canScreen } = useAccess();
   const formPath = kind === "last_mile" ? "/cadastros/last-mile/novo" : "/cadastros/novo";
   const canEdit = canScreen(formPath);
-  const [filters, setFilters] = useState(createCadastroFilters);
-  const [draft, setDraft] = useState(createCadastroFilters);
+  const [filters, setFilters] = useState(() => createCadastroFilters(kind === "last_mile" ? "" : undefined));
+  const [draft, setDraft] = useState(() => createCadastroFilters(kind === "last_mile" ? "" : undefined));
   const [refresh, setRefresh] = useState(0);
   const [selected, setSelected] = useState<string[]>([]);
   const [bulkRows, setBulkRows] = useState<DropRow[] | null>(null);
@@ -197,7 +197,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
     setExporting(true);
     setError("");
     try {
-      const all = await readAllForExport(filters, kind, allStatuses);
+      const all = await readAllForExport(kind === "last_mile" && allStatuses ? createCadastroFilters("") : filters, kind, allStatuses);
       const rows = all.map((drop) => ({
         ID: drop.legacy_id ?? "",
         Status: drop.status ?? "",
@@ -288,7 +288,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
             Limpar filtros
           </button>
         </div>
-        <div className="filter-grid cadastro-filter-grid">
+        <div className={`filter-grid cadastro-filter-grid${kind === "last_mile" ? " driver-filter-grid" : ""}`}>
           <label className="cadastro-general-search">
             Busca
             <input
@@ -296,13 +296,13 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
               aria-label="Busca"
               value={draft.query}
               onChange={(event) => change("query", event.target.value)}
-              placeholder="ID, DROP, responsável ou zona…"
+              placeholder={kind === "last_mile" ? "Nome, telefone ou município…" : "ID, DROP, responsável ou zona…"}
             />
           </label>
-          <label>
+          {kind === "drop_off" && <label>
             ID
             <input aria-label="ID" inputMode="numeric" value={draft.legacy_id} onChange={(event) => change("legacy_id", event.target.value)} />
-          </label>
+          </label>}
           <label>
             Status
             <select
@@ -375,14 +375,14 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
             disabled={busy || exporting}
             onClick={() => void exportRows()}
           >
-            {exporting ? "Gerando Excel…" : `Baixar ${kindLabel} filtrados`}
+            {exporting ? "Gerando Excel…" : kind === "last_mile" ? "Baixar cadastros filtrados" : `Baixar ${kindLabel} filtrados`}
           </button>
           <button
             className="secondary"
             disabled={busy || exporting}
             onClick={() => void exportRows(true)}
           >
-            Baixar {kindLabel} filtrados (todos os status)
+            {kind === "last_mile" ? "Baixar todos os cadastros" : `Baixar ${kindLabel} filtrados (todos os status)`}
           </button>
           <button
             className="secondary"
@@ -410,7 +410,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
           <table aria-busy={busy}>
             <thead>
               <tr>
-                {(kind === "last_mile" ? ["ID", "Status", "Motorista", "CPF", "Telefone", "Placa", "Cidade"] : [
+                {(kind === "last_mile" ? ["Status", "Motorista", "CPF", "Telefone", "Placa", "Cidade"] : [
                   "ID",
                   "Status",
                   "Drop",
@@ -430,7 +430,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
             <tbody>
               {rows.map((drop) => (
                 <tr key={drop.id} className={`${drop.is_active === false ? "inactive-record " : ""}${canEdit ? "cadastro-row" : ""}`} title={drop.is_active === false ? drop.deactivated_reason || "Cadastro desativado" : canEdit ? "Clique para abrir o cadastro" : undefined} onClick={canEdit ? () => navigate(`${formPath}?edit=${drop.id}`) : undefined}>
-                  <td>{drop.legacy_id ?? "—"}</td>
+                  {kind === "drop_off" && <td>{drop.legacy_id ?? "—"}</td>}
                   <td>
                     <span className={`pill status-${statusTone(drop.status)}`}>
                       {drop.status}
@@ -465,7 +465,7 @@ export default function CadastrosLista({ kind = "drop_off" }: { kind?: Registrat
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={kind === "last_mile" ? 8 : canEdit ? 11 : 10} className="empty">
+                  <td colSpan={kind === "last_mile" ? 7 : canEdit ? 11 : 10} className="empty">
                     {busy
                       ? "Carregando cadastros…"
                       : error
