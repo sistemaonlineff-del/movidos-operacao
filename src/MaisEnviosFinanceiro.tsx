@@ -8,7 +8,7 @@ import MaisEnviosCnabPanel from './MaisEnviosCnabPanel'
 import MaisEnviosQuantityEditor from './MaisEnviosQuantityEditor'
 import { isMaisEnviosEmail, maisEnviosTemplateKey, suggestMaisEnviosEmail, validateMaisEnviosMailText } from './maisEnviosRecipients'
 import { createOutlookDraft, downloadOutlookDraft, safeFileName } from './emailDraft'
-import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosPostingValidity, maisEnviosQuantityRevision, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
+import { assertMaisEnviosClosing, importMaisEnviosCsv, maisEnviosCodeValidity, maisEnviosEffectiveRows, maisEnviosPostingValidity, maisEnviosQuantityRevision, maisEnviosSmartKey, maisEnviosSummaries, matchMaisEnviosPostingSmarts, validateMaisEnviosRows,
   type MaisEnviosClosing, type MaisEnviosClosingContact, type MaisEnviosClosingRow } from './maisEnviosClosing'
 import { createMaisEnviosPdf, maisEnviosMarketHeaders, maisEnviosMoney, maisEnviosPostingHeaders, maisEnviosValidityLabel, parseMaisEnviosCollectionPix } from './maisEnviosReport'
 import './mais-envios-financeiro.css'
@@ -66,7 +66,8 @@ export default function MaisEnviosFinanceiro() {
   const summaries = current ? maisEnviosSummaries(current.rows, current.period, current.quantity_adjustments) : []
   const pending = current?.rows.filter(row => row.validity === 'pending' || !row.smart.trim()).length ?? 0
   const smartNames = [...new Set([...registrations.map(row => row.smart), ...(current?.rows.map(row => row.smart) ?? [])].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'))
-  const visible = current?.rows.filter(row => row.kind === kind && (!smart || maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart)) && (!validity || row.validity === validity)) ?? []
+  const effectiveRows = current ? maisEnviosEffectiveRows(current.rows, current.quantity_adjustments) : []
+  const visible = effectiveRows.filter(row => row.kind === kind && (!smart || maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart)) && (!validity || row.validity === validity))
   const pages = Math.max(1, Math.ceil(visible.length / 50)), actualPage = Math.min(page, pages - 1)
   const load = async () => {
     setLoading(true); setLoadFailed(false); setError('')
@@ -316,8 +317,8 @@ export default function MaisEnviosFinanceiro() {
     try {
       if (excel) {
         const XLSX = await import('xlsx'), workbook = XLSX.utils.book_new()
-        const marketplace = current.rows.filter(row => row.kind === 'marketplace').map(row => [row.period, ...row.values.slice(0, 4), row.smart, row.code, row.values[6], row.createdAt, maisEnviosValidityLabel[row.validity]])
-        const postings = current.rows.filter(row => row.kind === 'posting').map(row => [row.period, row.code, ...row.values.slice(1, 8), row.valueCents / 100, maisEnviosValidityLabel[row.validity], row.smart])
+        const marketplace = effectiveRows.filter(row => row.kind === 'marketplace').map(row => [row.period, ...row.values.slice(0, 4), row.smart, row.code, row.values[6], row.createdAt, maisEnviosValidityLabel[row.validity]])
+        const postings = effectiveRows.filter(row => row.kind === 'posting').map(row => [row.period, row.code, ...row.values.slice(1, 8), row.valueCents / 100, maisEnviosValidityLabel[row.validity], row.smart])
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([maisEnviosMarketHeaders, ...marketplace]), 'Marketplace')
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([maisEnviosPostingHeaders, ...postings]), 'Postagens')
         XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Smart', 'Pacotes', 'Objetos Marketplace', 'Postagem paga', '15% Smart', '85% +Envios', 'Resultado', 'Situacao', 'Pacotes originais', 'Ajuste de pacotes', 'Motivo', 'Revisao'], ...summaries.map(row => [row.smart, row.packages, row.marketplaceCents / 100, row.postingCents / 100, row.smartShareCents / 100, row.companyShareCents / 100, row.resultCents / 100, row.direction, row.originalPackages, row.packages - row.originalPackages, row.adjustment?.reason ?? '', row.adjustment?.revision ?? 0])]), 'Resumo Final')

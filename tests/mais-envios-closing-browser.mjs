@@ -79,17 +79,19 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
           if(state.failQuantityHistory)return json({message:'Historico indisponivel'},503)
           return json(state.quantityHistory.filter(item=>`eq.${item.smart_key}`===url.searchParams.get('smart_key')).slice().reverse())
         }
-        if(table==='correct_mais_envios_quantity'){
+        if(table==='correct_mais_envios_quantity'||table==='correct_mais_envios_validity'){
           assert.ok(manage)
           const body=request.postDataJSON(),closing=state.records.find(item=>item.id===body.p_closing_id)
           assert.ok(closing);assert.equal(body.p_expected_revision,closing.quantity_revision??0)
-          assert.ok(Number.isInteger(body.p_packages)&&body.p_packages>=0&&body.p_reason.length>=5)
+          const edits=body.p_edits
+          const packages=edits ? closing.rows.filter(item=>item.smart.toLowerCase()===body.p_smart_key&&item.kind==='marketplace'&&(edits[item.id]??item.validity)==='valid').length : body.p_packages
+          assert.ok(Number.isInteger(packages)&&packages>=0&&body.p_reason.length>=5)
           if(state.failQuantity)return json({message:'O fechamento mudou. Atualize antes de corrigir.',code:'40001'},409)
           const previous=closing.quantity_adjustments?.find(item=>item.smart_key===body.p_smart_key)
           const original=closing.rows.filter(item=>item.smart.toLowerCase()===body.p_smart_key&&item.kind==='marketplace'&&item.validity==='valid').length
           closing.quantity_revision=(closing.quantity_revision??0)+1
-          state.quantityHistory.push({closing_id:closing.id,smart_key:body.p_smart_key,revision:closing.quantity_revision,original_packages:original,previous_packages:previous?.packages??original,packages:body.p_packages,reason:body.p_reason,created_by:user.id,created_at:'2026-12-16T12:00:00Z'})
-          closing.quantity_adjustments=[...(closing.quantity_adjustments??[]).filter(item=>item.smart_key!==body.p_smart_key),{smart_key:body.p_smart_key,packages:body.p_packages,reason:body.p_reason,revision:closing.quantity_revision}]
+          state.quantityHistory.push({closing_id:closing.id,smart_key:body.p_smart_key,revision:closing.quantity_revision,original_packages:original,previous_packages:previous?.packages??original,packages,reason:body.p_reason,validity_edits:edits??null,created_by:user.id,created_at:'2026-12-16T12:00:00Z'})
+          closing.quantity_adjustments=[...(closing.quantity_adjustments??[]).filter(item=>item.smart_key!==body.p_smart_key),{smart_key:body.p_smart_key,packages,reason:body.p_reason,revision:closing.quantity_revision,...(edits?{validity_edits:edits}:{})}]
           return json(closing)
         }
         if(table==='mais_envios_mail_recipients')return json(state.recipients)
@@ -123,6 +125,7 @@ async function fixture({mobile=false,manage=true,cadastros=manage,active=true,ad
       if(url.pathname==='/api/financial/mais-envios'){
         assert.ok(active&&manage);assert.equal(request.headers().authorization,`Bearer ${jwt}`)
         const payload=request.postDataJSON(),closing=state.records.find(row=>row.id===payload.closingId)
+        if(payload.mode==='collection-pix')return json({cnpj:'12.345.678/0001-95',holder:'Beneficiario de teste'})
         if(payload.mode==='configuration'){
           state.mailActions.push(payload)
           return json({configured:true,from:'sender@example.invalid',testRecipient:state.testRecipient})
@@ -444,6 +447,20 @@ try{
     await p.getByRole('status').filter({hasText:'E-mail aceito pelo provedor'}).waitFor()
     assert.equal(q.state.sends.length,1);assert.equal(q.state.sends[0].expectedQuantityRevision,1)
     assert.equal(q.state.logs.length,3);assert.equal(await resend.isDisabled(),true)
+    if(!mobile){
+      await open.click()
+      const code=dialog.getByRole('combobox',{name:/^Válido\?/}).first()
+      const previous=await code.inputValue()
+      const next=previous==='valid'?'invalid':'valid'
+      await code.selectOption(next)
+      await dialog.getByLabel('Motivo da correcao',{exact:true}).fill('Conferência por código')
+      await save.waitFor()
+      p.once('dialog',event=>event.accept())
+      await save.click()
+      await dialog.waitFor({state:'hidden'})
+      assert.deepEqual(Object.values(q.state.records[0].quantity_adjustments.at(-1).validity_edits),[next])
+      assert.equal(q.state.sends.length,1,'Changing validity must not send mail')
+    }
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1))
     assert.deepEqual(q.state.errors,[]);await q.context.close()
   }

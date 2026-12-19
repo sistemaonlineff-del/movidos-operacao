@@ -1,5 +1,9 @@
 .mais-envios-finance{contain:inline-size;min-width:0;color:var(--text,#20332f)}
-.mef-quantity-modal{border:0;max-width:min(740px,calc(100vw - 32px));max-height:90vh;overflow-y:auto;text-align:left;font-size:14px;overflow-wrap:anywhere}
+.mef-quantity-modal{border:0;width:min(1180px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:90vh;overflow-y:auto;text-align:left;font-size:14px;overflow-wrap:anywhere}
+.mef-code-table{overflow:auto;max-height:36vh;border:1px solid var(--border,#d5e0de)}
+.mef-code-table table{width:100%;border-collapse:collapse}
+.mef-code-table th,.mef-code-table td{padding:7px;text-align:left;border:1px solid var(--border,#d5e0de);min-width:72px}
+.mef-code-table th{position:sticky;top:0;background:var(--surface,#eaf3f3);white-space:nowrap}
 .mef-quantity-modal::backdrop{background:rgba(0,0,0,.45)}
 .mef-quantity-modal label{display:grid;gap:6px;margin:12px 0;font-weight:600}
 .mef-quantity-modal input,.mef-quantity-modal textarea{width:100%;max-width:100%;min-width:0}

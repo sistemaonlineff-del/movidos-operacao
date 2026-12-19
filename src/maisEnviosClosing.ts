@@ -7,7 +7,8 @@ export type MaisEnviosClosingRow = {
   valueCents: number; validity: MaisEnviosValidity; manual: 'valid' | 'invalid' | null;
 }
 export type MaisEnviosClosingContact = { smart: string; email: string; responsible: string; registrationId: string | null }
-export type MaisEnviosQuantityAdjustment = { smart_key: string; packages: number; reason: string; revision: number }
+export type MaisEnviosValidityEdits = Record<string, 'valid' | 'invalid'>
+export type MaisEnviosQuantityAdjustment = { smart_key: string; packages: number; reason: string; revision: number; validity_edits?: MaisEnviosValidityEdits }
 export type MaisEnviosClosing = { id: string; period: string; rows: MaisEnviosClosingRow[]; contacts: MaisEnviosClosingContact[]; subject: string; body: string; quantity_revision?: number; quantity_adjustments?: MaisEnviosQuantityAdjustment[] }
 export const maisEnviosSmartKey = (name: string) => name.trim().toLocaleLowerCase('pt-BR')
 export const maisEnviosQuantityRevision = (closing: MaisEnviosClosing, smart: string) =>
@@ -124,9 +125,18 @@ export function matchMaisEnviosPostingSmarts(rows: MaisEnviosClosingRow[]): Mais
   })
 }
 
+export function maisEnviosEffectiveRows(rows: MaisEnviosClosingRow[], adjustments: MaisEnviosQuantityAdjustment[] = []) {
+  if (!Array.isArray(adjustments) || adjustments.some(item => !item)) throw new Error('Ajuste de quantidade invalido. Atualize o fechamento.')
+  const bySmart = new Map(adjustments.map(item => [item.smart_key, item.validity_edits]))
+  return rows.map(row => {
+    const edits = bySmart.get(maisEnviosSmartKey(row.smart))
+    return edits && Object.hasOwn(edits, row.id) ? { ...row, validity: edits[row.id] } : row
+  })
+}
+
 export function maisEnviosSummaries(rows: MaisEnviosClosingRow[], period: string, adjustments: MaisEnviosQuantityAdjustment[] = []) {
   const groups = new Map<string, { smart: string; packages: number; postingCents: number }>()
-  for (const row of rows) {
+  for (const row of maisEnviosEffectiveRows(rows, adjustments)) {
     if (maisEnviosSmartKey(row.period) !== maisEnviosSmartKey(period) || !row.smart.trim()) continue
     const key = maisEnviosSmartKey(row.smart)
     const group = groups.get(key) ?? { smart: row.smart.trim(), packages: 0, postingCents: 0 }
@@ -142,12 +152,17 @@ export function maisEnviosSummaries(rows: MaisEnviosClosingRow[], period: string
     new Set(adjustments.map(item => item.smart_key)).size !== adjustments.length) {
     throw new Error('Ajuste de quantidade invalido. Atualize o fechamento.')
   }
+  const originals = new Map<string, number>()
+  for (const row of rows) if (row.kind === 'marketplace' && row.validity === 'valid' && maisEnviosSmartKey(row.period) === maisEnviosSmartKey(period)) {
+    const key = maisEnviosSmartKey(row.smart)
+    originals.set(key, (originals.get(key) ?? 0) + 1)
+  }
   return [...groups.values()].map(group => {
     const adjustment = adjustments.find(item => item.smart_key === maisEnviosSmartKey(group.smart))
     const packages = adjustment?.packages ?? group.packages
     const marketplaceCents = packages * 50
     const net = BigInt(group.postingCents) * 85n - BigInt(marketplaceCents) * 100n
-    return { ...group, packages, originalPackages: group.packages, adjustment, marketplaceCents, smartShareCents: rounded(BigInt(group.postingCents) * 15n), companyShareCents: rounded(BigInt(group.postingCents) * 85n),
+    return { ...group, packages, originalPackages: originals.get(maisEnviosSmartKey(group.smart)) ?? 0, adjustment, marketplaceCents, smartShareCents: rounded(BigInt(group.postingCents) * 15n), companyShareCents: rounded(BigInt(group.postingCents) * 85n),
       resultCents: Math.abs(rounded(net)), direction: net > 0n ? 'Smart paga para +Envios' : net < 0n ? '+Envios paga para Smart' : 'Quitado' }
   }).sort((left, right) => left.smart.localeCompare(right.smart, 'pt-BR'))
 }

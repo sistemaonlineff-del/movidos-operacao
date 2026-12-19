@@ -49,6 +49,7 @@ export function ContestationUpload() {
   const period = periods.find(period => period.partner === partner)
   const [observation, setObservation] = useState('')
   const [entries, setEntries] = useState<ContestationItem[]>(() => [newContestationItem()])
+  const [localVideo, setLocalVideo] = useState<{ entryId: string; file: File } | null>(null)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('')
   const form = useRef<HTMLFormElement>(null), submitting = useRef(false)
   const fileCount = entries.reduce((sum, entry) => sum + entry.files.length, 0)
@@ -97,9 +98,10 @@ export function ContestationUpload() {
     } catch (caught) { setError((caught as Error).message) }
     finally { submitting.current = false; setBusy(false) }
   }
-  return <main className="invoice-public">
+  const visibleVideo = localVideo && entries.some(entry => entry.id === localVideo.entryId && entry.files.includes(localVideo.file)) ? localVideo : null
+  return <main className={`invoice-public contestation-public${partner ? ` contestation-${partner}` : ''}`}>
     <img src="/brand/movidos-fish.png" alt="Movidos" />
-    <h1>Contestar fechamento</h1>
+    <h1>Contestar fechamento{partner ? ` · ${CONTESTATION_PARTNERS[partner]}` : ''}</h1>
     <p>Informe cada Waybill ou saca junto de sua observação e seus comprovantes. Cada arquivo fica vinculado ao código da mesma linha. O envio não altera valores nem aprova solicitações automaticamente.</p>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     <form ref={form} onSubmit={event => { event.preventDefault(); void submit() }}>
@@ -119,7 +121,14 @@ export function ContestationUpload() {
           <label>Comprovantes do pacote/saca {index + 1}<input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.mp4,.mov,.webm,image/jpeg,image/png,image/webp,application/pdf,video/mp4,video/quicktime,video/webm" onChange={event => putEntry(entry.id, { files: Array.from(event.target.files ?? []) })}/></label>
           <label>Observação do pacote/saca {index + 1}<textarea aria-label={`Observação do pacote/saca ${index + 1}`} rows={3} maxLength={2000} value={entry.observation} onChange={event => putEntry(entry.id, { observation: event.target.value })}/></label>
         </div>
-        {entry.files.length > 0 && <p>Arquivos deste código: {entry.files.map(file => file.name).join(', ')}</p>}
+        {entry.files.length > 0 && <ul className="contestation-local-files">{entry.files.map((file, fileIndex) => {
+          const format = evidenceFormat(file.name, file.type || evidenceType(file.name))
+          const playing = visibleVideo?.entryId === entry.id && visibleVideo.file === file
+          return <li key={fileIndex}>{file.name}{format?.mime.startsWith('video/') && <>
+            <button type="button" aria-expanded={playing} onClick={() => setLocalVideo(playing ? null : { entryId: entry.id, file })}>{playing ? 'Fechar vídeo' : `Ver vídeo: ${file.name}`}</button>
+            {playing && <VideoPreview content={file} />}
+          </>}</li>
+        })}</ul>}
         <button type="button" disabled={entries.length === 1} aria-label={`Remover pacote/saca ${index + 1}`} onClick={() => setEntries(previous => previous.filter(item => item.id !== entry.id))}>Remover linha</button>
       </fieldset>)}
       <button type="button" disabled={busy || entries.length >= 100} onClick={() => setEntries(previous => [...previous, newContestationItem()])}>Adicionar Waybill/saca</button>
@@ -139,7 +148,7 @@ function VideoPreview({ content }: { content: Blob }) {
   }, [content])
   return <>
     <video className="contestation-video" src={url || undefined} controls playsInline preload="metadata" onError={() => { if (url) setUnplayable(true) }} />
-    {unplayable && <p role="status">Este vídeo não pode ser reproduzido neste navegador. Use o botão do arquivo para baixá-lo.</p>}
+    {unplayable && <p role="status">Este navegador não consegue reproduzir o vídeo. Você ainda pode conferir o arquivo fora do sistema.</p>}
   </>
 }
 
@@ -250,7 +259,7 @@ export default function FinancialContestations() {
   }
   const periods = [...new Set([...catalog.history, ...catalog.eligible.map(entry => entry.label)])].sort((a, b) => b.localeCompare(a, 'pt-BR', { numeric: true }))
   const partnerLabel = (key?: ContestationPartner | null) => key ? CONTESTATION_PARTNERS[key] : 'Não identificado'
-  const details = (item: Submission) => <article className="invoice-reconciliation" key={item.id}>
+  const details = (item: Submission) => <article className={`invoice-reconciliation contestation-partner-card${item.partner ? ` contestation-${item.partner}` : ''}`} key={item.id}>
     <h3>{partnerLabel(item.partner)} · {item.responsible}</h3>
     <p>{new Date(item.created_at).toLocaleString('pt-BR')} · {item.status === 'pending' ? 'Pendente' : item.status === 'reviewed' ? 'Revisada' : 'Rejeitada'}</p>
     {item.observation && <p>Observações do DROP: {item.observation}</p>}
@@ -292,6 +301,10 @@ export default function FinancialContestations() {
       <button type="button" disabled={busy || !period} onClick={() => void act(() => downloadGroup(true))}>Baixar ZIP com comprovantes e planilha</button>
     </div>
     {period && <p>As exportações incluem todos os DROPs e parceiros do período, mesmo quando a tabela estiver filtrada.</p>}
+    {period && <div className="contestation-partner-nav" aria-label="Visualização por parceiro">
+      <button type="button" aria-pressed={!partner} disabled={busy} onClick={() => changeFilters(period, '')}>Visão geral</button>
+      {partners.map(key => <button type="button" key={key} className={`contestation-${key}`} aria-pressed={partner === key} disabled={busy} onClick={() => changeFilters(period, key)}>{partnerLabel(key)}</button>)}
+    </div>}
     {!!grouped.size && <div className="contestation-table"><table>
       <thead><tr><th scope="col">DROP</th><th scope="col">Parceiros</th><th scope="col">Contestações carregadas</th><th scope="col">Detalhes</th></tr></thead>
       {Array.from(grouped, ([drop, records], index) => <tbody key={drop}>
@@ -310,7 +323,8 @@ export default function FinancialContestations() {
         const link = `${window.location.origin}/contestar-fechamento?partner=${key}`
         const open = catalog.open.find(entry => entry.partner === key)
         const value = drafts[key] ?? open?.id ?? ''
-        return <div key={key}>
+        return <div key={key} className={`contestation-partner-card contestation-${key}`}>
+          <h3>{partnerLabel(key)}</h3>
           <div className="invoice-link"><label>Link público · {partnerLabel(key)}<input readOnly value={link} onFocus={event => event.target.select()} /></label>
             <button type="button" disabled={busy} onClick={() => void act(async () => { await navigator.clipboard.writeText(link); setMessage('Link copiado.') })}>Copiar link</button></div>
           <p>Período aberto para {partnerLabel(key)}: {open?.label ?? 'Nenhum'}</p>

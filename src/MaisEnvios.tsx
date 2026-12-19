@@ -15,7 +15,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const labels: Record<MaisEnviosField, string> = {
   cnpj: 'CNPJ', smart: 'Smart (nome)', responsavel: 'Responsavel', telefone: 'Telefone',
   email: 'Email', endereco: 'Endereco', numero: 'Numero', complemento: 'Complemento',
-  bairro: 'Bairro', cidade: 'Cidade', uf: 'UF', cep: 'CEP', tamanho_camiseta: 'Tamanho camiseta',
+  bairro: 'Bairro', cidade: 'Cidade', uf: 'UF', cep: 'CEP', tamanho_camiseta: 'Tamanho camiseta', agf_parceira: 'AGF parceira',
 }
 type StageEvent = { id: string; previous_stage: number | null; etapa: number; changed_by: string; changed_at: string }
 

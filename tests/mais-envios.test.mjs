@@ -139,7 +139,7 @@ test('Mais Envios SQL: RLS, autoria, historico imutavel, isolamento e repeticao'
 })
 
 function createMaisEnviosMock() {
-  const fields = ['cnpj', 'smart', 'responsavel', 'telefone', 'email', 'endereco', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cep', 'tamanho_camiseta']
+  const fields = ['cnpj', 'smart', 'responsavel', 'telefone', 'email', 'endereco', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cep', 'tamanho_camiseta', 'agf_parceira']
   const state = { rows: Array.from({ length: 56 }, (_, index) => ({ ...Object.fromEntries(fields.map(field => [field, ''])),
     id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, smart: `Smart ${String(index + 1).padStart(2, '0')}`,
     etapa: index % 6 + 1, created_by: '11111111-1111-4111-8111-111111111111',
@@ -261,6 +261,7 @@ test('Mais Envios navegador: lista, filtros, CRUD sem DELETE, CEP, concorrencia,
     await page.getByLabel('Telefone', { exact: true }).fill('(11) 99999-0000')
     await page.getByLabel('Email', { exact: true }).fill('ficticio@example.test')
     await page.getByLabel('Tamanho camiseta', { exact: true }).fill('GG')
+    await page.getByLabel('AGF parceira', { exact: true }).fill('AGF Teste')
     const pixSection = page.getByRole('group', { name: 'Pix para pagamentos' })
     const pixFields = pixSection.locator('input,select')
     const pixKey = page.getByLabel('Chave Pix', { exact: true })
