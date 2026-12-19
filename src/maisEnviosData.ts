@@ -11,7 +11,7 @@ export const MAIS_ENVIOS_STAGES = [
 
 export const MAIS_ENVIOS_FIELDS = [
   'cnpj', 'smart', 'responsavel', 'telefone', 'email', 'endereco', 'numero',
-  'complemento', 'bairro', 'cidade', 'uf', 'cep', 'tamanho_camiseta',
+  'complemento', 'bairro', 'cidade', 'uf', 'cep', 'tamanho_camiseta', 'agf_parceira',
 ] as const
 
 export type MaisEnviosField = typeof MAIS_ENVIOS_FIELDS[number]
@@ -22,7 +22,7 @@ export type MaisEnviosRow = MaisEnviosValues & {
 
 export function emptyMaisEnvios(): MaisEnviosValues {
   return { etapa: 1, cnpj: '', smart: '', responsavel: '', telefone: '', email: '',
-    endereco: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', cep: '', tamanho_camiseta: '',
+    endereco: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '', cep: '', tamanho_camiseta: '', agf_parceira: '',
     pix_key: '', pix_key_type: '', pix_holder_name: '', pix_holder_document: '' }
 }
 

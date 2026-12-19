@@ -3,3 +3,12 @@
 .contestation-table :is(th, td) { padding: .65rem; text-align: left; border-bottom: 1px solid #8885; }
 .contestation-video { display: block; width: min(100%, 38rem); max-height: 28rem; margin-block: .5rem; background: #000; }
 .contestation-links { margin-block-start: 2rem; }
+.contestation-jt { --contestation-accent: #a52932; --contestation-tint: #fff2f2; }
+.contestation-imile { --contestation-accent: #315b9c; --contestation-tint: #edf4ff; }
+.contestation-public, .contestation-partner-card { border-inline-start: 4px solid var(--contestation-accent, #708385); }
+.contestation-partner-card { padding: 12px; }
+.contestation-public h1, .contestation-partner-card h3 { color: var(--contestation-accent, inherit); }
+.contestation-partner-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
+.contestation-partner-nav [aria-pressed="true"] { background: var(--contestation-tint, #eaf3f3); border-color: var(--contestation-accent, #396c66); color: var(--contestation-accent, #23403d); font-weight: 700; }
+.contestation-local-files { display: grid; gap: 8px; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.contestation-local-files button { margin-inline: 8px; }

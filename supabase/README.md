@@ -295,6 +295,8 @@ Quando nenhum cadastro corresponde as datas da quinzena, a mesma opcao permite a
 Validacao: testes unitarios e cenario de navegador `FINANCIAL_CONFLICT_ONLY` com conflitos, um drop valido e BRA 108 fora do periodo (1155 pacotes e 11 extravios ficticios). Com `FINANCIAL_WORKBOOK` apontando para a planilha real, confere 122 drops, 961608 pacotes e 300 extravios, preservando MOVIDOS e BELLY separadamente. Backend, tarifas e documentos do navegador sao simulados, mas o fixture de BRA 108 reproduz o inicio de 03/11. Nenhuma gravacao ocorre antes da confirmacao; alteracoes de tarifa ou datas durante a conferencia e reenvio duplicado sao bloqueados. Cadastros e historico permanecem inalterados.
 ## Ajustes de 18/12/2026
 
+**Complemento do Mais Envios:** após as migrações anteriores, aplique [`20261218232000_mais_envios_validity_agf.sql`](./migrations/20261218232000_mais_envios_validity_agf.sql) antes de publicar o complemento. Ela adiciona **AGF parceira** ao cadastro e a revisão auditada de **Válido?** por código, preservando o fechamento original. Essa revisão recalcula o total a partir das linhas, substituindo eventual quantidade manual. Após salvar, confira o PDF e gere novamente qualquer prévia CNAB; nenhum e-mail nem pagamento é disparado automaticamente.
+
 Antes de publicar a aplicação, aplique as seguintes migrações em ordem, sobre o banco já atualizado até o lote anterior:
 
 1. [`20261218122000_last_mile_retained_batch.sql`](./migrations/20261218122000_last_mile_retained_batch.sql) — guarda as tratativas em lote em uma única transação e mantém Análise sob controle da importação.

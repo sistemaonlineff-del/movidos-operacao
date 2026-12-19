@@ -270,6 +270,9 @@ test('audited quantity revisions preserve snapshots, prevent stale edits and all
     const contacts=[{smart:'Smart A',email:'test@example.invalid',responsible:'Teste',registrationId:null}]
     rows.push(...domain.validateMaisEnviosRows(domain.importMaisEnviosCsv(market+'B;;;;Smart B;1999999999;Loja;01/10/2026','Outubro',[]).rows))
     contacts.push({...contacts[0],smart:'Smart B'})
+    const invalidPosting={...rows[0],id:crypto.randomUUID(),kind:'posting',code:'P-TESTE',originalCode:'P-TESTE',
+      values:['P-TESTE','Etiqueta expirada','Origem','Destino','2026-10-01','2026-10-02','1','Servico','100,00'],valueCents:10000,validity:'invalid'}
+    rows.unshift(invalidPosting)
     await db.exec('set role authenticated')
     await db.query("insert into mais_envios_closings(id,period,rows,contacts,subject,body,created_by) values($1,'Outubro',$2,$3,'Fechamento','Texto',$4)",[closingId,JSON.stringify(rows),JSON.stringify(contacts),id])
     const snapshot=await db.query('select rows,contacts,subject,body,created_by,created_at from mais_envios_closings')
@@ -322,8 +325,33 @@ test('audited quantity revisions preserve snapshots, prevent stale edits and all
     assert.equal((await db.query('select quantity_revision from mais_envios_closings')).rows[0].quantity_revision,3)
     assert.equal((await db.query('select count(*) from mais_envios_quantity_history')).rows[0].count,3)
     assert.deepEqual((await db.query('select quantity_revision from mais_envios_closing_mail order by quantity_revision')).rows,[{quantity_revision:0},{quantity_revision:0},{quantity_revision:1},{quantity_revision:2}])
+    await db.exec("create table mais_envios_registrations(id uuid primary key);insert into mais_envios_registrations values('22222222-2222-4222-8222-222222222222')")
+    const followup=await readFile('supabase/migrations/20261218232000_mais_envios_validity_agf.sql','utf8')
+    await db.exec(followup); await db.exec(followup)
+    assert.equal((await db.query('select agf_parceira from mais_envios_registrations')).rows[0].agf_parceira,'')
+    const validate=(edits,revision=3)=>db.query('select correct_mais_envios_validity($1,$2,$3,$4,$5) result',[closingId,'smart a',JSON.stringify(edits),'Conferencia de validade',revision])
+    await db.exec('set role anon');await assert.rejects(validate({[rows[1].id]:'invalid'}),/permission denied/)
+    await db.exec('reset role;set role authenticated')
+    await assert.rejects(validate({[rows.at(-1).id]:'invalid'}),/pertencer a Smart/)
+    await assert.rejects(validate({[rows[1].id]:'pending'}),/Confira os codigos/)
+    await assert.rejects(validate({[rows[1].id]:'invalid'},2),error=>error.code==='40001')
+    const revised=(await validate({[rows[1].id]:'invalid',[invalidPosting.id]:'valid'})).rows[0].result
+    domain.assertMaisEnviosClosing(revised)
+    assert.equal(revised.rows[1].validity,'valid')
+    assert.equal(revised.rows[0].validity,'invalid')
+    assert.equal(domain.maisEnviosEffectiveRows(revised.rows,revised.quantity_adjustments)[1].validity,'invalid')
+    assert.equal(domain.maisEnviosEffectiveRows(revised.rows,revised.quantity_adjustments)[0].validity,'valid')
+    const revisedSummary=domain.maisEnviosSummaries(revised.rows,revised.period,revised.quantity_adjustments)[0]
+    assert.equal(revisedSummary.postingCents,10000)
+    assert.equal(revisedSummary.resultCents,5450)
+    assert.equal(domain.maisEnviosQuantityRevision(revised,'Smart A'),4)
+    await assert.rejects(correct(84,4),/validade por codigo/)
+    const restored=(await validate({},4)).rows[0].result
+    assert.equal(domain.maisEnviosSummaries(restored.rows,restored.period,restored.quantity_adjustments)[0].resultCents,3100)
+    assert.deepEqual((await db.query('select rows,contacts,subject,body,created_by,created_at from mais_envios_closings')).rows,snapshot.rows)
+    await db.exec('reset role')
     await db.exec('update user_profiles set is_active=false;set role authenticated')
-    await assert.rejects(correct(84,3),/Sem permissao/)
+    await assert.rejects(correct(84,5),/Sem permissao/)
     assert.equal((await db.query('select count(*) from mais_envios_quantity_history')).rows[0].count,0)
   } finally {await db.close()}
 })

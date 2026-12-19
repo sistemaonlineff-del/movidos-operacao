@@ -1,10 +1,13 @@
 import { jsPDF } from 'jspdf'
-import { maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing } from './maisEnviosClosing.js'
+import { maisEnviosEffectiveRows, maisEnviosSmartKey, maisEnviosSummaries, type MaisEnviosClosing, type MaisEnviosClosingRow } from './maisEnviosClosing.js'
 
 export const maisEnviosMoney = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 export const maisEnviosValidityLabel = { valid: 'Sim', invalid: 'Nao', duplicate: 'Duplicidade', pending: 'Pendente' }
 export const maisEnviosMarketHeaders = ['Periodo', 'Id', 'Cliente', 'Telefone', 'E-mail', 'Atendente', 'Codigo de Rastreio', 'Marketplace', 'Data de Criacao', 'Valido?']
 export const maisEnviosPostingHeaders = ['Periodo', 'Etiqueta', 'Status', 'Remetente', 'Destinatario', 'Data Criacao', 'Data Postagem', 'Peso', 'Servico', 'Valor', 'Valido?', 'Smart']
+export const maisEnviosReportCells = (row: MaisEnviosClosingRow) => row.kind === 'marketplace'
+  ? [row.period, ...row.values.slice(0, 4), row.smart, row.code, row.values[6], row.createdAt, maisEnviosValidityLabel[row.validity]]
+  : [row.period, row.code, ...row.values.slice(1, 8), maisEnviosMoney(row.valueCents), maisEnviosValidityLabel[row.validity], row.smart]
 
 export function parseMaisEnviosCollectionPix(cnpj: unknown, holder: unknown) {
   if (typeof cnpj !== 'string' || typeof holder !== 'string' || !holder.trim() || holder.length > 120 || /[\r\n]/.test(holder)) return null
@@ -20,7 +23,7 @@ export function parseMaisEnviosCollectionPix(cnpj: unknown, holder: unknown) {
 export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, compress = false, collectionPix?: NonNullable<ReturnType<typeof parseMaisEnviosCollectionPix>> | null) {
   const summary = maisEnviosSummaries(closing.rows, closing.period, closing.quantity_adjustments).find(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (!summary) throw new Error('Smart nao encontrada neste fechamento.')
-  const rows = closing.rows.filter(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
+  const rows = maisEnviosEffectiveRows(closing.rows, closing.quantity_adjustments).filter(row => maisEnviosSmartKey(row.smart) === maisEnviosSmartKey(smart))
   if (rows.some(row => row.validity === 'pending')) throw new Error('Resolva a validacao da Smart antes de gerar o PDF.')
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress })
   doc.setProperties({ title: `${smart} - ${closing.period}`, subject: 'Fechamento Mais Envios', creator: 'Sistema Movidos' })
@@ -61,7 +64,8 @@ export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, c
   }
   if (summary.adjustment) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8)
-    const text = `Quantidade corrigida - revisao ${summary.adjustment.revision}\nBase original: ${summary.originalPackages} pacotes. Quantidade aprovada: ${summary.packages}.\nMotivo: ${summary.adjustment.reason}\nAs linhas originais abaixo foram preservadas.`
+    const byCode = !!summary.adjustment.validity_edits
+    const text = `${byCode ? 'Validade corrigida por codigo' : 'Quantidade corrigida'} - revisao ${summary.adjustment.revision}\nBase original: ${summary.originalPackages} pacotes. Quantidade aprovada: ${summary.packages}.\nMotivo: ${summary.adjustment.reason}\n${byCode ? 'A coluna Valido? exibe a revisao. A base original permanece guardada.' : 'As linhas originais abaixo foram preservadas.'}`
     for (const line of doc.splitTextToSize(text, 192) as string[]) {
       if (y > 275) page()
       doc.text(line, 8, y); y += 4
@@ -99,8 +103,8 @@ export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, c
     if (!data.length) { doc.setFontSize(7); doc.text('Nenhum registro encontrado.', 8, y + 4); y += 8 }
     y += 7
   }
-  table('POSTAGENS PAGAS', maisEnviosPostingHeaders, rows.filter(row => row.kind === 'posting').map(row => [closing.period, row.code, ...row.values.slice(1, 8), maisEnviosMoney(row.valueCents), maisEnviosValidityLabel[row.validity], row.smart]), [16, 20, 15, 20, 20, 19, 17, 8, 15, 13, 12, 21])
-  table('OBJETOS MARKETPLACE', maisEnviosMarketHeaders, rows.filter(row => row.kind === 'marketplace').map(row => [closing.period, ...row.values.slice(0, 4), row.smart, row.code, row.values[6], row.createdAt, maisEnviosValidityLabel[row.validity]]), [16, 12, 21, 17, 24, 23, 24, 18, 19, 14])
+  table('POSTAGENS PAGAS', maisEnviosPostingHeaders, rows.filter(row => row.kind === 'posting').map(maisEnviosReportCells), [16, 20, 15, 20, 20, 19, 17, 8, 15, 13, 12, 21])
+  table('OBJETOS MARKETPLACE', maisEnviosMarketHeaders, rows.filter(row => row.kind === 'marketplace').map(maisEnviosReportCells), [16, 12, 21, 17, 24, 23, 24, 18, 19, 14])
   const pages = doc.getNumberOfPages()
   for (let index = 1; index <= pages; index++) { doc.setPage(index); doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.text(`${index} / ${pages}`, 202, 291, { align: 'right' }) }
   return doc
