@@ -8,17 +8,26 @@ const columns = [
   ['driver', ['ENTREGADOR']],
   ['delivered', ['TEMPODEDIGITACAO']],
   ['unsuccessful', ['HORARIOREGISTROPACOTEPROBLEMATICO']],
+  ['reason', ['MOTIVOSDOSPACOTESPROBLEMATICOS']],
 ] as const
 const emptyCounts = (): MonitoringCounts => ({ pending: 0, delivered: 0, unsuccessful: 0, total: 0 })
+const deliveryFailureReasons = [
+  'Ausência do destinatário',
+  'Endereço incorreto',
+  'Impossibilidade de chegar no endereço informado',
+  'Impossibilidade de finalizar a entrega',
+  'Recusa de recebimento pelo cliente destinatário',
+].map(headerKey)
+const failureReasonKey = (value: unknown) => headerKey(String(value ?? '').split(/\p{Script=Han}/u, 1)[0])
 
 export function summarizeMonitoringSheet(rows: unknown[][]): MonitoringSummary {
   const header = rows.slice(0, 30).findIndex(row => columns.every(([, names]) => row.some(value => names.some(name => name === headerKey(value)))))
-  if (header < 0) throw new Error('Exporte do JMS a aba sheet0 com Número de pedido JMS, Entregador, Tempo de digitação e Horário Registro Pacote Problemático. A planilha de trabalho não é o arquivo exportado.')
+  if (header < 0) throw new Error('Exporte do JMS a aba sheet0 com Número de pedido JMS, Entregador, Tempo de digitação, Horário Registro Pacote Problemático e Motivos dos pacotes problemáticos.')
   const keys = rows[header].map(headerKey)
   const indexes = columns.map(([, names]) => keys.flatMap((key, index) => names.some(name => key === name) ? [index] : []))
   if (indexes.some(matches => matches.length !== 1)) throw new Error('Há colunas repetidas no monitoramento. Confira os cabeçalhos exportados do JMS.')
   if (rows.length - header - 1 > 20000) throw new Error('Monitoramento acima de 20.000 linhas. Divida a exportação.')
-  const [shipmentColumn, driverColumn, scanColumn, unsuccessfulColumn] = indexes.map(matches => matches[0])
+  const [shipmentColumn, driverColumn, scanColumn, unsuccessfulColumn, reasonColumn] = indexes.map(matches => matches[0])
   const dataRows = rows.slice(header + 1)
   const filled = (value: unknown) => Boolean(String(value ?? '').trim())
   const deliveryColumns = keys.flatMap((key, index) => ['HORARIODAENTREGA', 'HORARIODEENTREGA'].includes(key) ? [index] : [])
@@ -36,7 +45,7 @@ export function summarizeMonitoringSheet(rows: unknown[][]): MonitoringSummary {
     const name = String(row[driverColumn] ?? '').trim() || 'Sem motorista informado'
     if (name.length > 200 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('Nome do entregador inválido ou acima de 200 caracteres. Confira a exportação.')
     const status = filled(row[deliveredColumn]) ? 'delivered'
-      : filled(row[unsuccessfulColumn]) ? 'unsuccessful' : 'pending'
+      : filled(row[unsuccessfulColumn]) && deliveryFailureReasons.includes(failureReasonKey(row[reasonColumn])) ? 'unsuccessful' : 'pending'
     const driver = drivers.get(name) ?? emptyCounts()
     driver[status]++; driver.total++; totals[status]++; totals.total++
     drivers.set(name, driver)

@@ -61,6 +61,7 @@ for(const existingPostalHistory of [false,true]) test(`SQL reset, RLS and define
       insert into user_profiles(id,email,role) select id,email,case when id='${owner}' then 'operador' else 'admin' end from auth.users;
       insert into user_module_permissions(user_id,screen_access) select id,'{"/":true,"/financeiro":true}' from auth.users;
       create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text);
+      create table storage.buckets(id text primary key,name text,public boolean,file_size_limit integer,allowed_mime_types text[]);
       alter table storage.objects enable row level security;
       create policy legacy_storage on storage.objects for all to authenticated using(true) with check(true);
       grant all on storage.objects to authenticated;
@@ -97,6 +98,7 @@ for(const existingPostalHistory of [false,true]) test(`SQL reset, RLS and define
     }
     await db.exec(migration)
     await db.exec(await readFile('supabase/migrations/20261217110000_last_mile_retained.sql','utf8'))
+    await db.exec(await readFile('supabase/migrations/20261220110000_last_mile_routine.sql','utf8'))
     assert.equal((await db.query('select count(*) from route_postal_changes')).rows[0].count,existingPostalHistory?1:0)
     assert.deepEqual((await db.query('select role from user_profiles order by id')).rows.map(r=>r.role),['admin','operador','operador'])
     const ruleRows=(await db.query('select * from screen_permission_rules()')).rows

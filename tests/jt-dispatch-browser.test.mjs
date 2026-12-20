@@ -101,8 +101,8 @@ test('dispatch and monitoring generate local PNGs with video fields, copied/down
     assert.equal(await page.getByLabel('Data do monitoramento').count(), 0)
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
-      ['Número de pedido JMS', 'Entregador', 'Tempo de digitação', 'Horário Registro Pacote Problemático', 'Horário da entrega'],
-      ...Array.from({ length: 36 }, (_, index) => [String(index + 1).padStart(15, '0'), `Motorista ${index + 1}`, index < 30 ? 46000 : '', index < 33 ? 46000 : '', 46000]),
+      ['Número de pedido JMS', 'Entregador', 'Tempo de digitação', 'Horário Registro Pacote Problemático', 'Horário da entrega', 'Motivos dos pacotes problemáticos'],
+      ...Array.from({ length: 36 }, (_, index) => [String(index + 1).padStart(15, '0'), `Motorista ${index + 1}`, index < 30 ? 46000 : '', 46000, 46000, index < 33 ? 'Ausência do destinatário' : 'Expedida mas não chegou']),
     ]), 'sheet0')
     const file = { name: 'monitoramento-sintetico.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) }
     await page.clock.setFixedTime(new Date('2026-12-10T02:24:00Z'))
