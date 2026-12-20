@@ -48,6 +48,10 @@ const LastMileImport = lazy(() => import("./LastMileImport"));
 const MaisEnvios = lazy(() => import("./MaisEnvios"));
 const MaisEnviosFinanceiro = lazy(() => import("./MaisEnviosFinanceiro"));
 const LastMileClosing = lazy(() => import("./LastMileClosing"));
+const LastMileDriverInvoices = lazy(() => import("./LastMileDriverInvoices").then(module => ({ default: module.LastMileDriverInvoices })));
+const PublicLastMileDriverInvoice = lazy(() => import("./LastMileDriverInvoices").then(module => ({ default: module.PublicLastMileDriverInvoice })));
+const LastMileChecklist = lazy(() => import("./LastMileChecklist"));
+const LastMileSalvage = lazy(() => import("./LastMileSalvage"));
 const SlaIndicators = lazy(() => import("./SlaIndicators"));
 const JtDispatch = lazy(() => import("./JtDispatch"));
 const JtMonitoring = lazy(() => import("./JtMonitoring"));
@@ -1137,6 +1141,7 @@ function App() {
     return () => listener.subscription.unsubscribe();
   }, []);
   if (location.pathname === '/enviar-nf') return <Suspense fallback={<main>Carregando...</main>}><InvoiceUpload /></Suspense>;
+  if (location.pathname.replace(/\/+$/, '') === '/enviar-nota-motorista') return <Suspense fallback={<main>Carregando...</main>}><PublicLastMileDriverInvoice /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/contestar-fechamento') return <Suspense fallback={<main>Carregando...</main>}><ContestationUpload /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/cadastrar-drop') return <Suspense fallback={<main>Carregando...</main>}><PublicDropRegistration /></Suspense>;
   if (location.pathname.replace(/\/+$/, '') === '/mapa-drops') return <Suspense fallback={<main>Carregando mapa...</main>}><PublicDropMap /></Suspense>;
@@ -1178,6 +1183,7 @@ function App() {
         <Route path="/financas/*" element={<FinancasGate />} />
         <Route path="/financeiro/mais-envios/*" element={<Guard permission="financeiro_view"><MaisEnviosFinanceiro /></Guard>} />
         <Route path="/last-mile-varzea/fechamento-quinzenal" element={<Guard permission="financeiro_view"><Guard permission="cadastros_view"><LastMileClosing /></Guard></Guard>} />
+        <Route path="/last-mile-varzea/notas-fiscais" element={<Guard permission="financeiro_view"><LastMileDriverInvoices /></Guard>} />
         <Route path="/financeiro/notas-fiscais" element={<Guard permission="financeiro_view"><FinancialInvoices /></Guard>} />
         <Route path="/financeiro/contestacoes" element={<Guard permission="financeiro_view"><FinancialContestations /></Guard>} />
         <Route path="/financeiro/jt/indicadores" element={<Guard permission="financeiro_view"><SlaIndicators key={userId} userId={userId} /></Guard>} />
@@ -1190,6 +1196,8 @@ function App() {
         <Route path="/financeiro/jt/tickets" element={<Navigate to="/last-mile-varzea/tickets" replace />} />
         <Route path="/last-mile-varzea/tickets" element={<Guard permission="last_mile_tickets_access"><JtTickets /></Guard>} />
         <Route path="/last-mile-varzea/retidos-sem-movimentacao" element={<LastMileRetained />} />
+        <Route path="/last-mile-varzea/checklist-diario" element={<LastMileChecklist />} />
+        <Route path="/last-mile-varzea/salvados-e-avaria" element={<LastMileSalvage />} />
         <Route
           path="/financeiro"
           element={
@@ -1309,6 +1317,7 @@ function SecureLayoutInner({
     "/last-mile-varzea/tickets": "Last Mile Várzea - Tickets",
     "/last-mile-varzea/retidos-sem-movimentacao": "Retidos e sem movimentação",
     "/last-mile-varzea/fechamento-quinzenal": "Last Mile Várzea - Fechamento quinzenal",
+    "/last-mile-varzea/notas-fiscais": "Last Mile Várzea - Notas fiscais dos motoristas",
     "/last-mile-varzea/importar-motoristas": "Last Mile Várzea - Importar motoristas",
     "/financeiro/mais-envios/pagamento-total": "Mais Envios - Pagamento total",
     "/financeiro/mais-envios/pagamento-detalhes": "Mais Envios - Pagamento detalhes",

@@ -6,15 +6,15 @@ import * as XLSX from 'xlsx'
 
 const code = buildSync({ entryPoints: ['src/jtMonitoringData.ts'], bundle: true, platform: 'node', format: 'esm', packages: 'external', write: false }).outputFiles[0].text
 const { summarizeMonitoringSheet, validateMonitoringHeader } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
-const headers = ['Número de pedido JMS', 'Entregador', 'Tempo de digitação', 'Horário Registro Pacote Problemático', 'Horário da entrega']
+const headers = ['Número de pedido JMS', 'Entregador', 'Tempo de digitação', 'Horário Registro Pacote Problemático', 'Horário da entrega', 'Motivos dos pacotes problemáticos']
 
 test('monitoring follows scan-time formulas, delivery precedence and weighted total rate instead of SLA or a driver average', () => {
   const result = summarizeMonitoringSheet([['Relatório'], headers,
     ['001', 'Ana', 46000, 46001, ''],
-    ['002', 'Bruno', '', 46001, 46000],
+    ['002', 'Bruno', '', 46001, 46000, 'Ausência.do.destinatário客户不在'],
     ['003', 'Bruno', '', '', 46000],
-    ['004', 'Bruno', '', '', ''],
-    ['005', '', '', '', ''],
+    ['004', 'Bruno', '', 46001, '', 'Erro.de.triagem.错分'],
+    ['005', '', '', 46001, '', 'Ausência.do.Seller.客户不在C'],
     ['', 'Ignorar', 46000, '', ''],
   ])
   assert.deepEqual([result.pending, result.delivered, result.unsuccessful, result.total, result.rate], [3, 1, 1, 5, 20])
@@ -39,7 +39,7 @@ test('monitoring rejects ambiguous, empty or oversized exports and invalid repor
 test('monitoring uses actual delivery time when the export has no digitization events', () => {
   const summary = summarizeMonitoringSheet([headers,
     ['1', 'Ana', '', 46001, 46002],
-    ['2', 'Ana', '', 46001, ''],
+    ['2', 'Ana', '', 46001, '', 'Endereço.incorreto地址信息错误'],
     ['3', 'Ana', '', '', ''],
   ])
   assert.equal(summary.usedDeliveryTime, true)
@@ -47,31 +47,10 @@ test('monitoring uses actual delivery time when the export has no digitization e
   assert.throws(() => summarizeMonitoringSheet([[...headers, 'Horário de entrega'], ['1', 'Ana']]), /mais de uma coluna/)
 })
 
-test('private workbook monitoring formulas agree with the port without importing its records', { skip: !process.env.JT_MONITORING_WORKBOOK }, () => {
-  const workbook = XLSX.read(readFileSync(process.env.JT_MONITORING_WORKBOOK), { type: 'buffer', sheets: ['Monitoramento'], cellFormula: true, sheetRows: 20031 })
-  const sheet = workbook.Sheets.Monitoramento
-  assert.match(sheet.P2.f, /IF\(N2<>"","ENTREGUE",IF\(O2<>"","INSUCESSO","BAIXA PENDENTE"\)\)/)
-  assert.match(sheet.N2.f, /AB2/)
-  assert.match(sheet.O2.f, /X2/)
-  assert.equal(sheet.AB1.v, 'Tempo de digitação')
-  assert.equal(sheet.X1.v, 'Horário Registro Pacote Problemático')
-  const allRows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
-  const sourceRows = [allRows[0].slice(16), ...allRows.slice(1).filter(row => String(row[16] ?? '').trim()).map(row => row.slice(16))]
-  const result = summarizeMonitoringSheet(sourceRows)
-  const expected = { pending: 0, delivered: 0, unsuccessful: 0, total: 0 }
-  for (const row of allRows.slice(1)) {
-    if (!String(row[16] ?? '').trim()) continue
-    expected.total++
-    if (row[15] === 'ENTREGUE') expected.delivered++
-    else if (row[15] === 'INSUCESSO') expected.unsuccessful++
-    else if (row[15] === 'BAIXA PENDENTE') expected.pending++
-    else assert.fail('Unexpected cached monitoring status')
-  }
-  assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, result[key]])), expected)
-  const cachedTotal = allRows.find(row => row[1] === 'Total Geral')
-  assert.ok(cachedTotal, 'Cached pivot total must exist to detect truncated reference data')
-  assert.deepEqual([result.pending, result.delivered, result.unsuccessful, result.total], cachedTotal.slice(2, 6))
-  assert.ok(expected.total > 0)
-  assert.ok(Math.abs(result.rate - result.delivered / result.total * 100) < .000001)
-  console.log('Private monitoring model: formulas and cached counts agree; no customer/driver records copied.')
+test('real JMS reference separates delivery failures from collection and sorting events', { skip: !process.env.JT_MONITORING_EXPORT }, () => {
+  const workbook = XLSX.read(readFileSync(process.env.JT_MONITORING_EXPORT), { type: 'buffer', sheets: ['sheet0'] })
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets.sheet0, { header: 1, defval: '' })
+  const result = summarizeMonitoringSheet(rows)
+  assert.equal(result.usedDeliveryTime, true)
+  assert.deepEqual([result.pending, result.delivered, result.unsuccessful, result.total], [1006, 711, 81, 1798])
 })

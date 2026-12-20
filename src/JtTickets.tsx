@@ -182,6 +182,7 @@ export default function JtTickets() {
     <header>
       <h1>Tickets Last Mile Várzea · lista e atendimento</h1>
       <p>Copie os dados do JMS, cole nos campos e salve na lista compartilhada. Não há sincronização automática com o JMS.</p>
+      <p><a href="https://jtexpress.sg.feishu.cn/docx/PEeFdCkIGopryuxX5Krl6q0Egpc" target="_blank" rel="noreferrer">Treinamento de Tickets</a></p>
       <div className="jt-ticket-actions">
         <button type="button" className="jt-ticket-new" disabled={busy || !loaded} onClick={addManual}>+ Novo ticket</button>
         <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar lista salva</button>

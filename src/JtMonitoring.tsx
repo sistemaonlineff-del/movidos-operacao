@@ -122,6 +122,7 @@ export default function JtMonitoring() {
       </div>
       {summary && <div role="status"><p>{fileName} · {summary.total.toLocaleString('pt-BR')} remessas · {summary.drivers.length} motoristas</p><p>Baixa pendente: {summary.pending} · Entregue: {summary.delivered} · Insucesso: {summary.unsuccessful} · Taxa de baixa: {percent(summary.rate)}</p></div>}
       {summary && summary.duplicateRows > 0 && <p role="alert">{summary.duplicateRows} remessa(s) repetida(s) no arquivo. Cada linha foi contada como na planilha; confira a exportação antes de compartilhar.</p>}
+      {summary && <p>Insucesso considera somente motivos de tentativa de entrega sem êxito. Ocorrências de coleta, triagem e remessas que não chegaram não entram nessa contagem.</p>}
       {busy && <p role="status">Gerando imagens…</p>}
       {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     </div>

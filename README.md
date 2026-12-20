@@ -179,6 +179,15 @@ das tabelas de usuarios, permissoes e Last Mile ja existentes.
   A rota `/api/financial/last-mile` compartilha a funcao `send-closing` por rewrite,
   mantendo as 12 funcoes permitidas no plano Hobby da Vercel. O handler Last Mile
   fica em `server/last-mile-closing-mail.ts`, com suas proprias verificacoes de acesso.
+- **Notas fiscais de motoristas:** em **Last Mile Varzea > Fechamento > Notas
+  fiscais de motoristas**, selecione o motorista, o mes e a quinzena e gere um
+  link com validade de 1 a 30 dias. Copie-o antes de sair: o servidor guarda
+  somente o hash do token. Revogar ou expirar impede novos envios sem apagar
+  os recebimentos; um novo link para a mesma quinzena preserva o historico.
+  O envio sem login aceita PDF ou XML fiscal de ate 3 MB, com limite de 20
+  arquivos por motorista e quinzena. A lista interna permite baixar os
+  recebimentos do armazenamento privado. Requer a permissao da tela e a
+  [migracao de recebimentos](supabase/migrations/20261220112000_last_mile_driver_invoices.sql).
 
 Validacao focada: `tests/last-mile-mail.test.mjs`, `tests/screen-permissions.test.mjs`,
 `tests/talita-browser.mjs`, `tests/last-mile-closing-browser.mjs` e os testes existentes

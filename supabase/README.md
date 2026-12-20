@@ -305,3 +305,11 @@ Antes de publicar a aplicação, aplique as seguintes migrações em ordem, sobr
 - **SLA:** o relatório usa `Data prevista de entrega` para o dia e `Entregue no prazo` para o numerador; linhas sem confirmação de prazo continuam no total. O calendário inicia no mês atual e mantém o histórico no navegador da conta. Reimporte os relatórios das datas calculadas pela regra antiga para atualizar os percentuais.
 - **Motoristas:** o importador aceita o Excel do Feishu e permite corrigir as linhas pendentes na prévia. Importar não altera CPFs já cadastrados.
 - **Mais Envios:** configurar `MAIS_ENVIOS_RECEIVING_CNPJ` e `MAIS_ENVIOS_RECEIVING_HOLDER` no servidor antes da publicação, com a chave e o titular confirmados pela operação. Não usar prefixo `VITE_`. Somente PDFs de cobrança (Smart paga para +Envios) exibem esses dados. Sem configuração válida, a geração desses documentos e o respectivo envio são bloqueados, sem afetar o CNAB.
+
+## Rotina Last Mile Várzea
+
+1. Aplique [`20261220110000_last_mile_routine.sql`](./migrations/20261220110000_last_mile_routine.sql).
+2. Aplique [`20261220112000_last_mile_driver_invoices.sql`](./migrations/20261220112000_last_mile_driver_invoices.sql).
+3. Após publicar, libere as novas telas em Configurações somente para a equipe responsável. Publique os materiais autorizados pela biblioteca no Checklist diário; os arquivos não fazem parte da migração. O limite é 50 MB por material, sujeito ao limite do projeto Supabase.
+
+O checklist usa o dia de São Paulo e compartilha as marcações com quem tem acesso à tela. Para gerar a imagem de um dia antigo no SLA, o relatório completo precisa ter sido salvo: reimporte o Excel dos dias que tinham apenas o percentual local. No Monitoramento, use o Excel JMS com a coluna **Motivos dos pacotes problemáticos**; o campo de horário sozinho não caracteriza tentativa de entrega.
