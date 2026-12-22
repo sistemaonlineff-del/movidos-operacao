@@ -36,6 +36,7 @@ export default function LastMileClosing() {
   const locked = useRef(false);
   const period = result ? `${closingDate(result.days[0])} a ${closingDate(result.days[result.days.length - 1])}` : "";
   const total = result?.drivers.reduce((sum, driver) => sum + driver.cents, 0) ?? 0;
+  const pnr = result?.drivers.reduce((sum, driver) => sum + driver.pnrCents, 0) ?? 0;
 
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
@@ -122,7 +123,7 @@ export default function LastMileClosing() {
   return <section className="mais-envios-finance">
     <header className="mef-heading"><div><p className="eyebrow">LAST MILE VÁRZEA</p><h1>Fechamento quinzenal</h1></div></header>
     <p>Tarifas: R$ 2,40 de segunda a sábado, inclusive feriados · R$ 2,90 aos domingos.</p>
-    <details className="ui-help"><summary>Ajuda com a planilha</summary><p>Importe o Excel do fechamento. O cálculo usa somente a aba BASE DE DADOS; as outras abas não entram no cálculo.</p></details>
+    <details className="ui-help"><summary>Ajuda com a planilha</summary><p>O bruto vem da aba BASE DE DADOS. Se houver DESCONTOS PNR, o sistema desconta o Valor Total do Desconto dos motoristas identificados por código e nome. As demais abas não entram no cálculo.</p></details>
     <div className="mef-import">
       <label>Planilha de fechamento<input type="file" accept=".xlsx" onChange={event => void importFile(event)} disabled={busy} /></label>
     </div>
@@ -131,12 +132,17 @@ export default function LastMileClosing() {
     {result && <>
       <p><strong>{period}</strong> · {result.packageCount.toLocaleString("pt-BR")} pacotes · {result.drivers.length} motoristas · <strong>{closingMoney(total)}</strong></p>
       <p>{fileName}</p>
+      {result.pendingPnr.length > 0 && <div role="status" className="mef-error">
+        <strong>Descontos PNR pendentes: {result.pendingPnr.length} · {closingMoney(result.pendingPnr.reduce((sum, row) => sum + row.cents, 0))} não aplicados</strong>
+        <p>Confira o código e o nome na planilha. Os demais fechamentos continuam disponíveis.</p>
+        <ul>{result.pendingPnr.map(row => <li key={row.line}>Linha {row.line}: {row.name || "Sem nome"} ({row.code || "sem código"}) · {closingMoney(row.cents)}</li>)}</ul>
+      </div>}
       <div className="mef-table-scroll"><table aria-label="Pacotes por motorista e dia">
-        <thead><tr><th scope="col">Motorista</th>{result.days.map(day => <th scope="col" key={day}>{closingDate(day).slice(0, 5)}</th>)}<th scope="col">Pacotes</th><th scope="col">Total</th></tr></thead>
+        <thead><tr><th scope="col">Motorista</th>{result.days.map(day => <th scope="col" key={day}>{closingDate(day).slice(0, 5)}</th>)}<th scope="col">Pacotes</th><th scope="col">Bruto</th><th scope="col">Desconto PNR</th><th scope="col">Líquido</th></tr></thead>
         <tbody>{result.drivers.map(driver => <tr key={driver.code}><th scope="row">{driver.name} ({driver.code})</th>
           {result.days.map(day => <td className="mef-number" key={day}>{driver.days[day] ?? "–"}</td>)}
-          <td className="mef-number">{driver.regular + driver.sunday}</td><td className="mef-number">{closingMoney(driver.cents)}</td></tr>)}</tbody>
-        <tfoot><tr><th scope="row">Total geral</th>{result.days.map(day => <td className="mef-number" key={day}>{result.drivers.reduce((sum, driver) => sum + (driver.days[day] ?? 0), 0)}</td>)}<td className="mef-number">{result.packageCount}</td><td className="mef-number">{closingMoney(total)}</td></tr></tfoot>
+          <td className="mef-number">{driver.regular + driver.sunday}</td><td className="mef-number">{closingMoney(driver.grossCents)}</td><td className="mef-number">{closingMoney(driver.pnrCents)}</td><td className="mef-number">{closingMoney(driver.cents)}</td></tr>)}</tbody>
+        <tfoot><tr><th scope="row">Total geral</th>{result.days.map(day => <td className="mef-number" key={day}>{result.drivers.reduce((sum, driver) => sum + (driver.days[day] ?? 0), 0)}</td>)}<td className="mef-number">{result.packageCount}</td><td className="mef-number">{closingMoney(total + pnr)}</td><td className="mef-number">{closingMoney(pnr)}</td><td className="mef-number">{closingMoney(total)}</td></tr></tfoot>
       </table></div>
       <h2>PDF e e-mail por motorista</h2>
       <p>Confira o cadastro e a mensagem antes de enviar.</p>

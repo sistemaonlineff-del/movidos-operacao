@@ -27,8 +27,10 @@ export function driverPdf(driver: ClosingDriver, days: string[], period: string)
   });
   const end = start + 21 + days.length * 7;
   pdf.setFont("helvetica", "bold");
-  pdf.text(`Total: ${driver.regular + driver.sunday} pacotes | ${closingMoney(driver.cents)}`, 15, end);
+  pdf.text(`Total bruto: ${driver.regular + driver.sunday} pacotes | ${closingMoney(driver.grossCents)}`, 15, end);
   pdf.setFont("helvetica", "normal");
-  pdf.text("Calculado pela BASE DE DADOS, sem bônus, ônus, avarias ou PNR.", 15, end + 8);
+  pdf.text(`Descontos PNR: ${closingMoney(driver.pnrCents)}`, 15, end + 8);
+  pdf.setFont("helvetica", "bold");
+  pdf.text(`Total líquido: ${closingMoney(driver.cents)}`, 15, end + 16);
   return pdf;
 }

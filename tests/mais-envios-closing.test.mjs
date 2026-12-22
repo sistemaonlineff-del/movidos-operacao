@@ -92,6 +92,29 @@ test('one distinct postal code is extracted across newlines, repeated copies are
 
 const market='Id;Cliente;Telefone;E-mail;Atendente;Codigo de Rastreio;Marketplace;Data de Criacao\n'
 const posting='Etiqueta;Status;Remetente;Destinatario;Data Criacao;Data Postagem;Peso;Servico;Valor\n'
+const reversa='Id;Numero;Etiqueta;Atendimento;Nome;Telefone;Email;CPF/CNPJ;Conteudo;Atendente;Data Criacao\n'
+test('Reversa reads Numero and Atendente, adds R$ 0,50 per valid object and does not double-count Marketplace',()=>{
+  const source=reversa+'1;AP123456789;;;Pessoa;;;;;Smart A;02/10/2026 10:00:00;\n2;1234567890123;;;;;;;;Smart A;03/10/2026 10:00:00;\n3;0123456789;;;;;;;;Smart A;04/10/2026 10:00:00;'
+  const marketRows=domain.importMaisEnviosCsv(market+'1;;;;Smart A;0123456789;Loja;01/10/2026 10:00:00','Outubro',[]).rows
+  const reversed=domain.importMaisEnviosCsv(source,'Outubro',[]).rows
+  assert.deepEqual(reversed.map(row=>[row.category,row.smart,row.createdAt]), [
+    ['reversa','Smart A','02/10/2026 10:00:00'], ['reversa','Smart A','03/10/2026 10:00:00'], ['reversa','Smart A','04/10/2026 10:00:00'],
+  ])
+  const rows=domain.validateMaisEnviosRows([...reversed,...marketRows])
+  assert.deepEqual(rows.map(row=>row.validity),['valid','valid','duplicate','valid'])
+  assert.equal(domain.maisEnviosSummaries(rows,'Outubro')[0].marketplaceCents,150)
+  assert.equal(domain.maisEnviosCodeValidity('AP123456789'),'pending')
+  assert.throws(()=>domain.importMaisEnviosCsv(source+';deslocado','Outubro',[]),/CSV de Reversa/)
+  assert.ok(domain.validateMaisEnviosRows(reversed,rows).every(row=>row.validity==='duplicate'))
+})
+
+test('the private Reversa export has 50 objects worth R$ 25,00 before cross-file deduplication', {skip:!process.env.MAIS_ENVIOS_REVERSA_CSV},async()=>{
+  const {rows}=domain.importMaisEnviosCsv(await readFile(process.env.MAIS_ENVIOS_REVERSA_CSV,'utf8'),'Teste',[])
+  const valid=domain.validateMaisEnviosRows(rows)
+  assert.equal(valid.length,50)
+  assert.ok(valid.every(row=>row.category==='reversa' && row.validity==='valid'))
+  assert.equal(domain.maisEnviosSummaries(valid,'Teste').reduce((n,row)=>n+row.marketplaceCents,0),2500)
+})
 test('CSV preserves literal codes, keeps marketplace duplicates and chooses oldest creation, last row on tie',()=>{
   const imported=domain.importMaisEnviosCsv(market+'001;Pessoa;0011;teste@example.invalid;Smart A;0123456789;Loja;02/10/2026 10:00:00\n002;;;;Smart A;0123456789;Loja;01/10/2026 10:00:00\n003;;;;Smart A;0123456789;Loja;01/10/2026 10:00:00','Outubro',[])
   assert.equal(imported.rows[0].values[0],'001')

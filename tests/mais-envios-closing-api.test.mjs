@@ -11,6 +11,21 @@ const handler=module.default.default??module.default
 await build({entryPoints:['src/maisEnviosReport.ts'],outfile:'tmp/mais-envios-tests/review-report.cjs',bundle:true,platform:'node',format:'cjs',packages:'external'})
 const {createMaisEnviosPdf}=await import(pathToFileURL(`${process.cwd()}/tmp/mais-envios-tests/review-report.cjs`).href)
 
+test('Reversa appears as a separate PDF section and adds to the marketplace total', async () => {
+  const rows = [
+    { kind: 'marketplace', period: 'Teste', smart: 'Smart A', code: 'AB123456789BR', values: ['1', '', '', '', 'Smart A', 'AB123456789BR', 'Loja'], validity: 'valid', valueCents: 0 },
+    { kind: 'marketplace', category: 'reversa', period: 'Teste', smart: 'Smart A', code: 'AP123456789', values: ['2', '', '', '', 'Smart A', 'AP123456789', 'Reversa'], validity: 'valid', valueCents: 0 },
+  ]
+  const bytes = createMaisEnviosPdf({ period: 'Teste', rows }, 'Smart A').output('arraybuffer')
+  const loading = getDocument({ data: new Uint8Array(bytes), useSystemFonts: true })
+  try {
+    const pdf = await loading.promise
+    const text = (await (await pdf.getPage(1)).getTextContent()).items.map(item => item.str).join(' ')
+    assert.match(text, /2\s+pacotes x 0,50 =\s+R\$\s*1,00/)
+    assert.match(text, /OBJETOS MARKETPLACE.*AB123456789BR.*REVERSA.*AP123456789/)
+  } finally { await loading.destroy() }
+})
+
 test('review PDF compression keeps all pages and text while fitting the mail attachment budget',async()=>{
   const closing={period:'Novembro/2026',rows:Array.from({length:1200},(_,index)=>({
     id:String(index),kind:'marketplace',period:'Novembro/2026',smart:'Smart revisao com muitos pacotes',code:`AB${100000000+index}BR`,createdAt:'2026-11-01',valueCents:0,validity:'valid',
