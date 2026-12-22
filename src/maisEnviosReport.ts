@@ -104,7 +104,10 @@ export function createMaisEnviosPdf(closing: MaisEnviosClosing, smart: string, c
     y += 7
   }
   table('POSTAGENS PAGAS', maisEnviosPostingHeaders, rows.filter(row => row.kind === 'posting').map(maisEnviosReportCells), [16, 20, 15, 20, 20, 19, 17, 8, 15, 13, 12, 21])
-  table('OBJETOS MARKETPLACE', maisEnviosMarketHeaders, rows.filter(row => row.kind === 'marketplace').map(maisEnviosReportCells), [16, 12, 21, 17, 24, 23, 24, 18, 19, 14])
+  const marketWidths = [16, 12, 21, 17, 24, 23, 24, 18, 19, 14]
+  table('OBJETOS MARKETPLACE', maisEnviosMarketHeaders, rows.filter(row => row.kind === 'marketplace' && row.category !== 'reversa').map(maisEnviosReportCells), marketWidths)
+  const reversals = rows.filter(row => row.category === 'reversa')
+  if (reversals.length) table('REVERSA', maisEnviosMarketHeaders, reversals.map(maisEnviosReportCells), marketWidths)
   const pages = doc.getNumberOfPages()
   for (let index = 1; index <= pages; index++) { doc.setPage(index); doc.setFontSize(7); doc.setFont('helvetica', 'normal'); doc.text(`${index} / ${pages}`, 202, 291, { align: 'right' }) }
   return doc

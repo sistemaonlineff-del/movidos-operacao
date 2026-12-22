@@ -14,6 +14,11 @@ XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
   ["2", "F Ana Teste", "0001", "22/11/2026"],
   ["3", "Nome sem cadastro", "0002", "22/11/2026"],
 ]), "BASE DE DADOS");
+XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+  ["Número do Pedido JMS", "ID Funcionário", "Entregador", "Valor Total do Desconto"],
+  ["PNR1", "0001", "F Ana Teste", 1.15],
+  ["PNR2", "9999", "Sem vínculo", 3],
+]), "DESCONTOS PNR");
 const browser = await chromium.launch({ channel: "msedge" });
 try {
   for (const allowed of [true, false]) {
@@ -36,7 +41,7 @@ try {
             assert.equal(data.driverCode, "0001");
             assert.equal(data.contactId, "ana");
             assert.equal(data.expectedEmail, "ana@example.invalid");
-            assert.equal(data.expectedCents, 530);
+            assert.equal(data.expectedCents, 415);
             assert.equal(data.subject, "Assunto editado");
             assert.equal(data.body, "Mensagem editada");
             assert.equal(XLSX.read(data.workbook, {type:"base64"}).SheetNames[0], "BASE DE DADOS");
@@ -79,6 +84,8 @@ try {
       await page.waitForFunction(() => document.querySelector('[aria-label="Cadastro do motorista 0001"]')?.value === "ana");
       assert.ok(await reports.getByRole("button", { name: "Baixar rascunho do motorista 0002" }).isDisabled());
       await page.getByRole("table", { name: "Pacotes por motorista e dia" }).getByRole("row").filter({ hasText: "F Ana Teste" }).getByText(/5,30/).waitFor();
+      await page.getByRole("table", { name: "Pacotes por motorista e dia" }).getByRole("row").filter({ hasText: "F Ana Teste" }).getByText(/4,15/).waitFor();
+      await page.getByText("Descontos PNR pendentes:", { exact: false }).waitFor();
       await page.getByLabel("Assunto do e-mail").fill("Assunto editado");
       await page.getByLabel("Mensagem do e-mail").fill("Mensagem editada");
       const [draft] = await Promise.all([page.waitForEvent("download"), draftButton.click()]);

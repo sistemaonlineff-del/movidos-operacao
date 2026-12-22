@@ -3,6 +3,7 @@ import Papa from 'papaparse'
 export type MaisEnviosValidity = 'valid' | 'invalid' | 'pending' | 'duplicate'
 export type MaisEnviosClosingRow = {
   id: string; kind: 'marketplace' | 'posting'; period: string; values: string[];
+  category?: 'reversa';
   originalCode: string; code: string; smart: string; createdAt: string;
   valueCents: number; validity: MaisEnviosValidity; manual: 'valid' | 'invalid' | null;
 }
@@ -56,6 +57,12 @@ export function maisEnviosPostingValidity(status: string): MaisEnviosValidity {
   return 'pending'
 }
 
+export const maisEnviosRowValidity = (row: MaisEnviosClosingRow): MaisEnviosValidity => {
+  if (row.kind === 'posting') return maisEnviosPostingValidity(row.values[1] ?? '')
+  if (row.category === 'reversa' && /^(?:\d{13}|AP\d{9})$/i.test(row.code)) return 'valid'
+  return maisEnviosCodeValidity(row.code)
+}
+
 export function validateMaisEnviosRows(rows: MaisEnviosClosingRow[], history: MaisEnviosClosingRow[] = []): MaisEnviosClosingRow[] {
   const existing = new Set(history.filter(row => row.kind === 'marketplace').map(row => extractMaisEnviosCode(row.code).toUpperCase()))
   const normalized = rows.map(row => ({ ...row, code: row.kind === 'marketplace' ? extractMaisEnviosCode(row.code) : row.code.trim() }))
@@ -69,7 +76,7 @@ export function validateMaisEnviosRows(rows: MaisEnviosClosingRow[], history: Ma
   return normalized.map((row, index) => {
     if (!row.code) return { ...row, validity: 'pending' }
     if (row.kind === 'marketplace' && (existing.has(row.code.toUpperCase()) || principal.get(row.code.toUpperCase()) !== index)) return { ...row, validity: 'duplicate' }
-    const automatic = row.kind === 'marketplace' ? maisEnviosCodeValidity(row.code) : maisEnviosPostingValidity(row.values[1] ?? '')
+    const automatic = maisEnviosRowValidity(row)
     return { ...row, validity: automatic === 'pending' ? row.manual ?? 'pending' : automatic }
   })
 }
@@ -78,8 +85,10 @@ export function importMaisEnviosCsv(text: string, period: string, history: MaisE
   if (!period.trim() || period.trim().length > 100) throw new Error('Informe um periodo de ate 100 caracteres.')
   const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { delimiter: ';', skipEmptyLines: 'greedy' })
   if (parsed.errors.length) throw new Error('CSV malformado. Exporte novamente com separador ponto e virgula.')
-  const header = parsed.data.slice(0, 5).findIndex(row => (headerKey(row[0] ?? '') === 'id' && headerKey(row[5] ?? '') === 'codigo de rastreio') || (headerKey(row[0] ?? '') === 'etiqueta' && headerKey(row[1] ?? '') === 'status'))
-  if (header < 0) throw new Error('CSV nao reconhecido: esperado Marketplace ou Postagem, com cabecalho nas primeiras cinco linhas.')
+  const isReversa = (row: string[]) => ['id', 'numero', 'etiqueta', 'atendimento', 'nome', 'telefone', 'email', 'cpf/cnpj', 'conteudo', 'atendente', 'data criacao'].every((name, i) => headerKey(row[i] ?? '') === name)
+  const header = parsed.data.slice(0, 5).findIndex(row => isReversa(row) || (headerKey(row[0] ?? '') === 'id' && headerKey(row[5] ?? '') === 'codigo de rastreio') || (headerKey(row[0] ?? '') === 'etiqueta' && headerKey(row[1] ?? '') === 'status'))
+  if (header < 0) throw new Error('CSV nao reconhecido: esperado Marketplace, Reversa ou Postagem, com cabecalho nas primeiras cinco linhas.')
+  const reversa = isReversa(parsed.data[header])
   const kind = headerKey(parsed.data[header][0]) === 'id' ? 'marketplace' : 'posting'
   const smartColumns = kind === 'posting' ? parsed.data[header].flatMap((value, index) => headerKey(value) === 'smart' ? [index] : []) : []
   if (smartColumns.length > 1) throw new Error('CSV de postagem com mais de uma coluna Smart. Mantenha apenas uma.')
@@ -91,14 +100,19 @@ export function importMaisEnviosCsv(text: string, period: string, history: MaisE
   const rows: MaisEnviosClosingRow[] = []
   let skipped = 0
   for (const [index, original] of records.entries()) {
-    const values = original.map(value => value.trim())
+    let values = original.map(value => value.trim())
     if (values.some(value => value.length > 2000)) throw new Error('Campo do CSV excede 2.000 caracteres.')
+    if (reversa) {
+      if (values.length < 11 || values.slice(11).some(Boolean) || !values[1]) throw new Error(`Linha ${header + index + 2}: confira as colunas e o número do objeto no CSV de Reversa.`)
+      const [id, number, , , name, phone, email, , , attendant, created] = values
+      values = [id, name, phone, email, attendant, number, 'Reversa', created]
+    }
     const code = values[kind === 'marketplace' ? 5 : 0] ?? ''
     if (!code) continue
     if (kind === 'posting' && (labels.has(code.toUpperCase()) || lastPosting.get(code.toUpperCase()) !== index)) { skipped++; continue }
     if (values.length < (kind === 'marketplace' ? 8 : 9)) throw new Error('Linha incompleta no CSV. Confira as colunas antes de importar.')
     if (kind === 'posting') labels.add(code.toUpperCase())
-    rows.push({ id: crypto.randomUUID(), kind, period: period.trim(), values: values.slice(0, kind === 'marketplace' ? 8 : 9), originalCode: code, code,
+    rows.push({ id: crypto.randomUUID(), kind, ...(reversa ? { category: 'reversa' as const } : {}), period: period.trim(), values: values.slice(0, kind === 'marketplace' ? 8 : 9), originalCode: code, code,
       smart: kind === 'marketplace' ? values[4] : (smartColumn === undefined ? '' : values[smartColumn]) || postingSmart.trim(), createdAt: values[kind === 'marketplace' ? 7 : 4],
       valueCents: kind === 'posting' ? maisEnviosCents(values[8]) : 0, validity: 'pending', manual: null })
     if (rows.length > 20000) throw new Error('Limite de 20.000 linhas por fechamento.')
@@ -176,7 +190,8 @@ export function assertMaisEnviosClosing(closing: MaisEnviosClosing) {
   if (!closing.subject.trim() || closing.subject.length > 200 || /[\r\n]/.test(closing.subject) || !closing.body.trim() || closing.body.length > 30000) throw new Error('Confira o assunto e o texto do e-mail.')
   if (closing.rows.some(row => row.period !== closing.period || row.validity === 'pending' || !row.code.trim() || !row.smart.trim() || row.smart.length > 200)) throw new Error('Resolva todas as validacoes pendentes e informe a Smart de cada linha.')
   for (const row of closing.rows) {
-    const automatic = row.kind === 'marketplace' ? maisEnviosCodeValidity(row.code) : maisEnviosPostingValidity(row.values[1] ?? '')
+    if (row.category !== undefined && (row.category !== 'reversa' || row.kind !== 'marketplace')) throw new Error('Categoria de fechamento inválida.')
+    const automatic = maisEnviosRowValidity(row)
     if (row.validity !== 'duplicate' && row.validity !== (automatic === 'pending' ? row.manual ?? 'pending' : automatic)) throw new Error('A validacao nao corresponde ao codigo ou status salvo.')
     if (row.valueCents !== (row.kind === 'posting' ? maisEnviosCents(row.values[8]) : 0)) throw new Error('Valor de postagem diferente da linha original.')
   }
