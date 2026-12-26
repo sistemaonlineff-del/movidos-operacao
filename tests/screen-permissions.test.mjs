@@ -99,6 +99,12 @@ for(const existingPostalHistory of [false,true]) test(`SQL reset, RLS and define
     await db.exec(migration)
     await db.exec(await readFile('supabase/migrations/20261217110000_last_mile_retained.sql','utf8'))
     await db.exec(await readFile('supabase/migrations/20261220110000_last_mile_routine.sql','utf8'))
+    await db.exec(`drop policy legacy_all on financial_drop_items;
+      create policy financial_items_read on financial_drop_items for select to authenticated using(has_module_permission('financeiro_view'));
+      create policy financial_items_write on financial_drop_items for all to authenticated using(has_module_permission('financeiro_manage')) with check(has_module_permission('financeiro_manage'))`)
+    const timeoutMigration = await readFile('supabase/migrations/20261225223000_imile_financial_read_timeout.sql','utf8')
+    await db.exec(timeoutMigration)
+    await db.exec(timeoutMigration)
     assert.equal((await db.query('select count(*) from route_postal_changes')).rows[0].count,existingPostalHistory?1:0)
     assert.deepEqual((await db.query('select role from user_profiles order by id')).rows.map(r=>r.role),['admin','operador','operador'])
     const ruleRows=(await db.query('select * from screen_permission_rules()')).rows
@@ -119,6 +125,12 @@ for(const existingPostalHistory of [false,true]) test(`SQL reset, RLS and define
     await db.exec(`reset role; create function cross_scope_write() returns void language plpgsql security definer as $$begin update public.financial_views set title='Changed'; end$$; grant execute on function cross_scope_write() to authenticated;`)
     await grant({'/financeiro/jt/indicadores':true})
     assert.equal((await db.query("select has_module_permission('financeiro_view') allowed")).rows[0].allowed,true)
+    assert.equal((await db.query('select id from financial_drop_items')).rows.length,0)
+    await grant({'/financeiro/pagamento-detalhes':true})
+    assert.equal((await db.query('select id from financial_drop_items')).rows.length,1)
+    const plan = (await db.query('explain select id from financial_drop_items')).rows.map(row=>row['QUERY PLAN']).join('\n')
+    assert.equal((plan.match(/^\s+InitPlan \d+/gm) ?? []).length, 3, 'The screen guard and module permissions are evaluated once per query')
+    await grant({'/financeiro/jt/indicadores':true})
     for(const name of ['financial_views','jt_financial_views','mais_envios_closings']) assert.equal((await db.query(`select id from ${name}`)).rows.length,0)
     await assert.rejects(db.query('select cross_scope_write()'),/Sem permissao/)
     await grant({'/financeiro/mais-envios/pagamento-total':true})

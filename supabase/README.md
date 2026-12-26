@@ -313,3 +313,7 @@ Antes de publicar a aplicação, aplique as seguintes migrações em ordem, sobr
 3. Após publicar, libere as novas telas em Configurações somente para a equipe responsável. Publique os materiais autorizados pela biblioteca no Checklist diário; os arquivos não fazem parte da migração. O limite é 50 MB por material, sujeito ao limite do projeto Supabase.
 
 O checklist usa o dia de São Paulo e compartilha as marcações com quem tem acesso à tela. Para gerar a imagem de um dia antigo no SLA, o relatório completo precisa ter sido salvo: reimporte o Excel dos dias que tinham apenas o percentual local. No Monitoramento, use o Excel JMS com a coluna **Motivos dos pacotes problemáticos**; o campo de horário sozinho não caracteriza tentativa de entrega.
+
+## Timeout no financeiro iMile
+
+Antes de publicar a correção, aplique [`20261225223000_imile_financial_read_timeout.sql`](./migrations/20261225223000_imile_financial_read_timeout.sql) após a migração de permissões por tela. A migração reduz as avaliações repetidas das mesmas permissões nas leituras financeiras; não altera os acessos concedidos, os dados ou o limite de tempo do banco. O app passa a percorrer itens, pagamentos e extravios pelo identificador e reduz o lote se uma página atingir o limite. O envio continua bloqueado se a atualização não for concluída.

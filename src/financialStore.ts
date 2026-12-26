@@ -21,23 +21,40 @@ export function readFinancialRows(table: string, scope: FinancialScope = 'imile'
   return request
 }
 
+export const isFinancialTimeout = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'code' in error && error.code === '57014'
+
 async function readRows(table: string, scope: FinancialScope) {
   if (!supabase) return []
   const rows: DataRow[] = []
-  for (let from = 0; ; from += 1000) {
+  const byCursor = scope === 'imile' && ['financial_drop_items', 'financial_payment_history', 'loss_events'].includes(table)
+  let cursor: string | undefined
+  let pageSize = 1000
+  for (let from = 0; ;) {
     const registrations = ['drops', 'operation_drops'].includes(table)
     const selectedColumns = scope === 'jt' && registrations ? `${columns[table]},weekly_package_value` : table === 'invoice_drops' ? columns.drops : columns[table] ?? '*'
     let query = supabase.from(['invoice_drops', 'operation_drops'].includes(table) ? 'drops' : financialTable(table, scope)).select(selectedColumns)
     if (scope === 'jt' && registrations) query = query.eq('registration_type', 'last_mile')
     if (['drops', 'financial_views', 'financial_periods', 'financial_drop_items', 'financial_payment_history', 'loss_events'].includes(table)) query = query.eq('is_active', true)
-    const { data, error } = await query.order('id').range(from, from + 999).returns<DataRow[]>()
+    if (cursor) query = query.gt('id', cursor)
+    const offset = byCursor ? 0 : from
+    const { data, error } = await query.order('id').range(offset, offset + pageSize - 1).returns<DataRow[]>()
     if (error) {
+      if (byCursor && isFinancialTimeout(error) && pageSize > 100) {
+        pageSize = pageSize === 1000 ? 250 : 100
+        continue
+      }
       if (scope === 'jt' && ['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code)) throw new Error('O fechamento J&T precisa da atualização do banco. Aplique o SQL 20261215010000_jt_financial_closing.sql.')
       throw error
     }
     rows.push(...(data ?? []).map(row => scope === 'jt' && registrations
       ? { ...row, responsible: row.responsible || row.name, monthly_value: row.weekly_package_value }
       : row))
-    if ((data ?? []).length < 1000) return rows
+    if ((data ?? []).length < pageSize) return rows
+    if (byCursor) {
+      const lastId = data?.[data.length - 1]?.id
+      if (typeof lastId !== 'string' || !lastId || lastId <= (cursor ?? '')) throw new Error('Não foi possível percorrer todos os pagamentos salvos. Atualize antes de continuar.')
+      cursor = lastId
+    } else from += pageSize
   }
 }
