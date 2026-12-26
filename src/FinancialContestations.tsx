@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAccess } from './access'
 import { supabase } from './lib/supabase'
 import { contestationCsv, contestationXlsx, type ExportContestation } from './contestationExport'
-import { CONTESTATION_PARTNERS, evidenceDownloadName, evidenceFormat, evidenceType, isContestationPartner, MAX_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation, type ContestationPartner } from './contestationShared'
+import { CONTESTATION_PARTNERS, evidenceDownloadName, evidenceFormat, evidenceSizeLimit, evidenceType, isContestationPartner, MAX_VIDEO_EVIDENCE_BYTES, MAX_EVIDENCE_FILES, safeContestationName, validateContestation, type ContestationPartner } from './contestationShared'
 import './invoices.css'
 import './contestations.css'
 
@@ -74,7 +74,7 @@ export function ContestationUpload() {
       const manifests = []
       for (const { file, identifier } of evidence) {
         const type = file.type || evidenceType(file.name)
-        if (!evidenceFormat(file.name, type) || !file.size || file.size > MAX_EVIDENCE_BYTES) throw new Error('Selecione JPEG, PNG, WebP, PDF, MP4, MOV ou WebM de até 25 MB por arquivo.')
+        if (!evidenceFormat(file.name, type) || !file.size || file.size > evidenceSizeLimit(type)) throw new Error('Selecione vídeos MP4, MOV ou WebM de até 50 MB, ou fotos JPEG, PNG, WebP e PDFs de até 25 MB por arquivo.')
         manifests.push({ name: file.name, type, size: file.size, digest: await sha256(await file.arrayBuffer()), identifier })
       }
       const fields = validateContestation({
@@ -112,7 +112,7 @@ export function ContestationUpload() {
           <option value="">Selecione o parceiro</option>{partners.map(key => <option key={key} value={key}>{CONTESTATION_PARTNERS[key]}</option>)}
         </select></label>}
       <p>Fechamento: {period?.label ?? (partner ? 'Nenhum período aberto' : 'Selecione o parceiro')}</p>
-      <p>Até 100 Waybills/sacas e {MAX_EVIDENCE_FILES} arquivos no total por envio, de até 25 MB cada. Selecionados: {fileCount} de {MAX_EVIDENCE_FILES} arquivos.</p>
+      <p>Até 100 Waybills/sacas e {MAX_EVIDENCE_FILES} arquivos no total por envio. Limite por arquivo: 50 MB para vídeos e 25 MB para fotos ou PDF. Selecionados: {fileCount} de {MAX_EVIDENCE_FILES} arquivos.</p>
       {fileCount > MAX_EVIDENCE_FILES && <p role="alert">Remova arquivos para continuar. O limite é de {MAX_EVIDENCE_FILES} por envio.</p>}
       {entries.map((entry, index) => <fieldset className="contestation-item" key={entry.id} disabled={busy}>
         <legend>Pacote/saca {index + 1}</legend>
@@ -230,7 +230,7 @@ export default function FinancialContestations() {
     setPreview(null)
     const file = item.files[index]
     const mime = evidenceFormat(file.name, file.type)?.mime
-    if (!mime?.startsWith('video/') || file.size < 1 || file.size > MAX_EVIDENCE_BYTES) throw new Error('Vídeo indisponível.')
+    if (!mime?.startsWith('video/') || file.size < 1 || file.size > MAX_VIDEO_EVIDENCE_BYTES) throw new Error('Vídeo indisponível.')
     const signed = await request({ mode: 'preview', id: item.id, fileIndex: index }, '', true)
     const response = await fetch(signed.url, { referrerPolicy: 'no-referrer', cache: 'no-store', credentials: 'omit' })
     if (!response.ok || !response.body) throw new Error('Não foi possível carregar o vídeo.')

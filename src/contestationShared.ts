@@ -1,5 +1,7 @@
 export const CONTESTATION_BUCKET = 'financial-contestations'
 export const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024
+export const MAX_VIDEO_EVIDENCE_BYTES = 50 * 1024 * 1024
+export const evidenceSizeLimit = (type: string) => type.startsWith('video/') ? MAX_VIDEO_EVIDENCE_BYTES : MAX_EVIDENCE_BYTES
 export const MAX_EVIDENCE_FILES = 10
 export const CONTESTATION_PARTNERS = { jt: 'J&T', imile: 'iMile' } as const
 export type ContestationPartner = keyof typeof CONTESTATION_PARTNERS
@@ -65,10 +67,10 @@ export function validateContestation(input: Record<string, unknown>) {
   const files: EvidenceManifest[] = input.files.map((file: EvidenceManifest) => {
     if (!file || typeof file.name !== 'string' || file.name.length > 150 || /[\x00-\x1f/\\]/.test(file.name) ||
       typeof file.type !== 'string' || !evidenceFormat(file.name, file.type) ||
-      !Number.isInteger(file.size) || file.size < 1 || file.size > MAX_EVIDENCE_BYTES ||
+      !Number.isInteger(file.size) || file.size < 1 || file.size > evidenceSizeLimit(file.type) ||
       typeof file.digest !== 'string' || !/^[a-f0-9]{64}$/.test(file.digest) ||
       typeof file.identifier !== 'string' || !identifiers.includes(file.identifier))
-      throw new Error('Cada arquivo precisa indicar um Waybill ou saca informado; confira formato e tamanho (até 25 MB).')
+      throw new Error('Cada arquivo precisa indicar um Waybill ou saca informado; confira formato e tamanho (até 50 MB para vídeos e 25 MB para fotos ou PDF).')
     return { name: file.name, type: file.type, size: file.size, digest: file.digest, identifier: file.identifier }
   })
   const identifierObservations: IdentifierObservation[] = []
