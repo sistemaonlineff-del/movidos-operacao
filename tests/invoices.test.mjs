@@ -28,7 +28,7 @@ test('shared invoice link receives privately, limits uploads and requires author
       if(url.pathname==='/auth/v1/user')return Response.json({id:'11111111-1111-4111-8111-111111111111',email:'fabioaf9@gmail.com'})
       if(url.pathname.endsWith('/user_profiles'))return Response.json([{role,is_active:true}])
       if(url.pathname.endsWith('/user_module_permissions'))return Response.json([{financeiro_view:true,financeiro_manage:false}])
-      if(url.pathname.endsWith('/financial_periods'))return Response.json([{id:periodId,label:'35. 1Q',partner:'IMILE DELIVERY BRAZIL LTDA',reference_cnpj:'MOVIDOS',is_active:true}])
+      if(url.pathname.endsWith('/financial_periods'))return Response.json([{id:periodId,label:'35. 1Q',partner:'IMILE DELIVERY BRAZIL LTDA',reference_cnpj:'BELLY',is_active:true}])
       if(url.pathname.endsWith('/financial_payment_history'))return Response.json([])
       if(url.pathname.endsWith('/financial_drop_items'))return Response.json(membership?[{id:'saved',financial_period_id:periodId,drop_name_snapshot:'DROP',registration_snapshot:{version:1,dropId,responsible:'Davi'},is_active:true}]:[])
       if(url.pathname.includes('/storage/v1/object/financial-invoices/')){
@@ -38,17 +38,20 @@ test('shared invoice link receives privately, limits uploads and requires author
       assert.ok(url.pathname.endsWith('/financial_invoice_intake'),url.pathname)
       if(init?.method==='POST'){intake=JSON.parse(init.body);return Response.json(intake)}
       if(init?.method==='PATCH'){Object.assign(intake,JSON.parse(init.body));return Response.json(intake)}
-      return Response.json(intake?[intake]:[])
+      const keys=url.searchParams.get('submission_key')
+      return Response.json(intake&&(!keys||keys.includes(intake.submission_key))?[intake]:[])
     }
     assert.equal((await invoke(undefined,false,'GET')).status,401)
-    const payload={mode:'submit-public',clientUploadId:intakeId,dropName:'DROP',responsible:'Davi',period:'35. 1Q',partner:'IMILE DELIVERY BRAZIL LTDA',referenceCnpj:'MOVIDOS',fileName:'NF.pdf',content:pdf}
+    const payload={mode:'submit-public',clientUploadId:intakeId,dropName:'DROP',responsible:'Davi',period:'35. 1Q',partner:'IMILE DELIVERY BRAZIL LTDA',fileName:'NF.pdf',content:pdf}
     assert.equal((await invoke({...payload,responsible:''})).status,400)
     admitted=false;assert.equal((await invoke(payload)).status,429);assert.equal(storageWrites,0)
     admitted=true
     const received=await invoke(payload)
     assert.deepEqual(received,{status:200,body:{status:'pending',protocol:intakeId}})
-    assert.equal(intake.status,'pending');assert.equal(storageWrites,1)
+    assert.equal(intake.status,'pending');assert.equal(intake.reference_cnpj,'');assert.equal(storageWrites,1)
     assert.equal(received.body.storage_path,undefined);assert.equal(received.body.drop_name,undefined)
+    assert.equal((await invoke({...payload,referenceCnpj:'MOVIDOS',clientUploadId:'66666666-6666-4666-8666-666666666666'})).body.protocol,intakeId);assert.equal(storageWrites,1)
+    intake.submission_key=createHash('sha256').update(JSON.stringify(['DROP','DAVI','35. 1Q',payload.partner,'MOVIDOS',intake.content_hash])).digest('hex')
     assert.equal((await invoke({...payload,clientUploadId:'66666666-6666-4666-8666-666666666666'})).body.protocol,intakeId);assert.equal(storageWrites,1)
     const approval={mode:'intake-approve',intakeId,periodId,dropId}
     assert.equal((await invoke(approval)).status,401)
@@ -56,7 +59,7 @@ test('shared invoice link receives privately, limits uploads and requires author
     role='admin';membership=false;assert.equal((await invoke(approval,true)).status,400)
     membership=true;stored=false;assert.equal((await invoke(approval,true)).status,409)
     stored=true;assert.equal((await invoke(approval,true)).status,200)
-    assert.equal(intake.status,'approved');assert.equal(intake.drop_id,dropId);assert.equal(intake.financial_period_id,periodId)
+    assert.equal(intake.status,'approved');assert.equal(intake.drop_id,dropId);assert.equal(intake.financial_period_id,periodId);assert.equal(intake.reference_cnpj,'BELLY')
     assert.equal((await invoke(approval,true)).status,409)
   }finally{globalThis.fetch=originalFetch;for(const name of Object.keys(process.env))if(!(name in originalEnv))delete process.env[name];Object.assign(process.env,originalEnv)}
 })

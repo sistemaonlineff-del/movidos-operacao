@@ -14,8 +14,8 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 class InvoiceError extends Error { constructor(public status: number, message: string) { super(message) } }
 
 export function intakeFields(input: Record<string, unknown>) {
-  const fields = { drop_name: String(input.dropName ?? '').trim(), responsible: String(input.responsible ?? '').trim(), period_label: String(input.period ?? '').trim(), partner: String(input.partner ?? ''), reference_cnpj: String(input.referenceCnpj ?? '') }
-  if (!fields.drop_name || fields.drop_name.length > 160 || !fields.responsible || fields.responsible.length > 160 || !fields.period_label || fields.period_label.length > 120 || !PARTNERS.includes(fields.partner) || !['MOVIDOS','BELLY','JOTA EXPRESS'].includes(fields.reference_cnpj)) throw new InvoiceError(400, 'Preencha DROP, responsável, período, parceiro e empresa válidos.')
+  const fields = { drop_name: String(input.dropName ?? '').trim(), responsible: String(input.responsible ?? '').trim(), period_label: String(input.period ?? '').trim(), partner: String(input.partner ?? ''), reference_cnpj: '' }
+  if (!fields.drop_name || fields.drop_name.length > 160 || !fields.responsible || fields.responsible.length > 160 || !fields.period_label || fields.period_label.length > 120 || !PARTNERS.includes(fields.partner)) throw new InvoiceError(400, 'Preencha DROP, responsável, período e parceiro válidos.')
   return fields
 }
 
@@ -29,11 +29,14 @@ async function sharedIntake(admin: SupabaseClient, req: VercelRequest, serviceKe
   const admitted = await admin.rpc('reserve_invoice_intake', { bucket_key: bucketKey })
   if (admitted.error) throw new InvoiceError(503, 'Recebimento indisponível. Consulte o financeiro.')
   if (admitted.data !== true) throw new InvoiceError(429, 'Limite de envios atingido. Consulte o financeiro.')
-  const submissionKey = hash(JSON.stringify([key(fields.drop_name), key(fields.responsible), key(fields.period_label), fields.partner, fields.reference_cnpj, file.digest]))
-  const previous = await admin.from('financial_invoice_intake').select('*').eq('submission_key', submissionKey).maybeSingle()
+  const identity = [key(fields.drop_name), key(fields.responsible), key(fields.period_label), fields.partner]
+  const submissionKeys = ['', 'MOVIDOS', 'BELLY', 'JOTA EXPRESS'].map(reference => hash(JSON.stringify([...identity, reference, file.digest])))
+  const [submissionKey] = submissionKeys
+  const previous = await admin.from('financial_invoice_intake').select('*').in('submission_key', submissionKeys).order('created_at')
   if (previous.error) throw new InvoiceError(503, 'Não foi possível conferir o envio.')
-  let record = previous.data
-  if (record?.status === 'pending' || record?.status === 'approved') return { status: 'pending', protocol: record.id }
+  const received = previous.data.find(row => row.status === 'pending' || row.status === 'approved')
+  if (received) return { status: 'pending', protocol: received.id }
+  let record = previous.data[0]
   if (!record) {
     const id = input.clientUploadId
     const reserved = await admin.from('financial_invoice_intake').insert({ id, submission_key: submissionKey, ...fields, file_name: file.filename, storage_path: `intake/${id}/${randomUUID()}.${file.extension}`, content_hash: file.digest, size_bytes: file.content.length, content_type: file.type, status: 'uploading' }).select('*').single()
@@ -80,7 +83,7 @@ async function intakeReview(admin: SupabaseClient, input: Record<string, any>, u
   if(file.error||!file.data)throw new InvoiceError(409,'Arquivo não localizado; recebimento não confirmado.')
   const content=Buffer.from(await file.data.arrayBuffer())
   if(content.length!==record.size_bytes||hash(content)!==record.content_hash)throw new InvoiceError(409,'Arquivo divergente; recebimento não confirmado.')
-  const result=await admin.from('financial_invoice_intake').update({status:'approved',financial_period_id:period.id,drop_id:input.dropId,reviewed_by:userId,reviewed_at:new Date().toISOString()}).eq('id',record.id).eq('status',record.status).select('id').maybeSingle()
+  const result=await admin.from('financial_invoice_intake').update({status:'approved',financial_period_id:period.id,drop_id:input.dropId,reference_cnpj:period.reference_cnpj||'MOVIDOS',reviewed_by:userId,reviewed_at:new Date().toISOString()}).eq('id',record.id).eq('status',record.status).select('id').maybeSingle()
   if(result.error||!result.data)throw new InvoiceError(409,'O envio mudou. Atualize antes de conferir novamente.')
   return {status:'approved'}
 }
