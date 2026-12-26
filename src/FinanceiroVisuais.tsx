@@ -21,7 +21,7 @@ import {
   round,
   text,
 } from "./financialData";
-import { readFinancialRows as allRows } from "./financialStore";
+import { isFinancialTimeout, readFinancialRows as allRows } from "./financialStore";
 import CnabUpload from "./CnabUpload";
 import ClosingEmails from "./ClosingEmails";
 import { PARTNERS } from "./dropOptions";
@@ -145,7 +145,7 @@ function FinanceiroVisualPage({ kind, scope }: { kind: Kind; scope: FinancialSco
     } catch (caught) {
       setLoadFailed(true);
       setError(
-        text((caught as Error).message) ||
+        isFinancialTimeout(caught) ? "O banco demorou para carregar os dados financeiros. Clique em Atualizar para tentar novamente." : text((caught as Error).message) ||
           "Não foi possível carregar os dados financeiros.",
       );
     } finally {
