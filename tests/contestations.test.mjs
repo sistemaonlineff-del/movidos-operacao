@@ -165,9 +165,10 @@ test('contestation migration restricts anonymous tables/storage, enforces quota 
       create policy broad_storage on storage.objects for all to anon,authenticated using(true) with check(true);`)
     await db.exec(await readFile('supabase/migrations/20261203120000_financial_contestations.sql', 'utf8'))
     await db.exec(await readFile('supabase/migrations/20261203230000_contestation_observations.sql', 'utf8'))
+    await db.exec(await readFile('supabase/migrations/20261226174000_contestation_video_50mb.sql', 'utf8'))
     const bucket = (await db.query("select public,file_size_limit,allowed_mime_types from storage.buckets where id='financial-contestations'")).rows[0]
     assert.equal(bucket.public, false)
-    assert.equal(Number(bucket.file_size_limit), 26214400)
+    assert.equal(Number(bucket.file_size_limit), 52428800)
     assert.equal(bucket.allowed_mime_types.length, 7)
     await db.exec(`insert into public.financial_periods(id) values('${period}')`)
     await db.exec('set role anon')
@@ -239,6 +240,12 @@ test('multiple identifiers and evidence reject duplicates, disguised files and e
   assert.throws(() => validate({ ...base, files: [{ name: 'a.pdf', type: 'application/pdf', size: 1, digest: hash(content), identifier: 'OTHER' }] }), /Waybill ou saca/)
   const boundary = { name: 'a.pdf', type: 'application/pdf', size: 26214400, digest: hash(content), identifier: 'WB1' }
   assert.equal(validate({ ...base, files: Array(10).fill(boundary) }).files.length, 10)
+  assert.throws(() => validate({ ...base, files: [{ ...boundary, size: boundary.size + 1 }] }), /25 MB/)
+  for (const [name, type] of [['prova.mp4', 'video/mp4'], ['prova.mov', 'video/quicktime'], ['prova.webm', 'video/webm']]) {
+    const video = { ...boundary, name, type, size: 52428800 }
+    assert.equal(validate({ ...base, files: [video] }).files[0].size, 52428800)
+    assert.throws(() => validate({ ...base, files: [{ ...video, size: video.size + 1 }] }), /50 MB/)
+  }
   assert.throws(() => validate({ ...base, files: Array(11).fill(boundary) }), /10 arquivos/)
   assert.throws(() => validate({ ...base, observation: 'a'.repeat(2001) }))
   assert.equal(matches(content, 'application/pdf'), true)
